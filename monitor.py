@@ -64,6 +64,15 @@ def acknowledge(db, state, owner):
                            [(identifier(s["monitor"]["id"]),owner) for s in group["shots"] if s.get("monitor")])
 
 
+def store_shot(db, shot, delay, profile):
+    with db:
+        if type(profile) is not int or not db.execute("SELECT 1 FROM golfers WHERE id=?",(profile,)).fetchone():
+            raise ValueError("Unknown golfer")
+        db.execute("INSERT OR IGNORE INTO monitor_shots VALUES(?,?,?,?)",
+                   (shot["id"], time.time()-delay, json.dumps(shot, allow_nan=False), profile))
+    return shot["id"]
+
+
 class Monitor:
     def __init__(self):
         self.lock = threading.Lock()
@@ -80,12 +89,26 @@ class Monitor:
                 self.controller = None
             if route == "device":
                 return self.exchange(db, body, now)
-            operation = choice(body["op"], ("start", "pulse", "stop", "peek"))
+            operation = choice(body["op"], ("start", "pulse", "stop", "peek", "reading"))
             owner = identifier(body["session"])
             busy = bool(self.controller and (self.controller["session"] != owner or self.controller["profile"] != profile))
+            if operation == "reading":
+                if busy or not self.controller or not self.controller.get("direct"):
+                    raise ValueError("No active browser session")
+                # Attribute the shot to the lease, even if the golfer just changed club.
+                shot = reading(dict(body["shot"],session=owner,view=self.controller["view"],
+                                    mode="square",delivery="practice"))
+                return {"received": store_shot(db,shot,number(body["delay"],0,1e9),profile)}
             if not busy:
                 if operation == "start" or (operation == "pulse" and self.controller):
-                    self.controller = dict(settings(body), profile=profile)
+                    config = dict(settings(body), profile=profile)
+                    if body.get("direct") is True:
+                        if config["mode"] != "square":
+                            raise ValueError("Browser Bluetooth is for Square practice")
+                        config["direct"]=True
+                    if operation=="pulse" and self.controller.get("direct")!=config.get("direct"):
+                        raise ValueError("Transport changed")
+                    self.controller = config
                     self.deadline = now + LEASE
                 elif operation == "stop":
                     self.controller = None
@@ -103,17 +126,12 @@ class Monitor:
         self.device = peer
         self.last_seen = now
         self.status = {k: str(body.get(k, ""))[:96] for k in ("square", "gspro", "club", "hand", "session")}
-        response = {"control": self.controller}
+        # A running Windows helper must never race a browser for the same device.
+        response = {"control": None if self.controller and self.controller.get("direct") else self.controller}
         if body.get("shot") is not None:
             shot = reading(body["shot"])
             delay = number(body["delay"], 0, 1e9)
-            with db:
-                profile=body["shot"]["profile"]
-                if type(profile) is not int or not db.execute("SELECT 1 FROM golfers WHERE id=?",(profile,)).fetchone():
-                    raise ValueError("Unknown golfer")
-                db.execute("INSERT OR IGNORE INTO monitor_shots VALUES(?,?,?,?)",
-                           (shot["id"], time.time()-delay, json.dumps(shot, allow_nan=False), profile))
-            response["received"] = shot["id"]
+            response["received"] = store_shot(db,shot,delay,body["shot"]["profile"])
         return response
 
 

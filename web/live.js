@@ -2,7 +2,8 @@
 (()=>{
   const box=$('liveBox'),finder=$('finder'),img=$('network');
   const lan=!library.local&&!window.isSecureContext;
-  show('lanHelp',lan);show('lanLive',lan);show('connectorSetup',!lan);
+  show('lanHelp',lan);show('lanLive',lan);
+  const startLabel=()=>MonitorFeed.direct()?'Connect Square':MonitorFeed.enabled()?'Start session':'Start camera';
   let stream, timer, canvasTimer, windows=[], started=false, saving=false, token=0, session, latest, mime;
   const note=msg=>$('liveNote').textContent=msg;
   let audio,listener,delayedSave,blockedUntil=0;
@@ -33,10 +34,10 @@
     const cam=MonitorFeed.camera(),meter=MonitorFeed.enabled();
     show('camLine',!net&&cam);show('micLine',!net&&cam);show('camHint',net);
     show('triggerOptions',!meter&&!net&&$('mic').checked);
-    $('begin').textContent=meter?'Start session':'Start camera';
+    $('begin').textContent=startLabel();
     $('camHint').textContent=library.camera?'Video only · server camera · up to 20 fps':'Set RANGEBOOK_CAMERA_URL in the Docker .env file and restart the app. Use RTSP or HTTP MJPEG.';
     $('begin').disabled=(net&&!library.camera)||(lan&&!net&&cam);
-    if(lan&&!net&&cam){note('Use the browser window opened by Start Rangebook for webcam access.');return;}
+    if(lan&&!net&&cam){note('Use trusted HTTPS or the Windows package for webcam access.');return;}
     if(meter){
       note(cam?'Each shot saves a clip. Keep this window visible.':'Save launch readings without video. Keep this window visible.');
       return;
@@ -67,7 +68,7 @@
     $('camOptions').disabled=false;$('begin').disabled=false;$('begin').textContent='Start camera';
     show('idle',MonitorFeed.camera());show('armed',false);show('gridLines',false);
     show('network',false);show('finder',true);
-    if(MonitorFeed.enabled())$('begin').textContent='Start session';
+    $('begin').textContent=startLabel();
     $('keep').disabled=true;note(message||'Camera off. Unsaved buffer discarded.');
   }
   // Retain at most two complete, overlapping recordings. A MediaRecorder
@@ -117,8 +118,20 @@
     $('begin').disabled=true;$('camOptions').disabled=true;note('Waiting for the camera…');
     $('monitorMode').disabled=true;
     try{
+      let device=null;
+      if(MonitorFeed.direct()){
+        note('Choose your Square in the Bluetooth prompt…');
+        try{device=await SquareBLE.select();}
+        catch(e){
+          if(generation===token)stop(e.name==='NotFoundError'?'No monitor selected. Turn on Square and try again.':
+            'Bluetooth unavailable. Allow Bluetooth in Chrome and check the PC adapter.');
+          return;
+        }
+        if(generation!==token)return;
+        note('Square selected. Waiting for the camera…');
+      }
       if(!MonitorFeed.camera()&&MonitorFeed.enabled()){
-        started=true;MonitorFeed.start(onShot,stop);
+        started=true;MonitorFeed.start(onShot,stop,device);
         $('begin').disabled=false;$('begin').textContent='Stop session';
         note('Shot data only. Wait for Square to report Ready.');return;
       }
@@ -141,7 +154,7 @@
       show('idle',false);show('gridLines',$('gridToggle').checked);show('armed',true);
       $('begin').disabled=false;$('begin').textContent='Stop camera';$('begin').focus();
       if(MonitorFeed.enabled()){
-        MonitorFeed.start(onShot,stop);$('begin').textContent='Stop session';
+        MonitorFeed.start(onShot,stop,device);$('begin').textContent='Stop session';
         note('Wait for Ready and at least 7 seconds of buffer. Each shot saves a replay.');return;
       }
       const settings=stream.getVideoTracks()[0].getSettings();

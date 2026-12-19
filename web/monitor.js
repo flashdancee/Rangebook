@@ -3,6 +3,16 @@ const MonitorFeed=(()=>{
   let session, timer, running=false, receive, halt, pending=[], generation=0;
   const modeField=$('monitorMode'), club=$('monitorClub'),hand=$('monitorHand');
   const enabled=()=>!library.local&&!!modeField.value;
+  const direct=()=>enabled()&&modeField.value==='browser';
+  let disconnect=null,lastContact=0;
+  function setup(){
+    const supports=window.isSecureContext&&!!navigator.bluetooth?.requestDevice;
+    show('browserBLE',supports);
+    $('browserBLE').disabled=!supports;
+    if(library.simulator)modeField.value='square';
+    else if(supports&&location.protocol==='https:')modeField.value='browser';
+    show('bluetoothHelp',!supports&&location.protocol==='https:');
+  }
   let lastEdit=-Infinity;
   club.onchange=hand.onchange=()=>{lastEdit=performance.now();};
   const camera=()=>$('feed').value!=='none';
@@ -28,23 +38,29 @@ const MonitorFeed=(()=>{
   }
   function configure(){
     const on=enabled();
+    generation++;clearTimeout(timer);
     for(const id of ['monitorSetup','liveReadout','noCamera'])show(id,on);
     for(const id of ['manualClub','keep'])show(id,!on);
     show('gsHint',modeField.value==='gspro');
     show('squareHint',modeField.value==='square');
+    show('browserHint',direct());
+    show('connectorSetup',on&&!direct()&&!library.simulator&&location.protocol==='http:'&&window.isSecureContext);
+    show('helperLink',on&&!direct()&&location.protocol==='https:');
     if(!on&&!camera())$('feed').value='webcam';
     show('launchCard',!camera());show('idle',camera());
     $('bayTitle').textContent=name(club.value);
     $('gridToggle').parentElement.hidden=!camera();
     if(on){
-      $('monitorState').textContent='Checking connector…';
+      $('monitorState').textContent=direct()?'Bluetooth · Select a monitor to start':'Checking connector…';
+      $('monitorState').classList.remove('ready');
       if(!running)poll('peek',++generation);
     }
   }
-  async function request(op){
-    const body=JSON.stringify({session,op,mode:modeField.value,club:club.value,hand:hand.value,view:$('angle').value});
+  async function request(op,extra={}){
+    const body=JSON.stringify({session,op,mode:direct()?'square':modeField.value,direct:direct(),
+      club:club.value,hand:hand.value,view:$('angle').value,...extra});
     const res=await fetch(library.api('monitor/control'),{method:'POST',headers:{'Content-Type':'application/json','X-Rangebook':'local'},
-      body,keepalive:op==='stop',signal:AbortSignal.timeout(4000)});
+      body,keepalive:op==='stop'||op==='reading',signal:AbortSignal.timeout(4000)});
     if(!res.ok)throw Error('Monitor service unavailable');
     return res.json();
   }
@@ -65,10 +81,41 @@ const MonitorFeed=(()=>{
     $('shotMessage').textContent=[name(m.club),m.hand,sent(m),s.savedAt].join(' · ');
     if(receive)receive(s,allowCapture&&m.session===session&&age<2.5,age);
   }
-  async function poll(op,run){
+  async function browserShot(reading,run){
+    if(run!==generation)return;
+    const at=performance.now();
+    const shot={...reading,session,id:newId(),view:$('angle').value,mode:'square',delivery:'practice'};
+    for(let attempt=0;attempt<3&&run===generation;attempt++){
+      try{
+        const data=await request('reading',{shot,delay:(performance.now()-at)/1000});
+        if(data.received!==shot.id)throw Error();
+      }catch{
+        $('shotMessage').textContent='Waiting for the server to save this shot…';
+        await new Promise(resolve=>setTimeout(resolve,400));
+        continue;
+      }
+      if(run===generation)importShot({...shot,age:(performance.now()-at)/1000},true);
+      return;
+    }
+    if(run===generation)halt('Could not confirm the shot. Check the journal and network before restarting.');
+  }
+  function connect(device,run){
+    disconnect=SquareBLE.open(device,{
+      selection:()=>({club:club.value,hand:hand.value}),
+      status:(label,pair)=>{
+        if(run!==generation)return;
+        $('monitorState').textContent=[label,pair?.club,pair?.hand].filter(Boolean).join(' · ');
+        $('monitorState').classList.toggle('ready',label==='Ready');
+      },
+      shot:reading=>browserShot(reading,run),
+      fail:reason=>{if(run===generation)halt(reason);}
+    });
+  }
+  async function poll(op,run,device){
     try{
       const data=await request(op);
       if(run!==generation)return;
+      lastContact=performance.now();
       if(data.busy||(!data.active&&running)){
         const reason=data.busy?'Another session controls Square.':'Session expired. Start again.';
         $('monitorState').textContent=reason;
@@ -82,9 +129,14 @@ const MonitorFeed=(()=>{
         if(['LH','RH'].includes(d.hand))hand.value=d.hand;
       }
       if(!camera())$('bayTitle').textContent=name(club.value);
-      $('monitorState').textContent=!data.online?'Waiting for connector':!matching?'Connector available':
-        [d.square,d.club,d.hand,modeField.value==='gspro'?'GSPro · '+d.gspro:''].filter(Boolean).join(' · ');
-      $('monitorState').classList.toggle('ready',d.square==='Ready'&&matching);
+      if(direct()){
+        if(op==='start')connect(device,run);
+        if(!running)$('monitorState').textContent='Bluetooth · Select a monitor to start';
+      }else{
+        $('monitorState').textContent=!data.online?'Waiting for connector':!matching?'Connector available':
+          [d.square,d.club,d.hand,modeField.value==='gspro'?'GSPro · '+d.gspro:''].filter(Boolean).join(' · ');
+        $('monitorState').classList.toggle('ready',d.square==='Ready'&&matching);
+      }
       pending=data.pending;
       if(running){
         for(const m of pending)importShot(m,true);
@@ -95,25 +147,30 @@ const MonitorFeed=(()=>{
     }catch(e){
       if(run===generation)$('monitorState').textContent='Monitor service unavailable · retrying';
       if(run===generation&&op==='start'){halt('Could not start monitor. Try again.');return;}
+      if(run===generation&&running&&direct()&&performance.now()-lastContact>7500){
+        halt('Server connection lost. Check the journal before reconnecting Square.');return;
+      }
     }
     if(run===generation&&enabled()&&$('liveBox').open)
-      timer=setTimeout(()=>poll(running?'pulse':'peek',run),running?400:2200);
+      timer=setTimeout(()=>poll(running?'pulse':'peek',run),running&&!direct()?400:2200);
   }
   $('recover').onclick=()=>{
     pending.forEach(m=>importShot(m,false));show('recover',false);
     $('shotMessage').textContent='Recovered shots in Journal.';
   };
-  function start(callback,fail){
+  function start(callback,fail,device){
     clearTimeout(timer);running=true;receive=callback;halt=fail;
     session=newId();
     modeField.disabled=true;show('recover',false);
-    poll('start',++generation);
+    poll('start',++generation,device);
   }
   function stop(){
     generation++;clearTimeout(timer);
+    if(disconnect){disconnect();disconnect=null;}
     if(running)request('stop').catch(()=>{});
     modeField.disabled=false;running=false;receive=null;
     $('monitorState').textContent='Session stopped';
+    $('monitorState').classList.remove('ready');
   }
-  return {enabled,prepare,configure,start,stop,describe,camera};
+  return {setup,enabled,direct,prepare,configure,start,stop,describe,camera};
 })();

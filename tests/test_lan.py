@@ -41,6 +41,20 @@ class LanTest(unittest.TestCase):
         self.h.headers["Origin"]="https://example.org"
         self.assertFalse(self.h.allowed(True))
 
+    @patch.multiple(server,PROXY="10.1.2.4",HTTPS_HOST="rangebook.home.arpa")
+    def test_only_private_proxy_can_assert_secure_origin_and_client(self):
+        h=self.h
+        h.headers={"Host":"rangebook.home.arpa","Origin":"https://rangebook.home.arpa",
+                   "X-Forwarded-Proto":"https","X-Forwarded-For":"192.168.50.14","X-Rangebook":"local"}
+        self.assertFalse(h.allowed(True))
+        h.client_address=("10.1.2.4",5000)
+        self.assertTrue(h.allowed(True))
+        for key,value in (("Host","10.1.2.3:8787"),("Origin","http://rangebook.home.arpa"),
+                          ("X-Forwarded-Proto","http"),("X-Forwarded-For","10.0.1.102"),
+                          ("X-Forwarded-For","192.168.50.14, 192.168.50.15"),("X-Forwarded-For","")):
+            with patch.dict(h.headers,{key:value}):
+                self.assertFalse(h.allowed(True))
+
     def test_simulator_download_is_self_contained(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

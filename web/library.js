@@ -17,6 +17,11 @@ const library=(()=>{
     if(!res.ok)throw Error('Cannot read the local library. Reload the app.');
     simulator=res.headers.get('X-Rangebook-Simulator')==='square';
     const data=await res.json();
+    if(data.httpsHost&&!window.isSecureContext){
+      document.getElementById('lanIntro').textContent='Use trusted HTTPS for webcam and Square Bluetooth capture in Chrome.';
+      const secure=document.getElementById('securePage');
+      secure.href='https://'+data.httpsHost+'/';secure.hidden=false;
+    }
     profiles=data.profiles;camera=!!data.camera;rev=data.rev;return data.state;
   }
   async function post(path,body,type,recording=false){

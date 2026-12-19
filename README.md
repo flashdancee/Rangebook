@@ -30,6 +30,44 @@ Profiles are for trusted users of the same installation. Anyone with access can 
 
 The dashboard combines the paper and forest palette of [Links Almanac](concepts/links-almanac.png) with the replay layout of [Night Range](concepts/night-range.png). Choose a shot at the top. For a recording, select one of six frames to seek, or **Review** to correct marker timing. For a shot without video, **Review** opens the shot so you can attach a clip. The line on the illustrated course is a visual cue using launch and direction, with lateral distance when available. It is not a measured flight or a ballistics calculation.
 
+## Direct webcam and Square capture over HTTPS
+
+On a Windows PC with Bluetooth, open the trusted HTTPS site in desktop Chrome. Choose **Live → Square · Browser Bluetooth**, confirm your golfer, hand and club, and select a camera or **Shot data only**. Turn on the Square Home Edition and close other software connected to it. Click **Connect Square**, pick the monitor in Chrome and grant camera access if prompted. Wait for **Ready** and seven seconds of video buffer before swinging. Keep the tab visible. If the connection drops, click **Connect Square** again. **Camera only** also works without a monitor.
+
+The PC talks directly to Square. The browser transfers readings to the golfer's server inbox, then saves the journal and attaches the recorded swing. No Windows package or GSPro session is required. The [Bluetooth device picker](https://developer.chrome.com/docs/capabilities/bluetooth) needs a user action. The service ID follows the [allsquare protocol](https://docs.rs/crate/allsquare/0.6.0), with wire fields matched to the existing Windows connector. Physical firmware and Bluetooth support can vary. If direct mode is unavailable, use the Windows connector below. The GSPro companion still uses the connector.
+
+### Internal HTTPS proxy
+
+Use a dedicated private proxy with only TCP 443 open to the trusted client subnet. Configure local DNS for the site. Use [Caddy local HTTPS](https://caddyserver.com/docs/automatic-https#local-https) and keep the CA data directory private and persistent. Do not forward WAN ports. For a proxy directly receiving client traffic, the example below sets the client address from the actual TCP peer.
+
+```caddyfile
+{
+    auto_https disable_redirects
+    skip_install_trust
+    servers {
+        protocols h1 h2
+        strict_sni_host on
+    }
+}
+
+rangebook.home.arpa {
+    bind 0.0.0.0
+    tls internal
+    @home remote_ip 192.168.1.0/24
+    handle @home {
+        reverse_proxy 10.0.0.50:8787 {
+            header_up X-Forwarded-For {remote_host}
+            header_up Host rangebook.home.arpa
+        }
+    }
+    respond 403
+}
+```
+
+Adapt the addresses to your network. In addition to the LAN settings below, set `RANGEBOOK_PROXY_IP` to the proxy's private IPv4 address and `RANGEBOOK_HTTPS_HOST` to the exact internal hostname. Permit TCP 8787 from that proxy on the backend. Append `-f compose.https.yaml` to the LAN Compose command. The backend verifies the actual proxy address, host, scheme, forwarded client subnet and request origin. The internal proxy-to-app hop uses HTTP. The original direct HTTP endpoint stays available on the trusted LAN for the Windows fallback.
+
+Copy **only the public root certificate** in DER format to `private/Rangebook-Root.cer` before starting this override. It is mounted read-only and served at `/Rangebook-Root.cer`. Verify its SHA-256 against a trusted copy before importing it into a client trust store. Trusting a root affects every hostname that client accepts from the CA. Never distribute a CA private key or rely on clicking through browser warnings.
+
 ## Windows simulator on a trusted LAN
 
 Open the server address on port 8787 directly for profiles, CSV imports, uploaded videos, analysis, the journal and replay. The server can also capture a configured network camera. The browser on a plain HTTP LAN address cannot directly use the PC's webcam. The Windows package connects that computer's Bluetooth radio to Square and opens the app on [localhost](http://127.0.0.1:8787/), which meets [browser camera requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
@@ -38,7 +76,7 @@ Open the server address on port 8787 directly for profiles, CSV imports, uploade
 
 1. On the Windows x64 simulator PC, select **Download for Windows x64** from the dashboard. Choose **Extract All** once. The ZIP includes the Python runtime, Bleak and its Windows dependencies. The simulator PC needs no separate Python installation, package downloads, SSH or GSPro.
 2. Enable Bluetooth, turn on Square and close any other Square clients. Open **Start Rangebook.cmd** in the extracted folder. Minimize the connector window and leave it running. You can bookmark the local address while it's running. Opening the same script a second time reopens the dashboard.
-3. Confirm your golfer and choose **Live**. The Windows connection defaults to **Square practice**. Pick the club, hand and camera, or select **Shot data only**. Press **Start session** and wait for **Ready**. When using a camera, allow seven seconds for the buffer. Keep the tab visible.
+3. Confirm your golfer and choose **Live**. The Windows connection defaults to **Square · Connector**. Pick the club, hand and camera, or select **Shot data only**. Press **Start session** and wait for **Ready**. When using a camera, allow seven seconds for the buffer. Keep the tab visible.
 4. Hit one shot. Confirm the readings and, with a camera, check the replay. Stop the session before closing the windows. The server stores the shots and videos. There is no simulator socket in Square practice.
 
 **Optional GSPro mode** — Start GSPro with **Open API** selected, leave SQG GSPro Connect closed and select **Live → GSPro Companion**. This mode also forwards shots to the game.
@@ -66,7 +104,8 @@ The [standalone connector](connector/rangebook_connector.py) runs on the Bluetoo
 | Choose under Live | Connections |
 | --- | --- |
 | Camera only | Manual save or optional sound trigger, no Bluetooth |
-| Square practice | Square HE over BLE to Rangebook |
+| Square · Browser Bluetooth | Direct Square HE connection in a supported secure browser |
+| Square · Connector | Square HE via the Windows package or standalone Python connector |
 | GSPro Companion | One Square BLE connection, local journal and GSPro Open Connect v1 over TCP |
 
 ### Manual connector setup for other installations
@@ -74,7 +113,7 @@ The [standalone connector](connector/rangebook_connector.py) runs on the Bluetoo
 Skip this section when using the Windows package.
 
 1. Power up Square. Close Square Golf, SQG GSPro Connect, the previous simulator bridge and any other app controlling the device. Companion acts as the Open Connect client itself. You still need a working GSPro installation and entitlement to play. For Companion, start GSPro, sign in and select **Open API**. See [Square's vendor workflow](https://squaregolf.com/pages/software-3ps-gspro) for the standard alternative with SQG.
-2. Select **Live → Square practice** or **GSPro Companion → Set up connector**. Download the Python file from Rangebook or use the copy in this repository. With Python 3.11+ installed, run these commands in its folder. On Windows, `py` can replace `python`. On Linux, use a virtual environment.
+2. Select **Live → Square · Connector** or **GSPro Companion → Set up connector**. Download the Python file from Rangebook or use the copy in this repository. With Python 3.11+ installed, run these commands in its folder. On Windows, `py` can replace `python`. On Linux, use a virtual environment.
 
 ```sh
 python -m pip install bleak==2.0.0
@@ -205,10 +244,13 @@ The portable HTML version keeps clips and marks in memory. Practice records use 
 ```sh
 node tests/lab.test.js
 node tests/insights.test.js
+node tests/square.test.js
 python3 -m unittest discover -s tests
 docker compose config -q
 docker compose -f compose.yaml -f compose.ai.yaml config -q
 node report.js /path/to/PlayerShots.csv
 ```
+
+Run `node tests/browser-square.cjs` with Playwright, Chromium and FFmpeg installed for a separate integration test. It uses Chrome’s Bluetooth emulator, synthetic camera and notification data, and an isolated temporary database. Set `CHROMIUM` to override the browser executable path.
 
 The report command writes to `private/` and replaces the previous report for that basename. The personal folder and .env file are outside the Docker build context. Browser checks used Chromium, a GSPro PlayerShots file, synthetic practice data, a virtual webcam and microphone, an isolated HTTP MJPEG feed and the [GolfDB test clip](https://github.com/wmcnally/golfdb). No third-party videos or weights are bundled in Git. Real camera hardware, RTSP and Intel GPU performance still need testing.

@@ -34,6 +34,13 @@ CAMERA_SLOT = BoundedSemaphore(1)
 ANALYSIS = os.environ.get("RANGEBOOK_ANALYSIS")=="1"
 LAN_IP = os.environ.get("RANGEBOOK_LAN_IP","")
 LAN = ipaddress.IPv4Network(os.environ["RANGEBOOK_SUBNET"]) if LAN_IP else None
+PROXY = os.environ.get("RANGEBOOK_PROXY_IP","")
+HTTPS_HOST = os.environ.get("RANGEBOOK_HTTPS_HOST","")
+PUBLIC_CA = Path("/run/Rangebook-Root.cer")
+if PROXY or HTTPS_HOST:
+    if (not LAN or not ipaddress.IPv4Address(PROXY).is_private
+            or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+",HTTPS_HOST)):
+        raise ValueError("Configure a private reverse proxy and an internal hostname.")
 if LAN and (not LAN.is_private or not ipaddress.IPv4Address(LAN_IP).is_private):
     raise ValueError("Use a private address and private network for LAN access.")
 
@@ -145,11 +152,21 @@ class Handler(BaseHTTPRequestHandler):
             self.path="/api/"+match[2]
         host = self.headers.get("Host","")
         origin = self.headers.get("Origin")
+        scheme = "http"
         valid_host=bool(re.fullmatch(r"(localhost|127\.0\.0\.1)(:\d{1,5})?",host))
         if LAN and not ipaddress.ip_address(self.client_address[0]).is_loopback:
-            valid_host=host==LAN_IP+":8787" and ipaddress.ip_address(self.client_address[0]) in LAN
+            if PROXY and self.client_address[0]==PROXY:
+                scheme = "https"
+                try:
+                    forwarded = ipaddress.IPv4Address(self.headers.get("X-Forwarded-For",""))
+                except ValueError:
+                    forwarded = None
+                valid_host = (host == HTTPS_HOST and self.headers.get("X-Forwarded-Proto")=="https"
+                              and forwarded is not None and forwarded in LAN)
+            else:
+                valid_host=host==LAN_IP+":8787" and ipaddress.ip_address(self.client_address[0]) in LAN
         if (not valid_host
-                or origin not in (None,"http://"+host)
+                or origin not in (None,scheme+"://"+host)
                 or self.headers.get("Sec-Fetch-Site") in ("cross-site","same-site")
                 or (write and self.headers.get("X-Rangebook")!="local")):
             self.send_error(403)
@@ -171,6 +188,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in STATIC:
             page=STATIC[self.path]
             self.reply(page.read_bytes(),TYPES[page.suffix])
+        elif self.path=="/Rangebook-Root.cer" and PROXY and PUBLIC_CA.is_file():
+            self.reply(PUBLIC_CA.read_bytes(),"application/pkix-cert")
         elif self.path=="/Rangebook-Windows.zip" and LAN and (BASE/"connector"/"runtime.zip").is_file():
             self.reply(windows_bundle(),"application/zip")
         elif self.path=="/rangebook_connector.py":
@@ -197,7 +216,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_error(404)
                     return
                 profiles=[dict(id=i,name=n,hand=h) for i,n,h in db.execute("SELECT id,name,hand FROM golfers ORDER BY id")]
-                self.reply({"rev":row[0],"state":json.loads(row[1]),"camera":bool(CAMERA),"profiles":profiles})
+                self.reply({"rev":row[0],"state":json.loads(row[1]),"camera":bool(CAMERA),
+                            "profiles":profiles,"httpsHost":HTTPS_HOST})
         elif self.path=="/api/camera.mjpg" and CAMERA:
             self.stream_camera()
         elif re.fullmatch("/api/clips/[0-9a-f]{32}",self.path):

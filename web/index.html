@@ -17,7 +17,7 @@
 <main class="wrap">
   <div id="warning" role="status" hidden></div>
   <div id="saveState" role="status"></div>
-  <div class="lanHelp" id="lanHelp" hidden><span>Practice with Square on Windows. Extract the ZIP and open <b>Start Rangebook.cmd</b>. No Python install or GSPro needed.</span> <a href="/Rangebook-Windows.zip" download>Download for Windows x64 ↓</a></div>
+  <div class="lanHelp" id="lanHelp" hidden><span id="lanIntro">Practice with Square on Windows. Extract the ZIP and open <b>Start Rangebook.cmd</b>. No Python install or GSPro needed.</span> <a id="securePage" hidden>Open HTTPS ↗</a> <a href="/Rangebook-Windows.zip" download>Download for Windows x64 ↓</a></div>
   <section id="home" hidden>
     <div class="line homeHead"><span class="label" id="homeInfo"></span><select id="homePick" aria-label="Choose a shot or swing"></select></div>
     <div class="board">
@@ -245,12 +245,15 @@
     </div>
     </div>
     <aside>
-      <label id="monitorLine">Connection<select id="monitorMode"><option value="">Camera only</option><option value="square">Square practice</option><option value="gspro">GSPro Companion</option></select></label>
+      <label id="monitorLine">Connection<select id="monitorMode"><option value="">Camera only</option><option id="browserBLE" value="browser" hidden disabled>Square · Browser Bluetooth</option><option value="square">Square · Connector</option><option value="gspro">GSPro Companion</option></select></label>
+      <small id="bluetoothHelp" hidden>For direct Square access, use desktop Chrome on Windows with Bluetooth enabled. You can still record video here.</small>
       <div id="monitorSetup" hidden>
         <div class="pair"><label>Club<select id="monitorClub"></select></label>
           <label>Golfer<select id="monitorHand"><option value="RH">Right-handed</option><option value="LH">Left-handed</option></select></label></div>
         <small id="gsHint">Choose Open API in GSPro and close SQG GSPro Connect. Rangebook handles Bluetooth.</small>
         <small id="squareHint">Turn on Square and close other apps using it. Rangebook connects directly over Bluetooth. Leave GSPro closed.</small>
+        <small id="browserHint" hidden>Turn on Square and close other Square apps. Choose your monitor in the browser prompt. No launcher or GSPro needed.</small>
+        <small id="helperLink" hidden>For connector modes, <a href="/Rangebook-Windows.zip" download>download the Windows package</a>. Extract all and run Start Rangebook.cmd.</small>
         <details id="connectorSetup"><summary>Set up connector</summary>
           <p>On the PC beside Square, close other Square apps. Install Python 3.11 or newer and <a href="/rangebook_connector.py" download>download the connector</a>. Run these in its folder.</p>
           <code>python -m pip install bleak==2.0.0<br>python rangebook_connector.py</code>
@@ -310,6 +313,7 @@
 <script src="app.js"></script>
 <script src="compare.js"></script>
 <script src="gallery.js"></script>
+<script src="square.js"></script>
 <script src="monitor.js"></script>
 <script src="live.js"></script>
 <script src="insights.js"></script>

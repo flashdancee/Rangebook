@@ -65,10 +65,7 @@ const Dashboard=(()=>{
     $('homeBones').width=1;
   }
   function setup(){
-    if(library.simulator){
-      $('monitorMode').value='square';
-      show('connectorSetup',false);
-    }
+    MonitorFeed.setup();
     setInterval(storage,60000);
     document.addEventListener('visibilitychange',storage);
     show('golferBtn',true);show('homeTab',true);

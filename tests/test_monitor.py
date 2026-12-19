@@ -118,6 +118,31 @@ class Inbox(unittest.TestCase):
             self.assertFalse(self.control("pulse")["active"])
             self.assertTrue(self.control("start",2)["active"])
 
+    def test_browser_lease_scopes_readings_and_keeps_connector_idle(self):
+        start=dict(CONFIG,mode="square",direct=True,op="start")
+        def send(body,profile=2):
+            return self.monitor.handle(self.db,"control",body,profile)
+        record=dict(start,op="reading",shot=self.shot,delay=.1)
+        with self.assertRaises(ValueError):
+            send(record)
+        self.assertTrue(send(start)["active"])
+        self.assertIsNone(self.monitor.handle(self.db,"device",{"peer":"c"*32})["control"])
+        with self.assertRaises(ValueError):
+            send(record,1)
+        for _ in range(2):
+            self.assertEqual(send(record)["received"],self.shot["id"])
+        shots=send(dict(start,op="pulse"))["pending"]
+        self.assertEqual(len(shots),1)
+        self.assertEqual((shots[0]["mode"],shots[0]["delivery"]),("square","practice"))
+        self.assertEqual(send(dict(start,op="stop"))["active"],False)
+        self.assertFalse(self.control("peek",1)["pending"])
+        with self.assertRaises(ValueError):
+            send(record)
+        with self.assertRaises(ValueError):
+            send(dict(start,mode="gspro"))
+        self.assertTrue(self.control("start")["active"])
+        self.assertEqual(self.monitor.handle(self.db,"device",{"peer":"c"*32})["control"],CONFIG)
+
     def test_invalid_readings_rejected(self):
         for field,value in [("vla",float('nan')), ("id",""), ("speed",True), ("club","bogus")]:
             with self.assertRaises(ValueError):
