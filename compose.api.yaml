@@ -1,0 +1,44 @@
+# Use instead of compose.coach.yaml for API billing. Only the AI service
+# receives the key file. Never place the key itself in a Compose setting.
+services:
+  rangebook:
+    environment:
+      RANGEBOOK_COACH: "1"
+    volumes:
+      - review-socket:/bridge:ro
+  coach:
+    build:
+      context: ./coach
+      target: api
+    image: rangebook/coach:api
+    environment:
+      RANGEBOOK_AI_PROVIDER: ${RANGEBOOK_AI_PROVIDER:?Choose claude or openai}
+      RANGEBOOK_AI_HOURLY_LIMIT: ${RANGEBOOK_AI_HOURLY_LIMIT:-12}
+    secrets:
+      - review_api_key
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=128m
+    volumes:
+      - review-socket:/bridge
+    networks:
+      - review-outbound
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "python", "-c", "import pathlib; assert pathlib.Path('/bridge/coach.sock').is_socket() and pathlib.Path('/run/secrets/review_api_key').open().read(1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+volumes:
+  review-socket:
+networks:
+  review-outbound:
+secrets:
+  review_api_key:
+    file: ${RANGEBOOK_AI_KEY_FILE:?Set a path to a private key file outside Git}

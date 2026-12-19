@@ -100,7 +100,7 @@ dialog::backdrop{background:#0a251fb3}
 dialog p,dialog small,dialog h3{margin:14px 0}
 .close{font-size:26px;border:0;background:transparent;padding:0 5px;line-height:1}
 label{display:block;margin:8px 0;font-size:13px;font-weight:600}
-label input,label select,textarea,#csv{display:block;width:100%;margin-top:5px;font-size:14px;font-weight:450}
+label input,label select,textarea{display:block;width:100%;margin-top:5px;font-size:14px;font-weight:450}
 .check input{display:inline;width:auto}
 .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
 .error,#warning{color:#9c3723}
@@ -157,7 +157,6 @@ dialog{padding:20px}
 #scanNote:empty,#audioNote:empty{display:none}
 
 #retest{margin-top:10px}
-#compare{margin-top:14px}
 #duel{max-width:min(95vw,1080px);width:100%;max-height:95dvh}
 #duel .comparePick{margin:18px 0;flex-wrap:wrap}
 #duel .film{gap:12px}
@@ -200,7 +199,7 @@ fieldset{padding:0;margin:0;border:0;min-width:0}
 #liveNote{min-height:66px;margin-bottom:6px}
 #liveBtn{display:inline-flex;align-items:center;gap:3px}
 @media(max-width:790px){.capture{grid-template-columns:100%;gap:7px}.monitor{min-height:190px;aspect-ratio:16/9;width:100%}#liveBox{padding:15px}}
-@media(max-width:530px){.header .actions{width:auto;margin-left:auto}.header .brand{font-size:19px;gap:5px}.brand svg{width:26px}.header button{padding-left:4px;padding-right:4px}.header #importBtn{padding:7px 10px}.header .dark span{display:none}nav{gap:5px}nav button{font-size:12px}.header #liveBtn{padding:8px}}
+@media(max-width:530px){.header .actions{width:auto;margin-left:auto}.header .brand{font-size:19px;gap:5px}.brand svg{width:26px}.header button{padding-left:4px;padding-right:4px}.header .dark span{display:none}nav{gap:5px}nav button{font-size:12px}.header #liveBtn{padding:8px}}
 
 
 .monitor video{max-height:none}
@@ -306,10 +305,8 @@ h2{font-size:25px}
 .cardLine b{font-size:20px}
 #cardData p{margin:16px 0 0;max-width:42ch}
 #miniStage{position:relative;background:#112f22;border-radius:5px;overflow:hidden;flex:1;min-height:240px}
-#homeFilm,#homeBones,#quickFilm,#quickBones,#quickReplay{position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:contain;border-radius:0}
-#quickReplay{z-index:3;background:#112f22}
-#homeBones,#quickBones{pointer-events:none}
-#backCamera{position:absolute;top:10px;right:10px;font-size:12px;color:var(--ink)}
+#homeFilm,#homeBones{position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:contain;border-radius:0}
+#homeBones{pointer-events:none}
 #launchCard{position:absolute;inset:0;background:url(links.png) center/cover;color:var(--ink);padding:5%}
 #launchCard h2{font-size:clamp(32px,4vw,60px)}
 #camOptions .pair:has(#manualClub[hidden]){grid-template-columns:100%}
@@ -386,3 +383,59 @@ h2{font-size:25px}
  .linksArt h1{font-size:32px}
  #liveBox .monitor{min-height:185px}
 }
+
+/* The setup dialog is a view onto the live session, independent of capture. */
+#liveBox{width:min(94vw,915px);max-height:94dvh;padding:18px 22px}
+#liveBox .capture{margin-top:8px;align-items:start}
+#liveBox .monitor{flex:none;aspect-ratio:16/9;min-height:0;width:100%}
+#liveBox label{margin:5px 0;font-size:12px}
+#liveBox label select,#liveBox label input{margin-top:2px;padding:6px 8px;font-size:13px}
+#liveBox small{margin:5px 0}
+#liveBox .full{padding-block:8px;margin-top:6px}
+#liveNote{min-height:0;font-size:13px;margin:6px 0;line-height:1.35}
+#sessionBar{background:var(--ink);color:var(--paper);position:sticky;top:0;z-index:4}
+#sessionBar>.wrap{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 18px;padding:9px 0}
+.liveStatus{display:grid;gap:1px;flex:1 1 280px;overflow-wrap:anywhere}
+#liveState{font-size:14px}
+#liveState:before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#ff995b;margin-right:8px}
+#liveState.ready:before{background:#bce987}
+#liveSummary{font-size:12px;color:#eee6d2}
+#sessionBar button,#sessionBar select{color:var(--ink);padding:7px 10px;font-size:13px}
+#sessionBar #endLive{background:#fee1cb}
+#sessionBar label{font-size:11px;margin:0}
+#sessionBar select{margin:1px 0 0}
+#sessionBar .pair{gap:8px;grid-template-columns:auto auto}
+#endedNotice,#awaiting{background:#f7eedc;border-left:3px solid var(--rust);padding:14px;margin:12px 0}
+#sessionBar:not([hidden])~main .heading{margin:16px 0}
+#sessionBar:not([hidden])~main h1{font-size:32px}
+#sessionBar:not([hidden])~main #detail{font-size:13px;margin:7px 0}
+#sessionBar:not([hidden])~main #clip{max-height:36dvh}
+#review:has(#cols th:nth-child(7)) :is(th,td){padding-inline:5px}
+#review:has(#cols th:nth-child(7)) th{letter-spacing:.02em}
+@media(max-height:730px) and (min-width:891px){
+ #liveBox{padding:12px 20px}
+ #liveBox .capture{margin-top:2px}
+ #liveBox label{margin:3px 0}
+ #liveBox label select{padding-block:4px}
+}
+@media(max-width:890px){#sessionBar{position:static}#liveBox .monitor{max-height:33dvh}}
+
+
+#duel output{font-size:13px;font-weight:600;color:var(--teal)}
+#duel .film button{font-size:13px;padding:7px 10px}
+#compareHelp{background:#e7efda;padding:7px 10px;border-radius:5px;color:var(--ink)}
+@media(min-width:651px){
+ #duel{padding:16px 22px}
+ #duel .comparePick{margin:8px 0}
+ #duel h3,#duel p,#syncTime{margin:5px 0}
+ #duel video{height:clamp(145px,calc(94dvh - 365px),360px);margin:6px 0}
+}
+
+
+#sessionBar:focus{outline:none}
+.reviewActions{margin-bottom:12px}
+.reviewActions button{font-size:13px;flex:1;padding-inline:7px}
+#syncTools .line{flex-wrap:wrap}
+#coachBox{width:740px;max-width:94vw;max-height:92dvh}
+#coachSheets img{width:100%;border-radius:6px;display:block}
+#coachResult{white-space:pre-line;line-height:1.6;margin-top:15px;overflow-wrap:anywhere}

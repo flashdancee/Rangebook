@@ -72,3 +72,24 @@ test('crossing the aim line can still finish inside the requested window',()=>{
   assert.equal(twenty.rightLeft,2);assert.equal(twenty.rlInside,2);
   assert.equal(twenty.wideLeftStart,1);assert.equal(twenty.wideLeft,1);
 });
+
+test('carry uses full readings, preserves sign symmetry and leaves measured results alone',()=>{
+  const shot={kind:'full',speed:69,vla:13,axis:0,spin:2600};
+  const yardage=Lab.carryYards(shot);
+  assert.ok(yardage>220&&yardage<275);
+  assert.ok(Lab.carryYards({...shot,axis:55})<yardage);
+  assert.equal(Lab.carryYards({...shot,axis:-55}),Lab.carryYards({...shot,axis:55}));
+  for(const invalid of [{kind:'putt'},{vla:-1},{spin:0},{axis:null},{speed:Infinity}])
+    assert.equal(Lab.carryYards({...shot,...invalid}),null);
+  assert.equal(Lab.measured({monitor:shot,carry:null,side:null}),false);
+});
+test('user markers win and Square timing never leaks into unrelated video',()=>{
+  const result={summary:{events:{times:[0,1,2]}}};
+  assert.equal(Lab.impact(8,3,result,1.9).time,3);
+  assert.equal(Lab.impact(8,null,result,null).time,2);
+  assert.equal(Lab.impact(8,null,result,1.9).time,6.1);
+  assert.equal(Lab.impact(8,null,null,null),null);
+  assert.equal(Lab.impact(1,2,null,1.9),null);
+  const frames=[[5.85,.28],[6.16,.57],[6.35,.29]].map(([time,y])=>[time,{15:[.5,y,.8]}]);
+  assert.equal(Lab.impact(8,null,{frames},1.9).time,6.16);
+});

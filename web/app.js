@@ -9,7 +9,7 @@ const option=(v,t)=>`<option value="${esc(v)}">${esc(t)}</option>`;
 const values=(arr,f)=>Array.from(new Set(arr.map(f)));
 const clubName = c=>({DR:'Driver',W3:'3 wood',H3:'3 hybrid',LW:'Lob wedge',SW:'Sand wedge',GW:'Gap wedge',PW:'Pitching wedge'}[c] || (/^I\d$/.test(c)?c[1]+' iron':c));
 const clipStore=new Map();
-let rounds=JSON.parse($('seed').textContent), tests=[], current, shots=[], selected, mode, pending, editing, activeClip;
+let rounds=JSON.parse($('seed').textContent), tests=[], current, shots=[], selected, mode, editing, activeClip;
 const targetLabel=t=>t.videoOnly?t.cue:t.target==null?'±'+t.radius+' yd fairway':t.target+' yd target';
 const saveLabel=library.local?'Saved in this browser. Clips are temporary.':'Practice saved locally · SQLite';
 
@@ -27,12 +27,13 @@ async function boot(){
     tests=data.tests;
     if(data.rounds)rounds=data.rounds;
     for(const group of [...tests,rounds])group?.shots.forEach(library.restore);
-    $('location').textContent=library.local?'Portable report · No cloud':'Local library · No cloud';
+    $('location').textContent=library.local?'Portable report · No cloud':library.coach?'Local library · Optional AI review':'Local library · No cloud';
   }catch(e){
     warn(library.local?'Browser history unavailable. Export tests before closing.':e.message);
     if(!library.local)return;
   }
   document.body.inert=false;
+  show('roundTab',!!rounds);
   if(rounds)showRounds();
   if(library.local){if(!rounds)switchMode('test');}
   else {Dashboard.setup();switchMode('home');}
@@ -46,7 +47,7 @@ function showRounds(){
   switchMode('course');
 }
 function switchMode(next,session){
-  if(next==='course'&&!rounds){openImport();return;}
+  if(next==='course'&&!rounds)return;
   mode=next;
   show('home',mode==='home');
   $('homeTab').setAttribute('aria-pressed',mode==='home');
@@ -62,7 +63,9 @@ function switchMode(next,session){
   if(mode==='log'){renderTrends();renderJournal();$('clip').pause();return;}
   if(test){
     current=session??current??tests[0]??sample;
-    $('session').innerHTML=[...tests,sample].map(t=>option(t.id,t.date+' · '+t.club+' · '+t.cue)).join('');
+    const sessions=[...tests,sample];
+    if(!sessions.includes(current))sessions.unshift(current);
+    $('session').innerHTML=sessions.map(t=>option(t.id,t.date+' · '+t.club+' · '+t.cue)).join('');
     $('session').value=current.id;
     $('notes').value=current.notes;
     $('saver').textContent=current===sample?'Sample changes last until reload.':saveLabel;
@@ -99,12 +102,13 @@ function render(){
   document.querySelector('.map').parentElement.hidden=!!filmOnly;
   show('quality',!filmOnly);
   if(filmOnly)$('subtitle').textContent=current.monitor?
-    shots.length+' live shots · Launch direction is relative to the aim line. Verify spin signs against the device.':
-    shots.length+' swings · Review clips and mark takeaway, top and impact.';
+    'Estimated carry assumes level ground and still air. Roll is excluded.':
+    shots.length+' swings · Review clips and compare timing.';
   $('retest').textContent=history?'Start a fairway test →':'Repeat this setup →';
   $('mapUnits').textContent='Yards';
   $('n').textContent=shots.length;
-  if(!shots.includes(selected)) selected=shots[0];
+  if(!shots.includes(selected))selected=filmOnly?shots.at(-1):shots[0];
+  show('journalNote',!history&&(!filmOnly||!!shots.length));
   renderLog();draw();selectShot(selected);
 }
 function renderCourseStats(all){
@@ -139,7 +143,7 @@ function renderTestStats(){
   const [title,tip]=Lab.advice(current);
   $('tipTitle').textContent=title;$('tip').textContent=tip;
   $('qualityTitle').textContent='How it works  ·  '+(a.n+b.n)+' measured shots  ·  '+(shots.length-a.n-b.n)+' video-only entries';
-  $('qualityNote').textContent=current.target==null?'Only left and right distance count. Shots on the boundary count as hits. Watch carry separately to check for a distance trade-off.':'Distance from target is approximated using carry difference and offline distance as perpendicular axes. Only use comparable range measurements. The radius includes the boundary. A single test cannot establish cause. Select Edit to tag an imported shot A or B.';
+  $('qualityNote').textContent=current.target==null?'Only left and right distance count. Shots on the boundary count as hits. Watch carry separately to check for a distance trade-off.':'Distance from target is approximated using carry difference and offline distance as perpendicular axes. Only use comparable range measurements. The radius includes the boundary. A single test cannot establish cause. Select Edit to tag a shot A or B.';
 }
 function draw(){
   const history=mode==='course', data=shots.filter(Lab.measured);
@@ -176,12 +180,15 @@ function draw(){
 function renderLog(){
   const history=mode==='course';
   if(!history&&current.monitor){
-    $('cols').innerHTML='<tr><th>Shot</th><th>Ball mph</th><th>Launch</th><th>Start</th><th>Spin rpm</th></tr>';
+    $('cols').innerHTML='<tr><th>Shot</th><th>Ball mph</th><th>Launch</th><th>Start</th><th>Spin rpm</th><th>Spin axis</th><th>Est. carry</th></tr>';
     $('rows').innerHTML=shots.map((s,i)=>{
       const m=s.monitor;
+      const carry=Lab.carryYards(m);
+      const axis=Number.isFinite(m.axis)?(m.axis>0?'+':'')+fmt(m.axis)+'°':'—';
       return `<tr data-i="${i}"><td><button class="link">#${i+1} ${esc(s.savedAt)} ${s.clip?'▷':''}</button></td>
-        <td>${fmt(m.speed/.44704)}</td><td>${fmt(m.vla)}°</td><td>${lr(m.hla,'°')}</td><td>${fmt(m.spin,0)}</td></tr>`;
-    }).join('');
+        <td>${fmt(m.speed/.44704)}</td><td>${fmt(m.vla)}°</td><td>${lr(m.hla,'°')}</td><td>${fmt(m.spin,0)}</td><td>${axis}</td>
+        <td><b>${carry===null?'—':carry+' yd'}</b></td></tr>`;
+    }).reverse().join('');
     return;
   }
   if(!history&&current.videoOnly){
@@ -192,7 +199,7 @@ function renderLog(){
         <td>${s.timing?fmt(s.timing.ratio,2)+'∶1':'—'}</td>
         <td>${Number.isFinite(r?.head)?fmt(r.head)+'%':'—'}</td>
         <td>${r?.reference?'Reference':r?'Saved':'—'}</td></tr>`;
-    }).join('');
+    }).reverse().join('');
     return;
   }
   $('cols').innerHTML='<tr>'+(history?['Shot time','Hole','Club','Carry','Offline','Start']:['Shot','Group','Carry','Offline','Miss','Tag']).map(t=>'<th>'+t+'</th>').join('')+'</tr>';
@@ -208,7 +215,7 @@ function selectShot(s,scroll=false){
   document.querySelectorAll('[data-i].on').forEach(e=>e.classList.remove('on'));
   document.querySelectorAll(`[data-i="${i}"]`).forEach(e=>e.classList.add('on'));
   if(scroll && s){
-    const row=$('rows').children[i],box=row.closest('.tablewrap');
+    const row=$('rows').querySelector(`[data-i="${i}"]`),box=row.closest('.tablewrap');
     box.scrollTop=row.offsetTop-$('rows').offsetTop-box.clientHeight/2+40;
   }
   const history=mode==='course';
@@ -222,6 +229,13 @@ function selectShot(s,scroll=false){
   $('jump').disabled=!s;
   if(s?.timing)$('detail').textContent+=' · Saved tempo '+fmt(s.timing.ratio,2)+'∶1';
   showPlayer(clipStore.get(s));
+  show('coachSingle',library.coach&&!!s?.clip?.id);
+  const waiting=mode==='test'&&current.videoOnly&&!s;
+  show('awaiting',waiting);
+  if(waiting){
+    show('dropzone',false);$('detail').textContent='';
+    $('awaiting').textContent='Your first swing will appear here.';
+  }
   PoseUI.select(s);
   if(s&&!clipStore.has(s))offerSavedSwings();
 }
@@ -391,24 +405,11 @@ $('shotForm').onsubmit=e=>{
   render();selectShot(shot,true);
 };
 document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
-function openSetup(data=null){
-  pending=data;$('setupForm').reset();
-  $('setupTitle').textContent=pending?'Import a range test':'New practice test';
-  $('setupError').textContent='';$('cue').value=pending?'Baseline':'';
-  $('date').value=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
-  show('mapping',!!pending);$('confirmData').required=!!pending;
-  if(pending){
-    const choose=(id,re,none)=>{
-      $(id).innerHTML=option(-1,none)+data.headers.map((h,i)=>option(i,h)).join('');
-      $(id).value=data.headers.findIndex(h=>re.test(h));
-    };
-    choose('carryCol',/^carry(?!.*(?:side|offline|lateral|deviation))/i,'Choose carry');
-    choose('sideCol',/off\s*line|side carry|lateral distance/i,'Choose offline');
-    choose('clubCol',/^club( name| type)?$/i,'One club only');
-    choose('groupCol',/^(group|block|test group)$/i,'Default A');
-    if(/\((m|metres|meters)\)/i.test(data.headers[+$('carryCol').value]))$('units').value='m';
-    updateClub();preview();
-  }
+function openSetup(){
+  $('setupForm').reset();
+  $('setupTitle').textContent='New practice test';
+  $('setupError').textContent='';
+  $('date').value=localDate();
   updateShape();
   $('setup').showModal();
 }
@@ -432,67 +433,15 @@ $('retest').onclick=()=>{
   updateShape();
 };
 $('newBtn').onclick=$('start').onclick=()=>openSetup();
-function updateClub(){
-  const col=+$('clubCol').value;
-  const list=col>=0?values(pending.rows,row=>row[col]).filter(Boolean):[];
-  $('onlyClub').innerHTML=list.length?list.map(c=>option(c,c)).join(''):option('','All rows');
-  $('onlyClub').disabled=!list.length;
-  $('newClub').value=$('onlyClub').value||'';
-}
-function convert(){
-  return Lab.convert(pending,{carry:+$('carryCol').value,side:+$('sideCol').value,group:+$('groupCol').value,club:+$('clubCol').value,
-    onlyClub:$('onlyClub').value,unit:$('units').value,flip:$('flip').value==='yes'});
-}
-function preview(){
-  $('confirmData').checked=false;
-  try{
-    const {shots,filtered,skipped}=convert();
-    $('preview').textContent=`${shots.length} shots · ${filtered} other club rows · ${skipped} invalid. First rows in yards (carry / offline) — `+shots.slice(0,3).map(s=>fmt(s.carry)+' / '+lr(s.side)).join(' · ');
-  }catch(e){$('preview').textContent=e.message;}
-}
-$('mapping').onchange=e=>{
-  if(e.target.id==='confirmData')return;
-  if(e.target.id==='clubCol')updateClub();
-  if(e.target.id==='onlyClub')$('newClub').value=$('onlyClub').value;
-  preview();
-};
 $('setupForm').onsubmit=e=>{
   e.preventDefault();
   try{
-    const shots=pending?convert().shots:[];
-    if(pending&&!shots.length)throw Error('No valid shots to import. Check your column mapping.');
     const club=$('newClub').value.trim(),cue=$('cue').value.trim();
     if(!club||!cue)throw Error('Enter a club and a practice cue.');
     const t={id:String(Date.now()),date:$('date').value,club,target:$('shape').value==='lane'?null:+$('distance').value,radius:+$('radius').value,
-      cue,source:pending?$('source').value:'Manual',notes:'',shots};
-    tests.unshift(t);save();$('setup').close();pending=null;switchMode('test',t);
+      cue,source:'Manual',notes:'',shots:[]};
+    tests.unshift(t);save();$('setup').close();switchMode('test',t);
   }catch(e){$('setupError').textContent=e.message;}
-};
-function openImport(){
-  $('csv').value='';$('importError').textContent='';$('importBox').showModal();
-}
-$('importBtn').onclick=openImport;
-$('csv').onchange=async e=>{
-  const file=e.target.files[0];if(!file)return;
-  try{
-    if(file.size>2*1024*1024)throw Error('Select a CSV under 2 MB.');
-    const data=Lab.parseCSV(await file.text());
-    if(Rounds.matches(data.headers)){
-      const next=Rounds.parse(data);
-      if(rounds){
-        const seen=new Set(rounds.shots.map(s=>s.key));
-        const fresh=next.shots.filter(s=>!seen.has(s.key));
-        next.duplicate+=next.shots.length-fresh.length;
-        next.shots=[...fresh,...rounds.shots];
-        next.missing=next.missing.filter(k=>rounds.missing.includes(k));
-      }
-      rounds=next;
-      if(!library.local)save();
-      $('importBox').close();showRounds();
-    }else{
-      $('importBox').close();openSetup(data);
-    }
-  }catch(err){$('importError').textContent=err.message;$('csv').value='';}
 };
 window.addEventListener('DOMContentLoaded',boot);
 

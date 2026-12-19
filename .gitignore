@@ -1,4 +1,18 @@
 private/
+# Local agent sign-ins, secrets, and personal Compose settings
+.codex/
+.claude/
+auth.json
+auth.json.*
+.credentials.json
+credentials.json
+secrets/
+*.secret
+*_api_key
+compose.override.yaml
+compose.override.yml
+compose.local.yaml
+compose.local.yml
 *.mp4
 *.mov
 *.webm

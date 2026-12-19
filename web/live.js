@@ -5,7 +5,63 @@
   show('lanHelp',lan);show('lanLive',lan);
   const startLabel=()=>MonitorFeed.direct()?'Connect Square':MonitorFeed.enabled()?'Start session':'Start camera';
   let stream, timer, canvasTimer, windows=[], started=false, saving=false, token=0, session, latest, mime;
-  const note=msg=>$('liveNote').textContent=msg;
+  let docked=false, barTimer, pendingShot, previous, triggerTime;
+  const note=msg=>{
+    $('liveNote').textContent=msg;
+    $('liveSummary').textContent=msg;
+  };
+  function refreshBar(){
+    const meter=MonitorFeed.enabled();
+    const state=meter?$('monitorState').textContent:'Camera on';
+    const secs=windows.length?Math.floor((performance.now()-windows[0].start)/1000):0;
+    $('liveState').textContent=[library.golfer?.name,state,stream?secs+' s buffered':'Shot data only'].filter(Boolean).join(' · ');
+    $('liveState').classList.toggle('ready',(!meter||$('monitorState').classList.contains('ready'))&&(!stream||secs>=7));
+    $('barKeep').disabled=$('keep').disabled;
+  }
+  function practice(group){
+    if(!started||docked)return;
+    docked=true;previous=current;
+    session=group;
+    $('golferBtn').disabled=true;
+    $('homeLive').textContent='Live controls';
+    $('liveSelectors').append($('monitorPick'));
+    show('liveSelectors',MonitorFeed.enabled());show('barKeep',!MonitorFeed.enabled());
+    show('reviewLive',true);show('sessionBar',true);
+    refreshBar();barTimer=setInterval(refreshBar,250);
+    box.close();
+    switchMode('test',group);
+    $('sessionBar').focus({preventScroll:true});
+    window.scrollTo(0,0);
+  }
+  function displayShot(s,autoplay=false){
+    const group=tests.find(t=>t.shots.includes(s));
+    if(!group||!docked)return;
+    session=group;
+    if(mode==='test'){
+      if(current!==group)switchMode('test',group);
+      else render();
+      selectShot(s,true);
+      if(!clipStore.has(s)&&stream){
+        show('dropzone',false);show('awaiting',true);
+        $('awaiting').textContent='Saving the replay…';
+      }
+      if(autoplay&&!box.open&&!document.querySelector('dialog[open]')&&video.src){
+        const url=video.src;
+        video.addEventListener('loadedmetadata',()=>{
+          if(!started||url!==video.src||selected!==s||mode!=='test'||document.querySelector('dialog[open]'))return;
+          video.muted=true;
+          video.currentTime=Math.max(0,video.duration-(s.monitor?3.65:5));
+          $('speed').value='.5';video.playbackRate=.5;
+          video.play().catch(()=>{});
+        },{once:true});
+      }
+    }else{
+      current=group;
+      if(mode==='log')renderJournal();
+      else if(mode==='home')Dashboard.render();
+      else if(mode==='swings')renderGallery();
+    }
+  }
   let audio,listener,delayedSave,blockedUntil=0;
   const automatic=()=>!MonitorFeed.enabled()&&$('feed').value==='webcam'&&$('mic').checked&&$('autoCapture').checked;
   // Look only for abrupt peaks. Base the threshold on the recent room noise.
@@ -57,8 +113,23 @@
     if(win.rec.state!=='inactive')win.rec.stop();
   }
   function stop(message){
-    token++;started=false;
-    MonitorFeed.stop();endReplay();
+    if(started&&pendingShot&&!saving)keep(pendingShot);
+    token++;started=false;pendingShot=null;
+    MonitorFeed.stop();clearInterval(barTimer);
+    if(docked){
+      docked=false;
+      $('autoCapture').checked=false;
+      show('sessionBar',false);show('reviewLive',false);
+      $('monitorSetup').prepend($('monitorPick'));
+      $('golferBtn').disabled=false;
+      $('homeLive').textContent='Start live session';
+      $('endedNotice').textContent=message||'Session stopped. Camera and monitor disconnected.';
+      show('endedNotice',true);
+      if(current===session&&!tests.includes(session)){
+        current=previous;
+        if(mode==='test')switchMode('test',current);
+      }
+    }
     clearInterval(listener);clearTimeout(delayedSave);delayedSave=null;
     if(audio){audio.close();audio=null;}
     clearInterval(timer);clearInterval(canvasTimer);
@@ -131,7 +202,7 @@
         note('Square selected. Waiting for the camera…');
       }
       if(!MonitorFeed.camera()&&MonitorFeed.enabled()){
-        started=true;MonitorFeed.start(onShot,stop,device);
+        started=true;MonitorFeed.start(onShot,stop,device,practice);
         $('begin').disabled=false;$('begin').textContent='Stop session';
         note('Shot data only. Wait for Square to report Ready.');return;
       }
@@ -154,9 +225,10 @@
       show('idle',false);show('gridLines',$('gridToggle').checked);show('armed',true);
       $('begin').disabled=false;$('begin').textContent='Stop camera';$('begin').focus();
       if(MonitorFeed.enabled()){
-        MonitorFeed.start(onShot,stop,device);$('begin').textContent='Stop session';
+        MonitorFeed.start(onShot,stop,device,practice);$('begin').textContent='Stop session';
         note('Wait for Ready and at least 7 seconds of buffer. Each shot saves a replay.');return;
       }
+      practice(session);
       const settings=stream.getVideoTracks()[0].getSettings();
       if(automatic()){
         note('Sound trigger on. Wait 7 seconds, then swing. Press Space to save manually if needed.');
@@ -167,46 +239,31 @@
       if(generation===token)stop(e.name==='NotAllowedError'?'Camera permission declined. Allow access in your browser to start.':e.message);
     }
   }
-  let replayToken=0,replayEnd;
-  function endReplay(){
-    replayToken++;clearTimeout(replayEnd);
-    const f=$('quickFilm');f.pause();f.removeAttribute('src');f.load();
-    show('quickReplay',false);
-  }
-  $('backCamera').onclick=endReplay;
-  async function replay(s){
-    endReplay();
-    const generation=replayToken, f=$('quickFilm');
-    const data=await Playback.analysis(s.clip.id,()=>generation===replayToken,12);
-    if(generation!==replayToken||!started)return;
-    const e=data?.summary?.events;
-    if(e)$('shotMessage').textContent+=' · Est. tempo '+fmt(e.ratio,2)+'∶1';
-    show('quickReplay',true);
-    f.src=clipStore.get(s).url;
-    f.onloadedmetadata=()=>{
-      if(generation!==replayToken)return;
-      f.currentTime=Math.max(0,e?e.times[0]-.3:f.duration-5);
-      f.playbackRate=.65;
-      Playback.overlay(f,$('quickBones'),data,()=>generation===replayToken);
-      f.play().catch(endReplay);
-    };
-    f.onended=endReplay;
-    replayEnd=setTimeout(endReplay,11000);
-  }
   function onShot(s,fresh,age){
-    latest=s;show('reviewLive',true);endReplay();
-    if(mode==='log')renderJournal();
+    const group=tests.find(t=>t.shots.includes(s));
+    if(!group||group.monitor!==session?.monitor){
+      if(mode==='log')renderJournal();
+      return;
+    }
+    latest=s;
     if(!fresh||!stream||saving||delayedSave||!windows.length||
        performance.now()-windows[0].start<1000*(age+2)){
+      displayShot(s);
+      if(mode==='test'&&selected===s){
+        show('awaiting',false);show('dropzone',true);
+      }
       note('Launch reading logged without a clip.');return;
     }
     // Let the follow-through finish while the overlapping camera buffer continues.
+    pendingShot=s;triggerTime=performance.now()-age*1000;displayShot(s);
     note('Shot detected. Saving the follow-through…');
     delayedSave=setTimeout(()=>{delayedSave=null;keep(s);},Math.max(100,1450-age*1000));
   }
   async function keep(matched=null){
     if(!started||saving||$('keep').disabled)return;
     clearTimeout(delayedSave);delayedSave=null;blockedUntil=performance.now()+6000;
+    const generation=token, tail=matched?(performance.now()-triggerTime)/1000:0;
+    pendingShot=null;
     saving=true;$('keep').disabled=true;
     const win=windows.shift(), target=session;
     const captureMime=mime.split(';')[0];
@@ -225,22 +282,28 @@
       if(matched){
         const clip=await library.upload(file,true);
         if(!tests.some(t=>t.shots.includes(matched)))return;
+        // Square reports after the strike. Include ~0.45 s of reporting lag.
+        clip.squareTail=Math.max(.45,tail+.45);
         matched.clip=clip;library.restore(matched);save();
         await library.whenSaved();
         if(library.unsaved){note('Clip save pending. Check the library before leaving.');return;}
-        if(started&&latest===matched)replay(matched);
       }else latest=await addVideo(target,file,true);
-      if(mode==='home'&&!box.open)Dashboard.render();
-      if(box.open){
-        show('reviewLive',true);
-        note(matched?'Shot and video saved. Wait for Ready before swinging again.':`Saved swing ${target.shots.length} · ${(file.size/1e6).toFixed(1)} MB. ${started?'The camera is still on.':'Camera off.'}`);
-      }
-      if(mode==='swings')renderGallery();
-    }catch(e){note(e.message);if(!windows.length)stop(e.message);}
+      if(generation===token&&(!matched||latest===matched)){
+        displayShot(latest,true);
+        note(matched?'Shot and video saved. Wait for Ready before swinging again.':`Saved swing ${target.shots.length} · ${(file.size/1e6).toFixed(1)} MB. Camera still on.`);
+      }else if(mode==='test'&&selected===matched&&matched)render();
+    }catch(e){
+      if(mode==='test'&&selected===matched){show('awaiting',false);show('dropzone',true);}
+      note(e.message);if(!windows.length)stop(e.message);
+    }
     finally{saving=false;if(!library.local)Dashboard.storage();}
   }
   $('liveBtn').onclick=()=>{
-    video.pause();$('homeFilm').pause();latest=null;show('reviewLive',false);
+    video.pause();$('homeFilm').pause();
+    if(docked){
+      $('monitorSetup').prepend($('monitorPick'));box.showModal();return;
+    }
+    latest=null;session=null;show('reviewLive',false);show('endedNotice',false);
     if(mode==='course'&&$('club').value)$('liveClub').value=clubName($('club').value);
     else if(mode==='test'&&current!==sample)$('liveClub').value=current.club;
     if(!library.local)MonitorFeed.prepare();
@@ -253,13 +316,20 @@
   $('gridToggle').onchange=()=>show('gridLines',started&&$('gridToggle').checked);
   $('begin').onclick=()=>started?stop():start();
   $('keep').onclick=()=>keep();
-  $('reviewLive').onclick=()=>{box.close();openSwing(latest);};
+  $('reviewLive').onclick=()=>{box.close();switchMode('test',session);};
+  $('liveSettings').onclick=()=>$('liveBtn').click();
+  $('barKeep').onclick=()=>keep();
+  $('endLive').onclick=()=>stop();
   document.addEventListener('keydown',e=>{
-    if(e.code==='Space'&&box.open&&started&&!MonitorFeed.enabled()&&!['INPUT','SELECT'].includes(e.target.tagName)){
+    if(e.code==='Space'&&started&&!MonitorFeed.enabled()&&(box.open||!document.querySelector('dialog[open]'))&&
+       !['INPUT','SELECT','TEXTAREA','VIDEO','BUTTON'].includes(e.target.tagName)){
       e.preventDefault();if(!e.repeat)keep();
     }
   });
-  box.onclose=()=>{stop();$('autoCapture').checked=false;if(mode==='home')Dashboard.render();};
+  box.onclose=()=>{
+    if(docked){$('liveSelectors').append($('monitorPick'));$('sessionBar').focus({preventScroll:true});return;}
+    stop();$('autoCapture').checked=false;if(mode==='home')Dashboard.render();
+  };
   window.addEventListener('pagehide',()=>{if(started||stream)stop();});
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden&&started)stop('Camera stopped when the tab was hidden. Restart it to resume.');

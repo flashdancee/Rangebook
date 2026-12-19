@@ -19,6 +19,7 @@ import sys
 import uuid
 from engine import store
 import monitor
+import review
 
 BASE = Path(__file__).resolve().parent
 WEB = BASE / "web"
@@ -71,7 +72,9 @@ def windows_bundle():
 def storage_summary(db):
     disk = shutil.disk_usage(DATA)
     clips, size = db.execute("SELECT count(*), coalesce(sum(length(media)),0) FROM clips").fetchone()
-    return {"free": disk.free, "total": disk.total, "clips": clips, "videoBytes": size,
+    return {"free": disk.free, "used": disk.used, "total": disk.total,
+            "reserved": max(0, disk.total - disk.free - disk.used),
+            "clips": clips, "videoBytes": size,
             "low": disk.free <= max(3 * 1024**3, disk.total // 10)}
 
 def camera_command(url):
@@ -217,7 +220,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 profiles=[dict(id=i,name=n,hand=h) for i,n,h in db.execute("SELECT id,name,hand FROM golfers ORDER BY id")]
                 self.reply({"rev":row[0],"state":json.loads(row[1]),"camera":bool(CAMERA),
-                            "profiles":profiles,"httpsHost":HTTPS_HOST})
+                            "profiles":profiles,"httpsHost":HTTPS_HOST,"coach":review.ENABLED})
         elif self.path=="/api/camera.mjpg" and CAMERA:
             self.stream_camera()
         elif re.fullmatch("/api/clips/[0-9a-f]{32}",self.path):
@@ -333,6 +336,11 @@ class Handler(BaseHTTPRequestHandler):
                     if not 0<size<=2048:
                         raise ValueError("Invalid profile")
                     self.profile(db,json.loads(self.rfile.read(size)))
+                elif self.path=="/api/coach" and review.ENABLED:
+                    if not 0<size<=2048 or (HTTPS_HOST and self.headers.get("Host")!=HTTPS_HOST):
+                        self.send_error(403)
+                        return
+                    self.reply(review.handle(db,self.owner,json.loads(self.rfile.read(size))))
                 elif self.path in ("/api/monitor/device","/api/monitor/control"):
                     if not 0<size<=8192:
                         self.send_error(413)

@@ -24,7 +24,7 @@ Use the same set of `-f` flags for subsequent Compose commands. To change config
 
 ## Golfer profiles and dashboard
 
-Use the golfer name in the header to open the profile list. **Edit current golfer** lets you rename the initial **Golfer 1** and set handedness. **New golfer** creates an empty journal with independent course imports, clips, references and launch readings. The first profile retains the pre-upgrade library. Choose the golfer before starting a session. Stop Live before switching. In a multiplayer GSPro round, GSPro's handedness and club messages do not identify players. Change Rangebook profiles manually between golfers.
+Use the golfer name in the header to open the profile list. **Edit current golfer** lets you rename the initial **Golfer 1** and set handedness. **New golfer** creates an empty journal with independent course history, clips, references and launch readings. The first profile retains the pre-upgrade library. Choose the golfer before starting a session. Stop Live before switching. In a multiplayer GSPro round, GSPro's handedness and club messages do not identify players. Change Rangebook profiles manually between golfers.
 
 Profiles are for trusted users of the same installation. Anyone with access can switch profiles. They share the Docker volume and analysis hardware. There are no passwords, access roles or cloud identities. Use one editing tab per golfer and one active monitor session for the household. The portable report remains separate and single-user.
 
@@ -90,7 +90,7 @@ Validate the config, reload Caddy, check `/health` with default browser trust an
 
 ## Windows simulator on a trusted LAN
 
-Open the server address on port 8787 directly for profiles, CSV imports, uploaded videos, analysis, the journal and replay. The server can also capture a configured network camera. The browser on a plain HTTP LAN address cannot directly use the PC's webcam. The Windows package connects that computer's Bluetooth radio to Square and opens the app on [localhost](http://127.0.0.1:8787/), which meets [browser camera requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
+Open the server address on port 8787 directly for profiles, uploaded videos, analysis, the journal and replay. The server can also capture a configured network camera. The browser on a plain HTTP LAN address cannot directly use the PC's webcam. The Windows package connects that computer's Bluetooth radio to Square and opens the app on [localhost](http://127.0.0.1:8787/), which meets [browser camera requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
 
 ### Standalone practice
 
@@ -103,9 +103,9 @@ Open the server address on port 8787 directly for profiles, CSV imports, uploade
 
 ### Storage and deployment
 
-The dashboard displays free space on the filesystem holding the shared library and the total bytes of recorded videos across profiles. Live shows free space on the same disk. They refresh every minute while visible and after a live save. An alert appears at 10% free or 3 GiB remaining, whichever comes first. Check the Proxmox thin pool separately. The indicator never purges clips.
+The dashboard separates space available to the app, filesystem reserves, recorded video across all profiles and other used storage. The video percentage uses occupied bytes only. Other storage includes Docker layers, OS files, SQLite overhead and analysis data. Live shows free space on the same disk. They refresh every minute while visible and after a live save. An alert appears at 10% free or 3 GiB remaining, whichever comes first. Check the Proxmox thin pool separately. The indicator never purges clips.
 
-The link from the PC to the guest uses plain HTTP. All clients on the chosen subnet can read and edit all profiles. Use only a trusted private network. Do not publish this port to the internet.
+Direct access on port 8787 uses plain HTTP. Prefer the internal HTTPS proxy for browser capture. All clients on the chosen subnet can read and edit all profiles. Use only a trusted private network. Do not publish this port to the internet.
 
 To reproduce this deployment, set `RANGEBOOK_LAN_IP` to the guest's stable private IPv4 address and `RANGEBOOK_SUBNET` to the trusted IPv4 CIDR in the untracked `.env` file. Configure the guest firewall to admit TCP 8787 only from that subnet before Docker port translation. This setup was tested with Compose 2.26.1 and its [port override](https://docs.docker.com/reference/compose-file/merge/) support.
 
@@ -142,12 +142,12 @@ python rangebook_connector.py
 
 3. Keep the connector terminal open. It waits for Rangebook to start a session before scanning. The defaults are Rangebook on 127.0.0.1 port 8787 and GSPro on 127.0.0.1 port 921. Optional flags are `--address` for a specific Square Bluetooth device, `--port` for the Rangebook end of the tunnel and `--gspro-port` for a different local GSPro endpoint.
 4. Check the golfer, club, handedness and camera view. Choose the webcam, network camera or **Shot data only**. Press **Start session**. Let the buffer fill for seven seconds. Check Square shows **Ready** and, in Companion, wait for GSPro to respond. Recognized GSPro club and handedness messages update the device. Check the selection before hitting, especially after changing clubs or switching players. Supported clubs are driver, 3/5/7 wood, 4–9 iron, pitching/sand/lob wedge and putter. For unsupported selections, set a supported club manually.
-5. Hit one shot and wait for Ready again. With a camera, the shot triggers a recording after the follow-through. The microphone trigger is disabled in monitor mode. A short replay appears after saving, with a skeleton and estimated tempo when available. **Back to camera** dismisses just the replay. The launch values also appear in the journal. Without video you can still log shots and attach footage later.
-6. Keep Rangebook visible. If playing GSPro, a second display works well. Hiding its tab stops capture and ends the control session. Closing Live releases the monitor. If browser polling stops, the server expires the session after 12 seconds. Stop the connector with Ctrl+C when finished.
+5. Hit one shot and wait for Ready again. With a camera, the shot triggers a recording after the follow-through. The microphone trigger is disabled in monitor mode. Practice shows the latest swing and plays a muted half-speed replay. The setup button reopens the camera preview without interrupting capture. The launch values also appear in the journal. Without video you can still log shots and attach footage later.
+6. Keep Rangebook visible. If playing GSPro, a second display works well. Hiding its tab stops capture and ends the control session. Select **Stop session** on the session bar to release the monitor. If browser polling stops, the server expires the session after 12 seconds. Stop the connector with Ctrl+C when finished.
 
 ### Data and validation
 
-The adapter decodes Square HE ball speed in metres per second, vertical and horizontal launch, spin, spin axis, backspin and sidespin using the owner's earlier simulator protocol notes. The dashboard converts speed to mph. Square putts keep missing spin in the journal. The [GSPro Open Connect v1](https://gsprogolf.com/GSProConnectV1.html) message carries numeric zeros for missing putt spin. Carry and offline results are not returned by this connection. Import PlayerShots separately for simulator outcomes. Reviewed live shots use ball speed and launch angle in correlations, grouped by source, club, handedness and camera view.
+The adapter decodes Square HE ball speed in metres per second, vertical and horizontal launch, spin, spin axis, backspin and sidespin using the owner's earlier simulator protocol notes. The dashboard converts speed to mph. Square putts keep missing spin in the journal. The [GSPro Open Connect v1](https://gsprogolf.com/GSProConnectV1.html) message carries numeric zeros for missing putt spin. The connection does not return actual carry or offline results. Practice displays an estimate of airborne distance only. Reviewed live shots use ball speed and launch angle in correlations, grouped by source, club, handedness and camera view.
 
 **Sent to GSPro** means written to the socket. It does not confirm the game accepted a stroke. Connectivity and errors appear separately. If GSPro is offline, the connector keeps logging for Rangebook and retries the connection. It never resends a previously hit ball to the simulator. During a short web outage the connector holds unsaved shots in memory. Keep the terminal running until it reconnects. The server holds received shots in SQLite until the corresponding journal save succeeds. Use **Recover unsaved shots** in Live to pick up interrupted saves. Older readings skip automatic camera matching.
 
@@ -190,11 +190,11 @@ The override maps only that render device. It does not change Proxmox configurat
 
 1. Select **Live** in the header. Choose laptop or USB camera. Leave audio unchecked for silent capture, or enable the microphone if you want sound search later.
 2. Set the club and camera angle. Select **Start camera** and allow browser access. If only the default camera appears before permission, start and stop once, then choose the desired camera by name.
-3. Fit your head, feet, ball and club in view. Keep the camera steady. The grid is visible only during setup and capture. Wait for at least seven seconds of buffer before your first swing.
+3. Practice opens when connected. Use **Setup** to check your camera grid. Fit your head, feet, ball and club in view. Keep the camera steady. Close setup to continue recording. Wait for at least seven seconds of buffer before your first swing.
 4. Swing and press **Space** or **Save last swing** promptly after the finish. The app retains roughly 7–14 seconds in overlapping recordings once warmed up. Immediately after a save or startup there may be less available. Check the on-screen buffered time.
-5. Repeat without stopping the camera. Select **Stop & review latest swing** or close the dialog and open **Swings**. Closing the dialog, hiding the tab or stopping the camera discards unsaved footage. Keep the tab foregrounded while recording.
+5. Check the latest clip in **Swing review** and select earlier shots in the newest-first swing log. Keep the tab visible. **Stop session** or hiding the tab ends capture and discards the unsaved buffer. Complete pending saves before closing the browser.
 
-For hands-free webcam capture, enable **Include microphone audio → Save after a sharp sound** before starting. This experimental trigger arms after five seconds, waits 1.7 seconds for the follow-through and pauses for six seconds after saving. It can miss soft impacts or save unrelated sounds. It saves audio with the video and resets when you close Live. Use Space as a backup. Network video has no audio trigger.
+For hands-free webcam capture, enable **Include microphone audio → Save after a sharp sound** before starting. This experimental trigger arms after five seconds, waits 1.7 seconds for the follow-through and pauses for six seconds after saving. It can miss soft impacts or save unrelated sounds. It saves audio with the video and resets when you end the session. Use Space as a backup. Network video has no audio trigger.
 
 Webcam capture requests up to a preferred 1280 × 720 at 60 fps. The actual resolution and frame rate depend on the camera and browser. Use high-frame-rate original footage for finer timing. The browser's [MediaRecorder](https://developer.mozilla.org/en-US/docs/Web/API/MediaRecorder) creates the clips. The server rewrites WebM container metadata for seeking without re-encoding the video.
 
@@ -231,16 +231,72 @@ Keep camera credentials out of version control and avoid sharing Compose output 
 - **Swings → Add swings** takes up to ten individual clips per batch. Pick a club, date and camera angle. The Docker library accepts browser-playable WebM, MP4, QuickTime, Ogg and M4V video types up to 256 MB per clip. Codec support varies. Prefer MP4 with H.264 or WebM with VP8/VP9. Use one real-time swing per file.
 - **Course** lets you pick a point or row, then choose **View swing**. Attach a video file or use **Pair with this shot** to link a previously saved video session or live capture. The selected time for live clips is the local save time, not a measured impact time. Match carefully. The paired shot receives its own copy of the timing marks. The library keeps a single copy of the video while it has any links.
 - **Swing review** can scan visual motion or find a sharp audio transient. Pause at takeaway, top and impact. Mark each time to calculate backswing duration divided by downswing duration. The 10 ms buttons seek by time and do not promise exact frames. The server saves confirmed marks automatically. Source footage that has already been slowed down will distort durations.
-- **Compare two swings** accepts another clip from the library or a temporary file. Set impact separately on both, scrub the shared timeline, jump to impact or play at quarter speed. Mark adjustments in the comparison dialog last only for that comparison.
+- **Compare two swings** accepts another clip from the library or a temporary file. The timeline uses impact as a common zero. A saved marker takes priority. Rangebook uses pose timing when available. Live clips also use the Square notification and an approximate reporting lag, looking near this cue for the hands dropping and rising. Older recordings saved immediately after a reading use a starting point 1.9 seconds before the end. These are estimates. Scrub to contact and mark either side to refine it. The two status labels show the source and timestamp. Both times enable quarter-speed synchronized playback. Adjustments in the comparison dialog last only for that comparison.
 - Motion scanning compares brightness between up to 145 samples over 0.4–20 seconds. Lighting, camera shake and background motion affect the graph. Sound search uses the first decoded audio channel up to 64 MB and 60 seconds. A mat, net or neighboring bay can trigger it. Verify impact visually. Neither method infers body joints, clubface or mechanics.
 
-## Import and practice
+## Optional AI swing review
 
-**Import CSV** accepts a yards-format GSPro PlayerShots file with the supplied column names. It handles quoted timestamps and left/right suffixes. Subsequent files add shots by unique shot key. Filter by course session or club. The symbols show launch direction and the strip shows an adjustable lateral window. The axes have different scales. A point is an exported result, not a reconstructed trajectory. All-zero club fields are treated as unavailable. Confirm the club label and intent. The software cannot determine the fairway boundaries or whether the golfer meant to curve the ball.
+The default configuration makes no external AI calls. Pick one override per installation. The [Compose settings example](.env.example) contains only configuration names and placeholders. Keep your own credentials outside the checkout. Anyone on your trusted network who can open Rangebook can select profiles and use the configured AI account. Keep the site private.
+
+| Review account | Compose override | Setup |
+| --- | --- | --- |
+| Local analysis only | `compose.ai.yaml` | No external sign-in |
+| OpenAI Codex subscription | `compose.coach.yaml` | Separate device sign-in |
+| Anthropic Claude API | `compose.api.yaml` | `RANGEBOOK_AI_PROVIDER=claude` and key file |
+| OpenAI Responses API | `compose.api.yaml` | `RANGEBOOK_AI_PROVIDER=openai` and key file |
+
+Both AI overrides work with or without `compose.ai.yaml`. Never combine the two AI account overrides. Only use your own provider account. Switching providers requires a new preview. To manage the whole deployment with `docker compose`, set `COMPOSE_FILE` in an ignored `.env` file. On Linux, append the desired override to your existing colon-separated list.
+
+### Codex subscription
+
+The normal app, including comparison and the local worker, works without Codex. To enable on-demand review on Linux x86-64, append `compose.coach.yaml` to the active Compose file list. Keep all your other overrides. For a fresh local deployment run the following from the project directory.
+
+```sh
+docker compose -f compose.yaml -f compose.coach.yaml up -d --build --wait
+docker compose -f compose.yaml -f compose.coach.yaml exec coach codex login --device-auth
+```
+
+Use [OpenAI device sign-in](https://developers.openai.com/codex/auth) on a private terminal. If the Compose file list is set in `.env`, omit the explicit `-f` flags. Check with `docker compose exec coach codex login status` or disconnect with `docker compose exec coach codex logout`. The isolated service keeps its own sign-in in the `codex-account` volume. Keep it out of exports and source control. It has outbound connectivity, no published port and no library mount. The web server can reach only the review socket. When an HTTPS host is configured, the review endpoint requires the proxy.
+
+### Claude or OpenAI API
+
+Use a dedicated provider API key with your own billing and spend limits. The API container has no Codex binary, login volume or library mount. The Claude adapter uses the [Anthropic Messages API with image inputs](https://platform.claude.com/docs/en/build-with-claude/vision) and Claude Haiku 5.5. The OpenAI adapter uses [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create) with GPT-6.2 Sol, low reasoning effort and `store=false`. Only the selected provider receives the confirmed request. There is no automatic fallback.
+
+Save the key alone on one line in a private file outside the checkout. In rootful Linux Docker the review process runs as UID 10001. Grant that UID read access to this file only. The following Bash example uses a private parent directory and an interactive prompt that keeps the key out of command history. Use a new filename for each provider.
+
+```bash
+install -d -m 700 "$HOME/.config/rangebook"
+keyfile="$HOME/.config/rangebook/claude_api_key"
+read -rsp 'Provider API key ' key
+printf '\n'
+(umask 077 && set -o noclobber && printf '%s\n' "$key" > "$keyfile")
+unset key
+sudo chown 10001:10001 "$keyfile"
+sudo chmod 400 "$keyfile"
+export RANGEBOOK_AI_PROVIDER=claude
+export RANGEBOOK_AI_KEY_FILE="$keyfile"
+docker compose -f compose.yaml -f compose.api.yaml up -d --build --wait
+```
+
+For OpenAI use `openai` and a separate key file. You can put the provider name and absolute file path in `.env`. [Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/) expose the file at `/run/secrets/review_api_key` inside the review service. Never put the key value in the YAML, Git, build arguments or environment. The Claude and OpenAI API adapters limit responses to 750 and 1,200 tokens respectively. The API tests use mock responses.
+
+### Review a swing
+
+1. Open a saved swing in Practice and click **Analyse swing with AI**, or align two saved clips and click **Compare with AI**. Temporary reference files stay in the browser and cannot be sent. Use a clip between 0.65 and 120 seconds.
+2. Review the six stills per swing and the listed readings. Preview generation runs locally. Without an impact estimate it samples the whole clip. Check framing and get permission from everyone pictured. Close the preview to cancel. Previews expire after three minutes.
+3. **Send to …** confirms one request to the displayed provider and model. It consumes subscription usage or incurs an API charge. The service sends the displayed contact sheets, readings, relative frame times and a fixed coaching request. The full clip, audio, golfer name fields, personal notes and library identifiers are excluded. Visible bystanders, signs and identifying details in the stills are visible to the model. The result appears in the dialog and is not saved to your journal.
+
+In subscription mode the service uses an ephemeral [Codex CLI](https://developers.openai.com/codex/cli/reference) session with `gpt-6.2-sol` at low reasoning effort. All providers use one request at a time and default to 12 attempts per rolling hour across the household. Set `RANGEBOOK_AI_HOURLY_LIMIT` to an integer from 1 to 500 to adjust it. The counter resets on service restart. This is a request limit, not a token cap. Account limits and data settings apply. Closing an already submitted review does not restore usage.
+
+## Practice and shot history
+
+The app logs live readings and keeps existing Course records. Course appears only in profiles with course history. The separate portable report command below still accepts PlayerShots files.
+
+Practice shows signed spin axis and estimated carry in yards for full readings with positive speed, launch and spin. Very low or downward launches, putts and incomplete readings may show a dash. The estimate integrates vertical motion and forward speed in still air on level ground. It uses a spin-dependent drag and lift approximation adapted from [golf ball trajectory equations 8–10](https://hkie.org.hk/hkietransactions/upload/2019-09-27/0040_final.pdf#page=3), with a bounded spin ratio, approximate spin decay and tilt-adjusted lift. Wind, altitude, lateral curve and roll are excluded. These estimates are for practice and never replace measured carry or affect scoring.
 
 Choose **Start a fairway test** to carry over your club and lateral window. **New test** also offers approach scoring. A fairway test counts absolute offline distance only. An approach test approximates distance from the pin using carry error and offline distance as perpendicular axes. Both include the boundary. Choose a single target. **A** is your usual swing and **B** is one change. Include ordinary mishits. Review accuracy and carry together.
 
-Use **Add shot** to log shots manually, with left negative and right positive. Leave both distances blank for video-only shots. For bulk entry try [the synthetic range example](examples/range.csv) with an approach target of 150 yards and a 10-yard radius. This yields 4/10 stock hits and 8/10 with the change. For other exports, map carry, offline, optional club and optional A/B group. Explicit L/R suffixes take priority over the selected sign convention. Rows without a group column default to A and can be edited. Use UTF-8, one header, no thousands separators, at most 2 MB, 5,000 rows and 100 columns. Native Square Home range files need validation against an actual export. For live Square readings, use the connector above.
+Use **Add shot** to log shots manually, with left negative and right positive. Leave both distances blank for video-only shots.
 
 **Journal** tracks notes, achievements and saved tests. Use **Repeat this setup** to rerun a test. Matching club, target, scoring width, cue and source produce comparable progress bars. A single result is descriptive, not proof of a causal swing fix.
 
@@ -271,6 +327,6 @@ docker compose -f compose.yaml -f compose.ai.yaml config -q
 node report.js /path/to/PlayerShots.csv
 ```
 
-Run `node tests/browser-square.cjs` with Playwright, Chromium and FFmpeg installed for a separate integration test. It uses Chrome’s Bluetooth emulator, synthetic camera and notification data, and an isolated temporary database. Set `CHROMIUM` to override the browser executable path.
+Run `node tests/browser-square.cjs` with Playwright, Chromium and FFmpeg installed for a separate integration test. It uses Chrome’s Bluetooth emulator, synthetic camera and notification data, a simulated GSPro connector, a mock Codex response and an isolated temporary database. Set `CHROMIUM` to override the browser executable path.
 
 The report command writes to `private/` and replaces the previous report for that basename. The personal folder and .env file are outside the Docker build context. Browser checks used Chromium, a GSPro PlayerShots file, synthetic practice data, a virtual webcam and microphone, an isolated HTTP MJPEG feed and the [GolfDB test clip](https://github.com/wmcnally/golfdb). No third-party videos or weights are bundled in Git. Real camera hardware, RTSP and Intel GPU performance still need testing.

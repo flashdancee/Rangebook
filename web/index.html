@@ -12,9 +12,20 @@
 <header><div class="wrap header">
   <div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#d6f879"/><path d="M15 25V7l13 5-13 5M11 21c-10 7 11 11 16 4 2-3-1-5-6-5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/></svg>Rangebook</div>
   <nav><button id="homeTab" hidden>Dashboard</button><button id="roundTab">Course</button><button id="testTab">Practice</button><button id="swingsTab">Swings</button><button id="logTab">Journal</button></nav>
-  <div class="actions"><button id="golferBtn" hidden></button><button id="importBtn">Import CSV</button><button id="liveBtn" class="dark"><span class="rec"></span>Live</button></div>
+  <div class="actions"><button id="golferBtn" hidden></button><button id="liveBtn" class="dark"><span class="rec"></span>Live</button></div>
 </div></header>
+<section id="sessionBar" hidden tabindex="-1" aria-label="Live practice controls">
+  <div class="wrap">
+    <div class="liveStatus"><b id="liveState"></b><span id="liveSummary" role="status"></span></div>
+    <div id="liveSelectors" class="actions"></div>
+    <div class="actions">
+      <button id="barKeep">Save last swing</button><button id="liveSettings">Setup</button>
+      <button id="endLive">Stop session</button>
+    </div>
+  </div>
+</section>
 <main class="wrap">
+  <div id="endedNotice" hidden role="status"></div>
   <div id="warning" role="status" hidden></div>
   <div id="saveState" role="status"></div>
   <div class="lanHelp" id="lanHelp" hidden><span id="lanIntro">Practice with Square on Windows. Extract the ZIP and open <b>Start Rangebook.cmd</b>. No Python install or GSPro needed.</span> <a id="securePage" hidden>Open HTTPS ↗</a> <a href="/Rangebook-Windows.zip" download>Download for Windows x64 ↓</a></div>
@@ -94,6 +105,7 @@
       <article class="panel video" id="videoPanel">
         <div class="line"><h2>Swing review</h2><span class="label" id="shotName"></span></div>
         <p id="detail"></p>
+        <div id="awaiting" hidden></div>
         <div id="dropzone">
           <svg width="44" height="38" viewBox="0 0 44 38" aria-hidden="true"><rect x="2" y="3" width="40" height="32" rx="7" stroke="currentColor" stroke-width="2" fill="none"/><path d="M18 12L29 19L18 26Z" fill="currentColor"/></svg>
           <h3>Match a clip to this shot</h3>
@@ -107,6 +119,10 @@
           <div class="transport">
             <select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value=".5">½×</option><option value=".25" selected>¼×</option><option value=".125">⅛×</option></select>
             <button id="prev">−10 ms</button><button id="next">+10 ms</button><output id="clock"></output>
+          </div>
+          <div class="actions reviewActions">
+            <button class="primary" id="compare">Compare two swings</button>
+            <button id="coachSingle" hidden>Analyse swing with AI</button>
           </div>
           <section id="analysisBox" hidden>
             <div class="line"><div class="label">Motion analysis</div><button class="link" id="engineLink">Engine ↗</button></div>
@@ -134,14 +150,13 @@
           <p id="tempo" aria-live="polite"></p>
           <button id="recordTempo" hidden>Save timing to test</button>
           <button id="jumpProfile" class="link" hidden>Review personal baseline →</button>
-          <button class="primary full" id="compare">Compare two swings</button>
         </div>
         <small id="storageNote"></small>
       </article>
     </div>
   </section>
   <section id="swings" hidden>
-    <div class="heading"><div><div class="label">Swing library</div><h1>Your swings</h1><p>Open a swing to mark impact, check tempo or compare clips.</p></div><div class="actions"><button id="engineBtn" hidden>Local analysis</button><button class="primary" id="startVideo">+ Add swings</button></div></div>
+    <div class="heading"><div><div class="label">Swing library</div><h1>Your swings</h1><p>Open a swing to check tempo or compare clips.</p></div><div class="actions"><button id="engineBtn" hidden>Local analysis</button><button class="primary" id="startVideo">+ Add swings</button></div></div>
     <div id="gallery"></div>
   </section>
   <section id="journal" hidden>
@@ -186,19 +201,6 @@
     <label id="targetLabel">Target (yd)<input type="number" required min="1" max="600" id="distance" value="150"></label>
     <label><span id="widthLabel">Scoring radius (yd)</span><input type="number" required min="1" max="100" id="radius" value="10"></label></div>
   <label>Change to test<input id="cue" maxlength="55" required placeholder="e.g. Shorter backswing"></label>
-  <div id="mapping" hidden>
-    <h3>Range export</h3>
-    <p>Use a Square Home or GSPro range file with a single target. Verify yards or metres and left/right signs against the source.</p>
-    <div class="pair">
-      <label>Carry<select id="carryCol"></select></label><label>Offline distance<select id="sideCol"></select></label>
-      <label>Club column<select id="clubCol"></select></label><label>Include club<select id="onlyClub"></select></label>
-      <label>Input distances<select id="units"><option value="yd">Yards</option><option value="m">Metres</option></select></label>
-      <label>Positive numbers mean<select id="flip"><option value="no">Right</option><option value="yes">Left</option></select></label>
-      <label>Group column<select id="groupCol"></select></label><label>Source<select id="source"><option>Square Home</option><option>GSPro range</option><option>Other range</option></select></label>
-    </div>
-    <p id="preview" role="status"></p>
-    <label class="check"><input type="checkbox" id="confirmData"> I checked the units, club, target and row counts.</label>
-  </div>
   <p id="setupError" class="error"></p>
   <button class="primary full">Start test</button>
 </form>
@@ -216,14 +218,6 @@
   <button class="primary full">Save shot</button>
 </form>
 </dialog>
-<dialog id="importBox"><form method="dialog">
-  <div class="line"><h2>Import shots</h2><button aria-label="Close" class="close">×</button></div>
-  <p><strong>GSPro PlayerShots</strong> adds shots to Course review. Exact shot keys already in the library are skipped. Filter by club or course session.</p>
-  <p><strong>Square Home or GSPro range CSV</strong> opens a column preview for a new practice test. Use a single target with carry and offline distances.</p>
-  <input type="file" id="csv" accept=".csv,.tsv,text/csv">
-  <p id="importError" class="error" role="alert"></p>
-  <small>Local storage only. Use a UTF-8 export up to 2 MB and 5,000 rows.</small>
-</form></dialog>
 <dialog id="liveBox">
   <div class="line"><h2>Live practice</h2><button type="button" class="close" aria-label="Close">×</button></div>
   <div class="capture">
@@ -235,7 +229,7 @@
       <div id="idle"><h3>Camera off</h3><p>Fit the full swing in the frame.</p></div>
       <div id="launchCard" hidden><div class="label">Launch monitor</div><h2 id="bayTitle"></h2></div>
       <span id="armed" hidden></span>
-      <div id="quickReplay" hidden><video id="quickFilm" playsinline muted></video><canvas id="quickBones"></canvas><button id="backCamera">Back to camera</button></div>
+
     </div>
     <div id="liveReadout" hidden>
       <div class="line"><div id="monitorState"></div><span id="playerLabel"></span></div>
@@ -248,7 +242,7 @@
       <label id="monitorLine">Connection<select id="monitorMode"><option value="">Camera only</option><option id="browserBLE" value="browser" hidden disabled>Square · Browser Bluetooth</option><option value="square">Square · Connector</option><option value="gspro">GSPro Companion</option></select></label>
       <small id="bluetoothHelp" hidden>For direct Square access, use desktop Chrome on Windows with Bluetooth enabled. You can still record video here.</small>
       <div id="monitorSetup" hidden>
-        <div class="pair"><label>Club<select id="monitorClub"></select></label>
+        <div class="pair" id="monitorPick"><label>Club<select id="monitorClub"></select></label>
           <label>Golfer<select id="monitorHand"><option value="RH">Right-handed</option><option value="LH">Left-handed</option></select></label></div>
         <small id="gsHint">Choose Open API in GSPro and close SQG GSPro Connect. Rangebook handles Bluetooth.</small>
         <small id="squareHint">Turn on Square and close other apps using it. Rangebook connects directly over Bluetooth. Leave GSPro closed.</small>
@@ -277,7 +271,7 @@
       <button class="primary full" id="keep" disabled>Save last swing</button>
       <p id="liveNote" role="status"></p>
       <small id="liveSpace" hidden></small>
-      <button class="link" id="reviewLive" hidden>Stop &amp; review latest swing →</button>
+      <button class="link" id="reviewLive" hidden>Back to practice →</button>
     </aside>
   </div>
 </dialog>
@@ -297,20 +291,33 @@
   <div class="line comparePick"><select id="other" aria-label="Reference shot"></select><button id="browseRef">Choose second video</button></div>
   <input id="refFile" type="file" hidden accept="video/*">
   <div class="pair film">
-    <div><h3 id="nameA"></h3><video id="filmA" controls muted playsinline></video><button id="syncA">Mark impact A</button><p id="infoA"></p></div>
-    <div><h3 id="nameB"></h3><video id="filmB" controls muted playsinline></video><button id="syncB">Mark impact B</button><p id="infoB"></p></div>
+    <div><h3 id="nameA"></h3><video id="filmA" controls muted playsinline></video>
+      <div class="actions"><button id="syncA">Mark impact A</button><output id="markA"></output></div><p id="infoA"></p></div>
+    <div><h3 id="nameB"></h3><video id="filmB" controls muted playsinline></video>
+      <div class="actions"><button id="syncB">Mark impact B</button><output id="markB"></output></div><p id="infoB"></p></div>
   </div>
-  <div id="syncTools" hidden>
+  <p id="compareHelp" role="status">Mark both impacts to unlock synced playback.</p>
+  <div id="syncTools">
     <input type="range" aria-label="Milliseconds from impact" id="syncTime" step="1" value="0">
-    <div class="line"><button class="primary" id="playPair">Play both ¼×</button><button id="impact">Impact</button><output id="offset"></output></div>
+    <div class="line"><button class="primary" id="playPair">Play both ¼×</button><button id="impact">Impact</button><output id="offset"></output><button id="coachPair" hidden>Compare with AI</button></div>
   </div>
-  <p id="compareHelp">Mark impact on both clips to align the timeline.</p>
+</dialog>
+<dialog id="coachBox">
+  <div class="line"><h2 id="coachTitle">AI swing review</h2><button class="close" aria-label="Close review">×</button></div>
+  <p id="coachStatus" role="status"></p>
+  <div id="coachSheets"></div>
+  <div id="coachConsent" hidden>
+    <p><b id="coachDestination"></b> Only the stills and readings above are included with the coaching request. Confirm you have permission from everyone shown. The full recording, audio, profile name and notes stay in your library.</p>
+    <div class="actions"><button class="primary" id="sendReview">Send review</button><button id="cancelReview">Cancel</button></div>
+  </div>
+  <div id="coachResult"></div>
 </dialog>
 <script id="seed" type="application/json">null</script>
 <script src="core.js"></script>
 <script src="rounds.js"></script>
 <script src="library.js"></script>
 <script src="app.js"></script>
+<script src="coach.js"></script>
 <script src="compare.js"></script>
 <script src="gallery.js"></script>
 <script src="square.js"></script>

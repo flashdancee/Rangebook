@@ -6,7 +6,7 @@ const library=(()=>{
   let id=local?1:Number(sessionStorage.getItem('rangebook-golfer')||localStorage.getItem('rangebook-golfer')||1);
   let profiles=[];
   const api=path=>'/api/p/'+id+'/'+path;
-  let camera=false,simulator=false;
+  let camera=false,simulator=false,coach=false;
   let rev=0,queue=Promise.resolve(),dirty=0,blocked=false;
   const key='rangebook-tests-1';
   const status=msg=>document.getElementById('saveState').textContent=msg;
@@ -17,6 +17,7 @@ const library=(()=>{
     if(!res.ok)throw Error('Cannot read the local library. Reload the app.');
     simulator=res.headers.get('X-Rangebook-Simulator')==='square';
     const data=await res.json();
+    coach=!!data.coach&&(!data.httpsHost||location.protocol==='https:');
     if(data.httpsHost&&!window.isSecureContext){
       document.getElementById('lanIntro').textContent='Use trusted HTTPS for webcam and Square Bluetooth capture in Chrome.';
       const secure=document.getElementById('securePage');
@@ -63,6 +64,6 @@ const library=(()=>{
   }
   window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true;}});
   return {local,open,save,upload,restore,api,whenSaved:()=>queue,get camera(){return camera;},get simulator(){return simulator;},
-    get profiles(){return profiles;},get golfer(){return profiles.find(g=>g.id===id);},
+    get coach(){return coach;},get profiles(){return profiles;},get golfer(){return profiles.find(g=>g.id===id);},
     get unsaved(){return dirty||blocked;}};
 })();

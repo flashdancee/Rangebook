@@ -123,6 +123,54 @@ var Lab = (() => {
     }
     return changed/(a.length/4);
   }
-  return {median,miss,measured,summarize,advice,tempo,findTransient,parseCSV,convert,motionFraction};
+  // Two-dimensional, still-air estimate for a level landing. Approximate lift
+  // and drag from HKIE Transactions (2019), golf ball trajectory, eqs. 8-10.
+  // SI units throughout. Limit extrapolation at extreme spin ratios.
+  function carryYards(m){
+    if(m?.kind!=='full'||![m.speed,m.vla,m.spin,m.axis].every(Number.isFinite)||
+       m.speed<=0||m.speed>110||m.vla<=0||m.vla>=90||m.spin<=0||m.spin>20000||Math.abs(m.axis)>180)return null;
+    const radians=Math.PI/180, angle=m.vla*radians, tilt=Math.cos(m.axis*radians);
+    const r=.02135, k=.5*1.225*Math.PI*r*r/.0459, dt=.02;
+    let vx=m.speed*Math.cos(angle),vy=m.speed*Math.sin(angle),x=0,y=0;
+    let surface=m.spin*Math.PI/30*r;
+    for(let step=0;step<800;step++){
+      const v=Math.hypot(vx,vy), ratio=Math.max(.04,Math.min(.5,surface/v));
+      const drag=.1403-.3406*ratio*Math.log(ratio)+.3747*ratio**1.5;
+      const lift=tilt*(.3996+.1583*Math.log(ratio)+.0379/Math.sqrt(ratio))*Math.min(1,surface/(.04*v));
+      const ax=-k*v*(drag*vx+lift*vy), ay=k*v*(lift*vx-drag*vy)-9.81;
+      const dx=dt*(vx+ax*dt/2),dy=dt*(vy+ay*dt/2);
+      if(y+dy<=0)return Math.round(Math.max(0,x+(dy<0?dx*y/-dy:0))/.9144);
+      x+=dx;y+=dy;vx+=dt*ax;vy+=dt*ay;
+      surface*=.9992;
+    }
+    return null;
+  }
+
+  // Full-swing recognition is deliberately conservative. On live captures
+  // Square gives us a second, independent cue even with a partial pose.
+  function impact(duration,mark,analysis,squareTail){
+    const valid=t=>Number.isFinite(t)&&t>=0&&t<duration;
+    if(valid(mark))return {time:mark,source:'Saved'};
+    const cue=duration-squareTail;
+    const square=Number.isFinite(squareTail)&&squareTail>0&&cue>.3;
+    const hit=analysis?.summary?.events?.times?.[2];
+    if(valid(hit)&&(!square||Math.abs(cue-hit)<.55))return {time:hit,source:'Pose estimate'};
+    if(!square)return null;
+    const hands=[];
+    for(const [time,pose] of analysis?.frames||[]){
+      if(!valid(time)||Math.abs(time-cue)>.48||!pose)continue;
+      const wrists=[pose[15],pose[16]].filter(p=>p&&p[2]>=.5);
+      if(wrists.length)hands.push({time,y:wrists.reduce((a,p)=>a+p[1],0)/wrists.length});
+    }
+    // Look for hands descending then rising, discounting outlying peaks.
+    let best,score=-Infinity;
+    for(const p of hands){
+      const value=p.y-.25*Math.abs(p.time-cue);
+      if(value>score&&hands.some(q=>q.time<p.time-.09&&q.y<p.y-.08)&&
+          hands.some(q=>q.time>p.time+.09&&q.y<p.y-.08)){best=p;score=value;}
+    }
+    return best?{time:best.time,source:'Hand estimate'}:{time:cue,source:'Square estimate'};
+  }
+  return {median,miss,measured,summarize,advice,tempo,findTransient,parseCSV,convert,motionFraction,carryYards,impact};
 })();
 if(typeof module!=='undefined') module.exports=Lab;

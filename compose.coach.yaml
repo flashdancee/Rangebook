@@ -1,0 +1,40 @@
+# Optional subscription-backed review. The web container sees only a socket.
+services:
+  rangebook:
+    environment:
+      RANGEBOOK_COACH: "1"
+    volumes:
+      - review-socket:/bridge:ro
+  coach:
+    build:
+      context: ./coach
+      target: codex
+    environment:
+      RANGEBOOK_AI_PROVIDER: codex
+      RANGEBOOK_AI_HOURLY_LIMIT: ${RANGEBOOK_AI_HOURLY_LIMIT:-12}
+    image: rangebook/coach:sol
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=128m
+    volumes:
+      - codex-account:/account
+      - review-socket:/bridge
+    networks:
+      - review-outbound
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "python", "-c", "import pathlib; assert pathlib.Path('/bridge/coach.sock').is_socket()"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+volumes:
+  codex-account:
+  review-socket:
+networks:
+  review-outbound:

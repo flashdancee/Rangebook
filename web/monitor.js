@@ -4,7 +4,7 @@ const MonitorFeed=(()=>{
   const modeField=$('monitorMode'), club=$('monitorClub'),hand=$('monitorHand');
   const enabled=()=>!library.local&&!!modeField.value;
   const direct=()=>enabled()&&modeField.value==='browser';
-  let disconnect=null,lastContact=0;
+  let disconnect=null,lastContact=0,connected;
   function setup(){
     const supports=window.isSecureContext&&!!navigator.bluetooth?.requestDevice;
     show('browserBLE',supports);
@@ -24,8 +24,16 @@ const MonitorFeed=(()=>{
   const source=m=>m.mode==='gspro'?'GSPro Companion':'Square practice';
   const sent=m=>({practice:'Square',sent:'Sent to GSPro',offline:'GSPro offline · local only',uncertain:'GSPro delivery uncertain'})[m.delivery];
   function describe(m){
+    const carry=Lab.carryYards(m);
     return [name(m.club),m.hand,fmt(m.speed/.44704)+' mph ball speed',fmt(m.vla)+'° launch',lr(m.hla,'°')+' start',
-      ...(m.kind==='full'?[m.spin+' rpm',fmt(m.axis)+'° spin axis',m.back+' backspin',m.side+' sidespin']:['Putt · spin unavailable']),sent(m)].join(' · ');
+      ...(m.kind==='full'?[m.spin+' rpm',fmt(m.axis)+'° spin axis',carry==null?'Carry unavailable':'Est. carry '+carry+' yd']:['Putt · spin unavailable']),sent(m)].join(' · ');
+  }
+  function beginPractice(status){
+    if(!connected||!running||!['Waiting for ball','Ready'].includes(status))return;
+    const callback=connected;connected=null;
+    const preview=videoSession(name(club.value),$('angle').value,localDate(),source({mode:modeField.value}));
+    preview.monitor=session;
+    callback(preview);
   }
   function prepare(){
     session=newId();
@@ -79,6 +87,7 @@ const MonitorFeed=(()=>{
     $('lastNumbers').innerHTML=[['Ball speed',fmt(m.speed/.44704),'mph'],['Launch',fmt(m.vla),'°'],['Start',lr(m.hla,'°'),''],['Spin',fmt(m.spin,0),'rpm']]
       .map(([k,v,u])=>`<div><small>${k}</small><b>${v}</b> ${u}</div>`).join('');
     $('shotMessage').textContent=[name(m.club),m.hand,sent(m),s.savedAt].join(' · ');
+    if(receive&&m.session===session)beginPractice('Ready');
     if(receive)receive(s,allowCapture&&m.session===session&&age<2.5,age);
   }
   async function browserShot(reading,run){
@@ -106,6 +115,7 @@ const MonitorFeed=(()=>{
         if(run!==generation)return;
         $('monitorState').textContent=[label,pair?.club,pair?.hand].filter(Boolean).join(' · ');
         $('monitorState').classList.toggle('ready',label==='Ready');
+        beginPractice(label);
       },
       shot:reading=>browserShot(reading,run),
       fail:reason=>{if(run===generation)halt(reason);}
@@ -136,6 +146,7 @@ const MonitorFeed=(()=>{
         $('monitorState').textContent=!data.online?'Waiting for connector':!matching?'Connector available':
           [d.square,d.club,d.hand,modeField.value==='gspro'?'GSPro · '+d.gspro:''].filter(Boolean).join(' · ');
         $('monitorState').classList.toggle('ready',d.square==='Ready'&&matching);
+        if(matching&&data.online)beginPractice(d.square);
       }
       pending=data.pending;
       if(running){
@@ -151,14 +162,15 @@ const MonitorFeed=(()=>{
         halt('Server connection lost. Check the journal before reconnecting Square.');return;
       }
     }
-    if(run===generation&&enabled()&&$('liveBox').open)
+    if(run===generation&&enabled()&&(running||$('liveBox').open))
       timer=setTimeout(()=>poll(running?'pulse':'peek',run),running&&!direct()?400:2200);
   }
   $('recover').onclick=()=>{
     pending.forEach(m=>importShot(m,false));show('recover',false);
     $('shotMessage').textContent='Recovered shots in Journal.';
   };
-  function start(callback,fail,device){
+  function start(callback,fail,device,onConnected){
+    connected=onConnected;
     clearTimeout(timer);running=true;receive=callback;halt=fail;
     session=newId();
     modeField.disabled=true;show('recover',false);
@@ -168,7 +180,7 @@ const MonitorFeed=(()=>{
     generation++;clearTimeout(timer);
     if(disconnect){disconnect();disconnect=null;}
     if(running)request('stop').catch(()=>{});
-    modeField.disabled=false;running=false;receive=null;
+    modeField.disabled=false;running=false;receive=null;connected=null;
     $('monitorState').textContent='Session stopped';
     $('monitorState').classList.remove('ready');
   }

@@ -9,8 +9,15 @@ const path=require('node:path');
 
 async function main(){
   const app=spawn('python3',['-u','-c',`
-import server, tempfile
+import server, tempfile, review
 from pathlib import Path
+def mock_service(payload):
+    if payload['op']=='status':
+        return {'ready':True,'account':{'destination':'Test provider','model':'Mock','subscription':False}}
+    assert payload['confirmed'] and len(payload['sheets'])==2
+    return {'review':'Test response <img> in plain text'}
+review.ENABLED=True
+review.bridge=mock_service
 with tempfile.TemporaryDirectory() as d:
     server.DATA=Path(d)
     server.LAN=None
@@ -81,11 +88,14 @@ with tempfile.TemporaryDirectory() as d:
     const waitText=(id,text)=>page.waitForFunction(([id,text])=>document.getElementById(id).textContent.includes(text),[id,text]);
     try{
       await page.goto(url);
+      await page.setViewportSize({width:1536,height:730});
       await page.waitForSelector('#home');
       await page.click('#liveBtn');
       await page.selectOption('#monitorMode','browser');
       await page.selectOption('#monitorClub','7I');
       await page.selectOption('#monitorHand','LH');
+      if(process.env.QA_DIR)await page.screenshot({path:path.join(process.env.QA_DIR,'setup.png')});
+      assert.ok(await page.locator('#liveBox').evaluate(e=>e.scrollHeight<=e.clientHeight));
       await page.click('#begin');
       for(let i=0;i<12&&!picked;i++){
         await page.waitForTimeout(180);
@@ -94,6 +104,10 @@ with tempfile.TemporaryDirectory() as d:
       if(!picked&&promptId)await cdp.send('DeviceAccess.cancelPrompt',{id:promptId});
       assert.ok(picked,'The emulated Square was not selected');
       await waitText('monitorState','Waiting for ball');
+      await page.waitForSelector('#sessionBar');
+      assert.equal(await page.isVisible('#liveBox'),false);
+      assert.equal(await page.getAttribute('#testTab','aria-pressed'),'true');
+      assert.equal(await page.locator('#rows tr').count(),0);
       assert.deepEqual(writes.slice(0,4),['1183000000000000','118101001100000000','118202070601000000','118103011100000000']);
       await page.evaluate(()=>window.inject([17,1,0,1,1]));
       await waitText('monitorState','Ready');
@@ -102,7 +116,9 @@ with tempfile.TemporaryDirectory() as d:
       bytes.set([17,2,55]);[5100,1720,-125,6100,-400,6010,-420].forEach((n,i)=>bytes.writeInt16LE(n,3+2*i));
       await page.evaluate(bytes=>{window.inject(bytes);window.inject(bytes);},[...bytes]);
       await waitText('liveNote','video saved');
-      await page.waitForSelector('#quickReplay');
+      await page.waitForSelector('#player');
+      await page.waitForFunction(()=>document.querySelector('#clip').currentTime>1);
+      assert.match(await page.textContent('#rows'),/\+4.0°.*yd/s);
       const library=await (await page.request.get(url+'/api/library')).json();
       const [session]=library.state.tests;
       const [shot]=session.shots;
@@ -112,15 +128,89 @@ with tempfile.TemporaryDirectory() as d:
       assert.equal(shot.monitor.delivery,'practice');assert.ok(shot.clip.size>0);
       await waitText('monitorState','Waiting for ball');
       assert.equal(writes.filter(w=>/^1181..01/.test(w)).length,2);
+      await page.click('#liveSettings');
+      await page.click('#liveBox .close');
+      await page.waitForSelector('#sessionBar #monitorClub');
+      await page.waitForFunction(()=>parseFloat(document.querySelector('#armed').textContent.match(/[0-9.]+/)?.[0])>=7);
+      bytes.writeInt16LE(4900,3);
+      await page.evaluate(bytes=>{window.inject([17,1,0,1,1]);window.inject(bytes);},[...bytes]);
+      await page.waitForSelector('#rows tr:nth-child(2)');
+      await waitText('liveNote','video saved');
+      assert.match(await page.textContent('#rows tr:first-child.on'),/#2/);
+      assert.equal(await page.textContent('#shotName'),'Shot 2');
+      if(process.env.QA_DIR)await page.screenshot({path:path.join(process.env.QA_DIR,'practice.png')});
+      await page.click('#coachSingle');
+      await page.waitForSelector('#coachConsent');
+      await waitText('coachDestination','Test provider');
+      assert.equal(await page.locator('#coachSheets img').count(),1);
+      await page.click('#cancelReview');
+      await page.click('#compare');
+      await waitText('compareHelp','Sync ready');
+      if(process.env.QA_DIR)await page.screenshot({path:path.join(process.env.QA_DIR,'compare.png')});
+      for(const k of ['A','B']){
+        await waitText('mark'+k,'Square estimate');
+        await page.click('#sync'+k);
+        await waitText('compareHelp',k+' marked');
+      }
+      await page.click('#playPair');
+      await waitText('playPair','Pause both');
+      await page.click('#impact');
+      await page.click('#coachPair');
+      await page.waitForSelector('#coachConsent');
+      assert.equal(await page.locator('#coachSheets img').count(),2);
+      await page.click('#sendReview');
+      await waitText('coachResult','Test response <img>');
+      assert.equal(await page.locator('#coachResult img').count(),0);
+      await page.click('#coachBox .close');
+      await page.selectOption('#other','-1');
+      assert.ok(await page.isVisible('#playPair')&&await page.isDisabled('#playPair'));
+      await page.click('#duel .close');
+      await waitText('monitorState','Waiting for ball');
       await page.selectOption('#monitorClub','PT');
       await waitText('monitorState','PT');
       await page.waitForTimeout(800);
       assert.ok(writes.some(w=>/^1182..010701/.test(w)));
       await ble('simulateGATTDisconnection',{address});
       await waitText('liveNote','disconnected');
+      assert.equal(await page.isVisible('#sessionBar'),false);
+      await page.click('#liveBtn');
+      await page.selectOption('#monitorMode','');
+      await page.click('#begin');
+      await page.waitForSelector('#sessionBar');
+      await page.waitForTimeout(1800);
+      await page.click('#barKeep');
+      await waitText('liveSummary','Saved swing');
+      await page.click('#endLive');
+      assert.equal(await page.isVisible('#sessionBar'),false);
+      assert.equal(await page.evaluate(()=>document.querySelector('#finder').srcObject),null);
+      await page.click('#liveBtn');
+      await page.selectOption('#monitorMode','browser');
       assert.equal(await page.textContent('#begin'),'Connect Square');
+      // Stand in for the Windows connector. Its lease must still be refreshed
+      // while the setup dialog is closed, including data-only sessions.
+      await page.selectOption('#monitorMode','gspro');
+      await page.selectOption('#feed','none');
+      await page.click('#begin');
+      const exchange=async data=>(await page.request.post(url+'/api/monitor/device',{
+        headers:{'X-Rangebook':'local'},data:{peer:'e'.repeat(32),...data}})).json();
+      let control;
+      for(let n=0;n<12&&!control;n++){
+        await page.waitForTimeout(100);
+        control=(await exchange({})).control;
+      }
+      assert.equal(control.mode,'gspro');
+      const state={...control,hand:'RH',club:'5I',gspro:'Connected',square:'Ready'};
+      await exchange(state);
+      await page.waitForSelector('#sessionBar');
+      assert.equal(await page.inputValue('#monitorClub'),'5I');
+      assert.equal(await page.isVisible('#liveBox'),false);
+      await exchange({...state,delay:0,shot:{...state,id:'f'.repeat(32),delivery:'sent',kind:'full',
+        speed:40,spin:4900,axis:-12,back:4790,side:1000,vla:18,hla:3,time:Date.now()/1000}});
+      await waitText('detail','Sent to GSPro');
+      assert.match(await page.textContent('#rows'),/-12.0°.*yd/s);
+      await page.click('#endLive');
       assert.deepEqual(errors,[]);
-      console.log('Browser Square passed. Permission, GATT, rearm, club, journal, duplicate filtering, webcam, replay and disconnect.',shot.clip.size,'bytes');
+      console.log('Browser tests passed for Square BLE, GSPro, camera, journal, comparison, consent and disconnect.');
     }catch(e){
       console.log({writes,picked,status:await page.textContent('#monitorState'),note:await page.textContent('#liveNote')});
       throw e;

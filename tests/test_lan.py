@@ -84,10 +84,11 @@ class LanTest(unittest.TestCase):
         self.addCleanup(db.close)
         db.execute("CREATE TABLE clips(owner INTEGER, media BLOB)")
         disk = server.shutil.disk_usage(server.BASE)
-        with patch("server.shutil.disk_usage",return_value=disk._replace(total=32<<30, free=24<<30)) as usage:
+        with patch("server.shutil.disk_usage",return_value=disk._replace(total=32<<30, used=6<<30, free=24<<30)) as usage:
             empty=server.storage_summary(db)
             self.assertFalse(empty["low"])
             self.assertEqual(empty["videoBytes"],0)
+            self.assertEqual((empty["used"],empty["reserved"]),(6<<30,2<<30))
             db.execute("INSERT INTO clips VALUES(1,zeroblob(123)),(2,zeroblob(456))")
             for total, free in ((32,3),(100,9),(12,2)):
                 usage.return_value=disk._replace(total=total<<30,free=free<<30)

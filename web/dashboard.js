@@ -25,7 +25,15 @@ const Playback=(()=>{
     film.onplay=film.onseeked=film.onloadeddata=film.onpause=draw;
     draw();
   }
-  return {analysis,overlay};
+  function squareTail(s){
+    if(!s?.monitor||!s.clip)return null;
+    if(Number.isFinite(s.clip.squareTail))return s.clip.squareTail;
+    // Legacy live clips were saved just after the launch notification.
+    // Avoid applying the live buffer assumption to later file attachments.
+    const delay=s.clip.added-s.monitor.time*1000;
+    return delay>=0&&delay<10000?1.9:null;
+  }
+  return {analysis,overlay,squareTail};
 })();
 
 const Dashboard=(()=>{
@@ -43,10 +51,12 @@ const Dashboard=(()=>{
       const d=await response.json();
       const gib=n=>fmt(n/2**30)+' GiB';
       const free=(d.low?'Low space · ':'')+gib(d.free)+' free';
-      set('diskText',free+' of '+gib(d.total));
-      set('diskClips',d.clips+(d.clips===1?' clip':' clips')+' · '+(d.videoBytes<2**30?fmt(d.videoBytes/2**20,0)+' MiB':gib(d.videoBytes))+' across all golfers');
+      const used=d.used??(d.total-d.free);
+      set('diskText',free+' of '+gib(d.total)+(d.reserved?' · '+gib(d.reserved)+' reserved':''));
+      const size=d.videoBytes<2**30?fmt(d.videoBytes/2**20,1)+' MiB':gib(d.videoBytes);
+      set('diskClips',`${d.clips} clip${d.clips===1?'':'s'} across all golfers · ${size} video (${fmt(used?100*d.videoBytes/used:0)}% of used space) · ${gib(Math.max(0,used-d.videoBytes))} other data`);
       set('liveSpace',free+(d.low?' · Check storage before recording more video.':' on server'));
-      $('diskBar').value=100*(1-d.free/d.total);
+      $('diskBar').value=100*used/d.total;
       for(const id of ['diskStatus','liveSpace'])$(id).classList.toggle('lowSpace',d.low);
       show('diskBar',true);
     }catch{
@@ -181,7 +191,7 @@ const Dashboard=(()=>{
           [['Carry',number(s.carry)+' yd'],['Offline',lr(s.side,' yd')],['Start direction',lr(hla,'°')],['Spin axis',lr(s.axis,'°')]]
           .map(([key,val])=>`<div class="cardLine"><span>${key}</span><b>${val}</b></div>`).join(''))+
           '<p>Open Review to pair this shot with a swing video.</p>':
-        '<div class="cardSource">Three ways to start</div><div class="guide"><b>01   ·   Live practice</b><p>Use your camera, Square or GSPro Companion.</p><b>02   ·   Swing review</b><p>Add a clip to check movement and tempo.</p><b>03   ·   Shot history</b><p>Import a CSV to explore your club distances.</p></div>';
+        '<div class="cardSource">Three ways to start</div><div class="guide"><b>01   ·   Live practice</b><p>Use your camera, Square or GSPro Companion.</p><b>02   ·   Swing review</b><p>Add a clip to check movement and tempo.</p><b>03   ·   Shot history</b><p>Find your latest swings and notes in the journal.</p></div>';
       history();
     }
   }
@@ -209,18 +219,23 @@ const Dashboard=(()=>{
       <div class="line"><small>Back ${fmt(timing.back,2)} s</small><small>Down ${fmt(timing.down,2)} s</small></div>`:'Open Review to mark takeaway, top and impact.';
     const duration=film.duration;
     if(!Number.isFinite(duration))return;
+    const impact=Lab.impact(duration,marks[2],data,Playback.squareTail(s));
     let ts,labels;
     if(timing){
       const [a,b,c]=times;
       ts=[a,(a+b)/2,b,(b+c)/2,c,est?.[3]>c?est[3]:Math.min(duration-.01,c+.8)];
       labels=['Takeaway','Backswing','Top','Downswing','Impact','Finish'];
+    }else if(impact){
+      ts=[-1.45,-.77,-.32,-.12,0,.5].map(d=>Math.max(.001,Math.min(duration-.01,impact.time+d)));
+      labels=ts.map((t,i)=>i===4?(impact.source==='Saved'?'Impact':'Est. impact'):fmt(t,2)+' s');
+      set('homeTempo',impact.source+' impact at '+fmt(impact.time,2)+' s · Mark all three phases for tempo.');
     }else{
       ts=Array.from({length:6},(_,i)=>duration*(.05+.18*i));
       labels=ts.map(t=>fmt(t,2)+' s');
     }
     if(film.paused)film.currentTime=ts[4];
     show('sequence',true);set('frameHeading','Swing sequence');
-    set('frameNote',timing?'Approximate phases · Select to seek':'Select a frame to seek');
+    set('frameNote',timing?'Approximate phases · Select to seek':impact?'Around impact · Select to seek':'Select a frame to seek');
     $('frames').innerHTML=labels.map((l,i)=>`<button data-seek="${i}"><canvas width="320" height="180"></canvas><span>${i+1}. ${l}</span></button>`).join('');
     $('frames').onclick=e=>{const b=e.target.closest('[data-seek]');if(b){film.pause();film.currentTime=ts[+b.dataset.seek];}};
     film.ontimeupdate=()=>{

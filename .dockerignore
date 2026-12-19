@@ -1,6 +1,7 @@
 *
 !server.py
 !monitor.py
+!review.py
 !connector/
 connector/*
 !connector/rangebook_connector.py

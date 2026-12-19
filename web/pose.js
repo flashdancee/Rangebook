@@ -160,8 +160,16 @@ const PoseUI=(()=>{
     show('layers',true);show('applyPhases',!!e);
     const names=e?e.times.map((time,i)=>`<button data-phase="${i}">${phases[i]}<b>${fmt(time,2)}s</b></button>`):[];
     $('phases').innerHTML=names.join('');
+    const hit=Lab.impact(video.duration,null,data,Playback.squareTail(shot));
+    if(!e&&hit){
+      const jump=document.createElement('button');
+      jump.textContent=hit.source+' · '+fmt(hit.time,2)+' s';
+      jump.onclick=()=>seek(hit.time);
+      $('phases').append(jump);
+    }
     $('phaseHelp').textContent=e?
       `Estimated tempo ${fmt(e.ratio,2)}∶1. Tap a phase to check it. Impact is estimated from hand movement. Adjust the markers below as needed.`:
+      hit?'Approximate impact only. Compare can sync from this estimate. Mark all three phases for tempo.':
       'No clear full swing detected. Set the three markers below manually.';
     const r=shot.clip.review;
     const group=tests.find(t=>t.videoOnly&&t.shots.some(s=>s.clip?.id===shot.clip.id));
