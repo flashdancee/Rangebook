@@ -208,3 +208,50 @@ fieldset{padding:0;margin:0;border:0;min-width:0}
 .capture select{padding-right:3px}
 
 #fromLibrary{max-width:100%;margin:18px auto 0;border-top:1px solid var(--line);padding-top:10px}#savedClips{font-size:13px;text-overflow:ellipsis}
+
+/* Motion review */
+.reviewData{min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+#stage{position:relative;overflow:hidden;border-radius:10px}
+#clip{object-fit:contain}
+#skeleton{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#analysisBox{border:1px solid var(--line);border-radius:13px;padding:13px 15px;margin:16px 0;background:#f5f8f1}
+#analysisBox .link,#poseStatus,#phaseHelp{font-size:13px}
+#poseStatus,#phaseHelp{margin:6px 0;color:#405d52}
+#layers .check{margin:0 10px 9px 0}
+.check input{accent-color:var(--teal);vertical-align:middle}
+#angles,#phases{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+#angles>div{background:#143f34;color:#bcd8c8;padding:7px 5px;border-radius:8px;font-size:11px;text-align:center}
+#angles>div:nth-child(3){grid-column:span 2}
+#angles b,#phases b{display:block}
+#angles b{color:white;font-size:17px;font-weight:600}
+#angles>div:nth-child(-n+3) b{color:var(--lime)}
+#analysisBox small{margin-top:7px}
+#phases:not(:empty){margin:13px 0 10px}
+#phases button{font-size:12px;padding:7px 1px;font-weight:500}
+#phases button.at{border-color:var(--teal);background:#e6f3d3}
+#applyPhases,#jumpProfile{margin-top:9px}
+#personal .pair{align-items:end}
+#personal .pair .check{margin-bottom:20px}
+#personal .actions{margin:15px 0 24px}
+#profileName{overflow-wrap:anywhere}
+#consistency{text-align:right;white-space:nowrap;color:var(--teal)}
+#consistency b{font-size:28px;letter-spacing:-.05em}
+#personal small{margin-top:8px}
+#personal p{margin-top:7px}
+#personal .correlation{font-size:13px;padding:6px 0;border-bottom:1px solid var(--line)}
+#personal .correlation b{white-space:nowrap}
+#engineBox{width:500px}
+#engineBox .metrics{background:#f2f6ec;padding:16px;border:0;border-radius:11px}
+#engineBox .connected{color:var(--teal)}
+#benchSection{border-top:1px solid var(--line)}
+.bench{margin:12px 0;font-size:14px}
+.bench div{font-weight:600;color:var(--teal)}
+@media(max-width:790px){
+  .reviewData{display:contents}
+  #personal{order:3}
+}
+@media(max-width:420px),(min-width:791px) and (max-width:1000px){
+  #analysisBox{padding:10px}
+  #angles>div,#phases button{font-size:10px}
+  #baselineMetrics td,#baselineMetrics th{padding:9px 3px}
+}

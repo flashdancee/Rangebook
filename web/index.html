@@ -43,11 +43,26 @@
     </div>
     <details id="quality"><summary id="qualityTitle"></summary><p id="qualityNote"></p></details>
     <div class="grid lower" id="review">
+      <div class="reviewData">
       <article class="panel log">
-        <div class="line"><h2>Shot log <small id="n"></small></h2><button id="addBtn">+ Add shot</button></div>
+        <div class="line"><h2><span id="logHeading">Shot log</span> <small id="n"></small></h2><button id="addBtn">+ Add shot</button></div>
         <div class="tablewrap"><table><thead id="cols"></thead><tbody id="rows"></tbody></table></div>
         <div id="journalNote"><label>Practice notes<textarea id="notes" rows="2" maxlength="1500" placeholder="What did you try? What will you repeat?"></textarea></label><small id="saver"></small></div>
       </article>
+      <article class="panel" id="personal" hidden>
+        <div class="line"><div><div class="label">Personal baseline</div><h2 id="profileName"></h2></div>
+          <div id="consistency"></div></div>
+        <div class="pair">
+          <label>Camera view<select id="reviewView"><option value="">Choose view</option><option>Down the line</option><option>Face on</option></select></label>
+          <label class="check"><input type="checkbox" id="reference"> Use as a reference</label>
+        </div>
+        <div id="baselineMetrics"></div>
+        <div class="tip" id="personalCue"></div>
+        <div class="actions"><button id="saveReview" class="primary">Save review</button><small id="reviewStatus" role="status"></small></div>
+        <h3>Launch monitor links</h3>
+        <div id="links"></div>
+      </article>
+      </div>
       <article class="panel video" id="videoPanel">
         <div class="line"><h2>Swing review</h2><span class="label" id="shotName"></span></div>
         <p id="detail"></p>
@@ -60,11 +75,27 @@
         </div>
         <input type="file" hidden id="videoFile" accept="video/*">
         <div id="player" hidden>
-          <video controls playsinline id="clip" preload="metadata"></video>
+          <div id="stage"><video controls playsinline id="clip" preload="metadata"></video><canvas id="skeleton" aria-hidden="true"></canvas></div>
           <div class="transport">
             <select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value=".5">½×</option><option value=".25" selected>¼×</option><option value=".125">⅛×</option></select>
             <button id="prev">−10 ms</button><button id="next">+10 ms</button><output id="clock"></output>
           </div>
+          <section id="analysisBox" hidden>
+            <div class="line"><div class="label">Motion analysis</div><button class="link" id="engineLink">Engine ↗</button></div>
+            <div id="poseStatus" role="status"></div>
+            <button id="analyze" hidden>Analyze swing</button>
+            <div id="layers" hidden>
+              <div class="actions">
+                <label class="check"><input type="checkbox" id="bones" checked> Skeleton</label>
+                <label class="check"><input type="checkbox" id="trace" checked> Head path</label>
+              </div>
+              <div id="angles"></div>
+              <small>Projected angles at the playhead. L and R refer to the golfer. Dashes indicate missing landmarks.</small>
+              <div id="phases"></div>
+              <div id="phaseHelp"></div>
+              <button id="applyPhases" class="primary full">Use estimated timing</button>
+            </div>
+          </section>
           <div class="line"><button id="audio">Find sharp sound</button><button class="link" id="detach">Remove clip</button></div>
           <p id="audioNote" role="status"></p>
           <button id="scan">Scan video motion</button>
@@ -74,6 +105,7 @@
           <div class="markers"><button data-mark="0">Takeaway</button><button data-mark="1">Top</button><button data-mark="2">Impact</button></div>
           <p id="tempo" aria-live="polite"></p>
           <button id="recordTempo" hidden>Save timing to test</button>
+          <button id="jumpProfile" class="link" hidden>Review personal baseline →</button>
           <button class="primary full" id="compare">Compare two swings</button>
         </div>
         <small id="storageNote"></small>
@@ -81,7 +113,7 @@
     </div>
   </section>
   <section id="swings" hidden>
-    <div class="heading"><div><div class="label">Swing library</div><h1>Your swings</h1><p>Open a swing to mark impact, check tempo or compare clips.</p></div><button class="primary" id="startVideo">+ Add swings</button></div>
+    <div class="heading"><div><div class="label">Swing library</div><h1>Your swings</h1><p>Open a swing to mark impact, check tempo or compare clips.</p></div><div class="actions"><button id="engineBtn" hidden>Local analysis</button><button class="primary" id="startVideo">+ Add swings</button></div></div>
     <div id="gallery"></div>
   </section>
   <section id="journal" hidden>
@@ -89,9 +121,22 @@
     <div class="panel" id="trends" hidden></div>
     <div class="panel" id="entries"></div>
   </section>
-  <footer><span>Rangebook · Local golf studio</span><span id="location">No cloud · No AI</span></footer>
+  <footer><span>Rangebook · Local golf studio</span><button class="link" id="engineFoot" hidden>Analysis engine</button><span id="location">Local only</span></footer>
 </main>
 
+<dialog id="engineBox">
+  <div class="line"><div class="label">Local analysis</div><button type="button" class="close" aria-label="Close">×</button></div>
+  <h2>Engine performance</h2>
+  <div id="health">Checking the worker…</div>
+  <div id="perf"></div>
+  <section id="benchSection" hidden>
+    <h3>OpenVINO benchmark</h3>
+    <div id="benchResults"></div>
+    <small>20 timed runs of the landmark model per available device using a synthetic input. Playback analysis uses MediaPipe on CPU. Benchmarking leaves that setting unchanged.</small>
+    <button id="benchmark" class="primary full">Run benchmark</button>
+  </section>
+  <div id="engineError" role="alert" class="error"></div>
+</dialog>
 <dialog id="setup">
 <form id="setupForm">
   <div class="line"><h2 id="setupTitle">New practice test</h2><button type="button" class="close" aria-label="Close">×</button></div>
@@ -157,6 +202,10 @@
         <div class="pair"><label>Club<input id="liveClub" maxlength="30" value="Driver"></label>
         <label>View<select id="angle"><option>Down the line</option><option>Face on</option><option>Other</option></select></label></div>
         <label class="check" id="micLine"><input type="checkbox" id="mic"> Include microphone audio</label>
+        <div id="triggerOptions" hidden>
+          <label class="check"><input type="checkbox" id="autoCapture"> Save after a sharp sound</label>
+          <small>Experimental. Loud noises can save extra clips with audio. Keep the tab open and in view.</small>
+        </div>
       </fieldset>
       <label class="check"><input type="checkbox" id="gridToggle" checked> Show setup grid</label>
       <button class="full" id="begin">Start camera</button>
@@ -199,4 +248,6 @@
 <script src="compare.js"></script>
 <script src="gallery.js"></script>
 <script src="live.js"></script>
+<script src="insights.js"></script>
+<script src="pose.js"></script>
 </body></html>

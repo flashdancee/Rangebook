@@ -87,6 +87,8 @@ function render(){
     $('legend').innerHTML=`<span>Stock swing</span><span class="blue">With change</span> · ${current.target==null?'±'+current.radius+' yd':current.radius+' yd radius'}`;
   }
   const filmOnly=!history&&current.videoOnly;
+  $('logHeading').textContent=filmOnly?'Swing log':'Shot log';
+  show('addBtn',!history&&!filmOnly);
   show('retest',history?!!$('club').value:!filmOnly);
   document.querySelector('.map').parentElement.hidden=!!filmOnly;
   show('quality',!filmOnly);
@@ -165,6 +167,17 @@ function draw(){
 
 function renderLog(){
   const history=mode==='course';
+  if(!history&&current.videoOnly){
+    $('cols').innerHTML='<tr><th>Swing</th><th>Tempo</th><th>Head travel</th><th>Review</th></tr>';
+    $('rows').innerHTML=shots.map((s,i)=>{
+      const r=s.clip?.review;
+      return `<tr data-i="${i}"><td><button class="link">#${i+1} ${esc(s.savedAt)} ▷</button></td>
+        <td>${s.timing?fmt(s.timing.ratio,2)+'∶1':'—'}</td>
+        <td>${Number.isFinite(r?.head)?fmt(r.head)+'%':'—'}</td>
+        <td>${r?.reference?'Reference':r?'Saved':'—'}</td></tr>`;
+    }).join('');
+    return;
+  }
   $('cols').innerHTML='<tr>'+(history?['Shot time','Hole','Club','Carry','Offline','Start']:['Shot','Group','Carry','Offline','Miss','Tag']).map(t=>'<th>'+t+'</th>').join('')+'</tr>';
   $('rows').innerHTML=shots.map((s,i)=>{
     const id=history?(s.time.slice(0,8)||'#'+(i+1)):'#'+(i+1);
@@ -187,9 +200,11 @@ function selectShot(s,scroll=false){
   $('shotName').textContent=s?(history?s.club:'Shot '+(i+1)):'';
   $('detail').textContent=s?info+(history?`  ·  ${fmt(s.speed)} mph ball speed  ·  ${fmt(s.launch)}° launch  ·  ${lr(s.axis,'°')} spin axis  ·  ${s.spin??'—'} rpm`:''):'Add a shot before choosing a video, or select a different filter.';
   $('pick').disabled=!s;
+  if(s&&!history&&current.videoOnly)$('detail').textContent=[current.club,current.cue,s.savedAt].filter(Boolean).join(' · ');
   $('jump').disabled=!s;
   if(s?.timing)$('detail').textContent+=' · Saved tempo '+fmt(s.timing.ratio,2)+'∶1';
   showPlayer(clipStore.get(s));
+  PoseUI.select(s);
   if(s&&!clipStore.has(s))offerSavedSwings();
 }
 $('jump').onclick=()=>$('videoPanel').scrollIntoView({block:'center',behavior:'smooth'});
@@ -314,8 +329,9 @@ $('next').onclick=()=>seek(video.currentTime+.01);
 document.querySelectorAll('[data-mark]').forEach(b=>b.onclick=()=>{
   if(video.readyState<1)return;
   video.pause();activeClip.marks[+b.dataset.mark]=video.currentTime;if(selected.clip){
+    delete selected.clip.review;
     selected.timing=Lab.tempo(activeClip.marks);
-    save();selectShot(selected);
+    save();renderLog();selectShot(selected);
   }
   showMarkers();
 });

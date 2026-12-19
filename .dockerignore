@@ -2,3 +2,6 @@
 !server.py
 !web/
 !web/**
+!engine/
+engine/*
+!engine/store.py

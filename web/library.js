@@ -42,7 +42,7 @@ const library=(()=>{
     dirty++;status('Saving local video…');
     try{
       const {id,size}=await post('/api/clips',file,file.type,recording);
-      return {id,size,marks:[null,null,null]};
+      return {id,size,added:Date.now(),marks:[null,null,null]};
     }finally{dirty--;status('');}
   }
   function restore(shot){
@@ -52,5 +52,5 @@ const library=(()=>{
     clipStore.set(shot,{file:{size:meta.size,arrayBuffer:async()=>(await fetch(url)).arrayBuffer()},url,marks:meta.marks,note:''});
   }
   window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true;}});
-  return {local,open,save,upload,restore,get camera(){return camera;}};
+  return {local,open,save,upload,restore,whenSaved:()=>queue,get camera(){return camera;}};
 })();

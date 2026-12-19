@@ -3,9 +3,32 @@
   const box=$('liveBox'),finder=$('finder'),img=$('network');
   let stream, timer, canvasTimer, windows=[], started=false, saving=false, token=0, session, latest, mime;
   const note=msg=>$('liveNote').textContent=msg;
+  let audio,listener,delayedSave,blockedUntil=0;
+  const automatic=()=>$('feed').value==='webcam'&&$('mic').checked&&$('autoCapture').checked;
+  // Look only for abrupt peaks. Base the threshold on the recent room noise.
+  function armTrigger(){
+    const analyzer=audio.createAnalyser();
+    analyzer.fftSize=2048;
+    audio.createMediaStreamSource(stream).connect(analyzer);
+    const samples=new Float32Array(analyzer.fftSize);
+    let floor=.04;
+    blockedUntil=performance.now()+5000;
+    listener=setInterval(()=>{
+      if(!started||saving||delayedSave)return;
+      analyzer.getFloatTimeDomainData(samples);
+      let peak=0;
+      for(const x of samples)peak=Math.max(peak,Math.abs(x));
+      const threshold=Math.max(.25,floor*3.5);
+      floor+=.06*(peak-floor);
+      if(peak<threshold||performance.now()<blockedUntil||$('keep').disabled)return;
+      note('Sharp sound detected. Saving after the follow-through…');
+      delayedSave=setTimeout(()=>{delayedSave=null;keep();},1700);
+    },25);
+  }
   function configure(){
     const net=$('feed').value==='network';
     show('camLine',!net);show('micLine',!net);show('camHint',net);
+    show('triggerOptions',!net&&$('mic').checked);
     $('camHint').textContent=library.camera?'Video only · server camera · up to 20 fps':'Set RANGEBOOK_CAMERA_URL in the Docker .env file and restart the app. Use RTSP or HTTP MJPEG.';
     $('begin').disabled=net&&!library.camera;
     note(library.local?'Clips in this portable view last until reload. Use Docker to keep them.':'A short buffer runs while the camera is on. Only the swings you save go to the local library.');
@@ -24,6 +47,8 @@
   }
   function stop(message){
     token++;started=false;
+    clearInterval(listener);clearTimeout(delayedSave);delayedSave=null;
+    if(audio){audio.close();audio=null;}
     clearInterval(timer);clearInterval(canvasTimer);
     windows.forEach(discard);windows=[];
     stream?.getTracks().forEach(t=>t.stop());stream=null;
@@ -80,6 +105,10 @@
     $('begin').disabled=true;$('camOptions').disabled=true;note('Waiting for the camera…');
     try{
       if(!window.MediaRecorder)throw Error('This browser has no MediaRecorder. Try desktop Chromium.');
+      if(automatic()){
+        audio=new AudioContext();await audio.resume();
+        if(token!==generation)return;
+      }
       mime=['video/webm;codecs=vp8','video/webm','video/mp4'].find(type=>MediaRecorder.isTypeSupported(type));
       if(!mime)throw Error('No recording format available. Try desktop Chromium.');
       const source=await(net?network(generation):webcam());
@@ -90,9 +119,14 @@
       if(generation!==token)return;
       session=videoSession($('liveClub').value.trim()||'Unspecified',$('angle').value,localDate(),net?'Stream':'Webcam');
       started=true;rotate();timer=setInterval(tick,200);tick();
+      if(automatic())armTrigger();
       show('idle',false);show('gridLines',$('gridToggle').checked);show('armed',true);
       $('begin').disabled=false;$('begin').textContent='Stop camera';$('begin').focus();
       const settings=stream.getVideoTracks()[0].getSettings();
+      if(automatic()){
+        note('Sound trigger on. Wait 7 seconds, then swing. Press Space to save manually if needed.');
+        return;
+      }
       note(`${settings.width||'?'} × ${settings.height||'?'} · ${Math.round(settings.frameRate||0)} fps requested or reported. Wait 7 seconds, swing, then press Space or Save last swing.`);
     }catch(e){
       if(generation===token)stop(e.name==='NotAllowedError'?'Camera permission declined. Allow access in your browser to start.':e.message);
@@ -100,6 +134,7 @@
   }
   async function keep(){
     if(!started||saving||$('keep').disabled)return;
+    clearTimeout(delayedSave);delayedSave=null;blockedUntil=performance.now()+6000;
     saving=true;$('keep').disabled=true;
     const win=windows.shift(), target=session;
     const captureMime=mime.split(';')[0];
@@ -131,6 +166,7 @@
     configure();devices();box.showModal();
   };
   $('feed').onchange=configure;
+  $('mic').onchange=()=>{if(!$('mic').checked)$('autoCapture').checked=false;configure();};
   $('gridToggle').onchange=()=>show('gridLines',started&&$('gridToggle').checked);
   $('begin').onclick=()=>started?stop():start();
   $('keep').onclick=keep;
@@ -140,7 +176,7 @@
       e.preventDefault();if(!e.repeat)keep();
     }
   });
-  box.onclose=()=>stop();
+  box.onclose=()=>{stop();$('autoCapture').checked=false;};
   window.addEventListener('pagehide',()=>{if(stream)stop();});
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden&&started)stop('Camera stopped when the tab was hidden. Restart it to resume.');

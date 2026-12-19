@@ -12,6 +12,7 @@ from threading import BoundedSemaphore
 from urllib.parse import urlsplit
 import sys
 import uuid
+from engine import store
 
 BASE = Path(__file__).resolve().parent
 WEB = BASE / "web"
@@ -24,6 +25,7 @@ MAX_CLIP = 256 * 1024 * 1024
 MAX_STATE = 16 * 1024 * 1024
 CAMERA = os.environ.get("RANGEBOOK_CAMERA_URL","").strip()
 CAMERA_SLOT = BoundedSemaphore(1)
+ANALYSIS = os.environ.get("RANGEBOOK_ANALYSIS")=="1"
 
 def camera_command(url):
     scheme=urlsplit(url).scheme
@@ -46,6 +48,7 @@ def initialize():
         db.execute("CREATE TABLE IF NOT EXISTS library (id INTEGER PRIMARY KEY, rev INTEGER, content TEXT)")
         db.execute("INSERT OR IGNORE INTO library VALUES(1,0,?)", ('{"tests":[],"rounds":null}',))
         db.execute("CREATE TABLE IF NOT EXISTS clips (id TEXT UNIQUE, mime TEXT, media BLOB, created INTEGER DEFAULT(unixepoch()))")
+        store.initialize(db)
         # Pending uploads can outlive an interrupted save. Only discard unlinked originals after a day.
         linked = references(json.loads(db.execute("SELECT content FROM library WHERE id=1").fetchone()[0]))
         expired = db.execute("SELECT id FROM clips WHERE created < unixepoch()-86400").fetchall()
@@ -105,6 +108,12 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(page.read_bytes(),TYPES[page.suffix])
         elif self.path=="/health":
             self.reply({"ok":True})
+        elif self.path=="/api/engine":
+            with closing(connect()) as db:
+                self.reply(store.dashboard(db,ANALYSIS))
+        elif re.fullmatch("/api/analysis/[0-9a-f]{32}",self.path):
+            with closing(connect()) as db:
+                self.reply(store.retrieve(db,self.path.rsplit("/",1)[-1]))
         elif self.path=="/api/library":
             with closing(connect()) as db:
                 rev, content=db.execute("SELECT rev,content FROM library WHERE id=1").fetchone()
@@ -194,7 +203,19 @@ class Handler(BaseHTTPRequestHandler):
             size=int(self.headers.get("Content-Length","0"))
             self.connection.settimeout(45)
             with closing(connect()) as db:
-                if self.path=="/api/library":
+                if self.path=="/api/benchmark" and ANALYSIS:
+                    with db:
+                        db.execute("UPDATE engine_state SET requested=1 WHERE id=1")
+                    self.reply({"queued":True},status=202)
+                elif ANALYSIS and re.fullmatch("/api/analysis/[0-9a-f]{32}",self.path):
+                    cid=self.path.rsplit("/",1)[-1]
+                    with db:
+                        row=store.enqueue(db,cid,replace=True)
+                    if row:
+                        self.reply({"status":row[0]},status=202)
+                    else:
+                        self.send_error(404)
+                elif self.path=="/api/library":
                     if not 0<size<=MAX_STATE:
                         self.send_error(413)
                         return
@@ -209,8 +230,12 @@ class Handler(BaseHTTPRequestHandler):
                             return
                         if new_ids-set(r[0] for r in db.execute("SELECT id FROM clips")):
                             raise ValueError("Missing video")
-                        removed=references(json.loads(raw))-new_ids
+                        previous=references(json.loads(raw))
+                        removed=previous-new_ids
                         db.executemany("DELETE FROM clips WHERE id=?",[(i,) for i in removed])
+                        if ANALYSIS:
+                            for cid in sorted(new_ids-previous):
+                                store.enqueue(db,cid)
                         db.execute("UPDATE library SET rev=?,content=? WHERE id=1",(rev+1,json.dumps(state,allow_nan=False)))
                     self.reply({"rev":rev+1})
                 elif self.path=="/api/clips":

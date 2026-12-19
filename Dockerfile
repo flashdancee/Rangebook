@@ -4,6 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 RANGEBOOK_DATA=/data
 WORKDIR /app
 RUN mkdir -p /data && chown 10001:10001 /data
 COPY server.py .
+COPY engine/store.py engine/
 COPY web/ web/
 USER 10001:10001
 CMD ["python", "server.py", "--container"]
