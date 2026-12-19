@@ -171,6 +171,23 @@ var Lab = (() => {
     }
     return best?{time:best.time,source:'Hand estimate'}:{time:cue,source:'Square estimate'};
   }
-  return {median,miss,measured,summarize,advice,tempo,findTransient,parseCSV,convert,motionFraction,carryYards,impact};
+  function replayStart(duration,marks,analysis,tail){
+    if(tempo(marks))return Math.max(0,marks[0]-.6);
+    const hit=impact(duration,marks?.[2],analysis,tail);
+    if(!hit)return 0;
+    const times=analysis?.summary?.events?.times;
+    const start=times&&Math.abs(times[2]-hit.time)<.55?times[0]-.6:hit.time-2;
+    return Math.max(0,Math.min(start,hit.time-1.8));
+  }
+  // Older phone builds let the golfer save a second, late clip after a Square trigger.
+  // Keep both entries, but open the measured shot from the same setup first.
+  function defaultReplay(rows){
+    const latest=rows[0],session=latest?.group?.phoneSession;
+    if(!session||latest.s.monitor||!latest.s.clip)return 0;
+    const linked=rows.findIndex(r=>r.group.phoneSession===session&&r.group.club===latest.group.club&&
+      r.group.cue===latest.group.cue&&r.s.monitor&&r.s.clip&&latest.added-r.added<=6000);
+    return Math.max(0,linked);
+  }
+  return {median,miss,measured,summarize,advice,tempo,findTransient,parseCSV,convert,motionFraction,carryYards,impact,replayStart,defaultReplay};
 })();
 if(typeof module!=='undefined') module.exports=Lab;

@@ -62,8 +62,9 @@ function renderGallery(){
     const c=clipStore.get(s),time=Lab.tempo(c.marks);
     const name=s.course?`${s.club} · ${s.course} #${s.hole}`:`${t.club} · ${t.cue} #${t.shots.indexOf(s)+1}`;
     return `<button class="card" data-clip="${i}">
-      <video preload="metadata" muted playsinline src="${esc(c.url)}#t=${c.marks[2]??0.1}"></video>
-      <div><small>${esc(s.course?s.time:t.date)} · ${time?fmt(time.ratio,2)+'∶1 tempo':'Review'}${s.clip?.fps?' · '+fmt(s.clip.fps,1)+' fps':''}${s.clip?.review?.reference?' · Reference':''}</small>
+      <video preload="metadata" muted playsinline src="${esc(c.url)}#t=${c.marks[2]??s.clip?.triggerAt??0.1}"></video>
+      <div>${t.phoneSession?`<small class="label">${s.monitor?'Square · Auto':'Manual'} · ${esc(s.savedAt)}</small>`:''}
+        <small>${esc(s.course?s.time:t.date)} · ${time?fmt(time.ratio,2)+'∶1 tempo':'Review'}${s.clip?.fps?' · '+fmt(s.clip.fps,1)+' fps':''}${s.clip?.review?.reference?' · Reference':''}</small>
         <h3>${esc(name)}</h3>${Lab.measured(s)?'<p>'+fmt(s.carry)+' yd · '+lr(s.side,' yd')+'</p>':''}</div></button>`;
   }).join(''):'<div class="panel"><h2>Start with a single swing</h2><p>Choose Live for your laptop camera, add a saved video here, or select a shot on the course map to attach its clip.</p></div>';
   $('gallery').onclick=e=>{

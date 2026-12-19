@@ -24,7 +24,7 @@ DB=Path(os.environ.get("RANGEBOOK_DATA","/data"))/"rangebook.sqlite3"
 HERE=Path(__file__).resolve().parent
 MODEL=HERE/"lite.task"
 VISION=mp.tasks.vision
-LIMIT=20
+LIMIT=24  # Include pre-roll keyframe alignment and Square notification latency.
 
 
 def connect():
@@ -51,11 +51,11 @@ def probe(path):
         fps=30
     duration=float(stream.get("duration") or meta.get("format",{}).get("duration") or 0)
     if duration>LIMIT+.05:
-        raise ValueError("Trim to one swing of 20 seconds or less and upload the shorter clip.")
+        raise ValueError(f"Trim to one swing of {LIMIT} seconds or less and upload the shorter clip.")
     return round(width*scale),round(height*scale),min(30,max(1,round(fps or 30))),duration
 
 
-def analyze(path,progress=lambda p:None):
+def analyze(path,progress=lambda p:None,cue=None):
     start=time.monotonic()
     w,h,fps,duration=probe(path)
     options=VISION.PoseLandmarkerOptions(
@@ -95,7 +95,7 @@ def analyze(path,progress=lambda p:None):
                 if decoder.poll() is None:
                     decoder.kill()
     if len(frames)>LIMIT*fps:
-        raise ValueError("Trim this video to 20 seconds or less.")
+        raise ValueError(f"Trim this video to {LIMIT} seconds or less.")
     if len(frames)<3:
         raise ValueError("Not enough video frames to analyze.")
     elapsed=time.monotonic()-start
@@ -103,7 +103,7 @@ def analyze(path,progress=lambda p:None):
     reliable=usable(frames,w/h)
     summary={"frames":len(frames),"tracked":found,"usable":reliable,"seconds":round(elapsed,3),"fps":fps,
              "throughput":round(len(frames)/elapsed,1),"aspect":w/h,
-             "events":detect(frames,w/h,fps) if reliable else None}
+             "events":detect(frames,w/h,fps,cue) if reliable else None}
     return summary,frames
 
 
@@ -161,7 +161,7 @@ def run_one(db,cid):
     try:
         with tempfile.TemporaryDirectory() as root:
             path=Path(root)/"input"
-            row=db.execute("SELECT rowid FROM clips WHERE id=?",(cid,)).fetchone()
+            row=db.execute("SELECT c.rowid,l.content FROM clips c JOIN library l ON l.id=c.owner WHERE c.id=?",(cid,)).fetchone()
             if not row:
                 return
             with db.blobopen("clips","media",row[0],readonly=True) as src,path.open("wb") as dst:
@@ -170,7 +170,15 @@ def run_one(db,cid):
             def progress(p):
                 with db:
                     db.execute("UPDATE pose_jobs SET progress=? WHERE clip=?",(p,cid))
-            summary,frames=analyze(path,progress)
+            cue=None
+            for group in json.loads(row[1]).get("tests",[]):
+                for shot in group["shots"]:
+                    clip=shot.get("clip") or {}
+                    lead=clip.get("triggerAt")
+                    if (clip.get("id")==cid and shot.get("monitor") and
+                            type(lead) in (int,float) and .45<lead<15):
+                        cue=lead-.45
+            summary,frames=analyze(path,progress,cue)
         with db:
             store.write_result(db,cid,summary,frames)
     except Exception as exc:

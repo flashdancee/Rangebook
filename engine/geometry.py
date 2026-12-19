@@ -52,7 +52,7 @@ def usable(frames,aspect):
     return False
 
 
-def detect(frames,aspect,fps):
+def detect(frames,aspect,fps,cue=None):
     """Look for a low-high-low-high sequence of hands relative to the pelvis.
 
     Reject missing landmarks, a stationary pose or an incomplete follow-through.
@@ -83,6 +83,9 @@ def detect(frames,aspect,fps):
             continue
         prior=indices(top-int(fps*4),top)
         after=indices(top+max(2,int(.09*fps)),top+int(fps*2.0))
+        # Overlapping recording windows may contain a second full swing.
+        if cue is not None:
+            after=[i for i in after if abs(frames[i][0]-cue)<=.65]
         if not prior or not after:
             continue
         low=min(after,key=h.__getitem__)

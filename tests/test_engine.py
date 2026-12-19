@@ -37,6 +37,10 @@ class Geometry(unittest.TestCase):
         self.assertAlmostEqual(impact,42/30,delta=.07)
         self.assertGreater(result['ratio'],1)
         self.assertIsNone(geometry.detect(frames[:44],1,30))
+        twice=frames+[(t+5,p,None) for t,p,_ in frames]
+        for cue in [impact,impact+5]:
+            self.assertAlmostEqual(geometry.detect(twice,1,30,cue)['times'][2],cue,delta=.08)
+        self.assertIsNone(geometry.detect(twice,1,30,3.5))
 
     def test_missing_or_static_swing(self):
         frames=[(i/30,pose(.65),None) for i in range(60)]

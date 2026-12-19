@@ -146,7 +146,7 @@ const Dashboard=(()=>{
     set('homeInfo',`${library.golfer.name}  /  ${count} ${count===1?'shot':'shots'}  ·  ${clips} ${clips===1?'clip':'clips'}`);
     show('homePick',count>0);
     $('homePick').innerHTML=rows.map((r,i)=>option(i,(r.s.clip?'▷ ':'')+r.title)).join('');
-    display(0);
+    display(Lab.defaultReplay(rows));
   }
   function display(index){
     stop();selectedIndex=index;
@@ -184,7 +184,11 @@ const Dashboard=(()=>{
       set('homeTempo','Loading swing…');
       film.src=clipStore.get(s).url;film.playbackRate=.5;
       show('sequence',false);
-      film.onloadedmetadata=()=>review(s,cycle);
+      film.onloadedmetadata=()=>{
+        const start=Lab.replayStart(film.duration,s.clip.marks,null,Playback.squareTail(s));
+        if(start>0&&film.paused)film.currentTime=start;
+        review(s,cycle,start);
+      };
       film.onerror=()=>{if(generation===cycle&&film.getAttribute('src'))set('homeTempo','Try a browser-compatible clip.');};
     }else{
       $('cardData').innerHTML=s?`<div class="cardSource">${esc(r.what)}</div>`+
@@ -207,7 +211,7 @@ const Dashboard=(()=>{
     }).join('');
     $('frames').onclick=e=>{const b=e.target.closest('[data-history]');if(b)display(+b.dataset.history);};
   }
-  async function review(s,cycle){
+  async function review(s,cycle,initial){
     const valid=()=>generation===cycle;
     const marks=s.clip.marks;
     const data=await Playback.analysis(s.clip.id,valid);
@@ -234,7 +238,9 @@ const Dashboard=(()=>{
       ts=Array.from({length:6},(_,i)=>duration*(.05+.18*i));
       labels=ts.map(t=>fmt(t,2)+' s');
     }
-    if(film.paused)film.currentTime=ts[4];
+    // Never jump to impact when analysis finishes or interrupt an ongoing review.
+    if(film.paused&&!film.played.length&&Math.abs(film.currentTime-initial)<.05)
+      film.currentTime=Lab.replayStart(duration,marks,data,Playback.squareTail(s));
     show('sequence',true);set('frameHeading','Swing sequence');
     set('frameNote',timing?'Approximate phases · Select to seek':impact?'Around impact · Select to seek':'Select a frame to seek');
     $('frames').innerHTML=labels.map((l,i)=>`<button data-seek="${i}"><canvas width="320" height="180"></canvas><span>${i+1}. ${l}</span></button>`).join('');

@@ -52,10 +52,11 @@ class Phone(unittest.TestCase):
         self.assertEqual(self.db.execute('select media from clips').fetchone()[0],self.movie)
 
     def test_square_and_rejection(self):
-        self.meta.update(reading=dict(kind='full',speed=63.4,vla=10,hla=-2,axis=-6.1,spin=2700,back=2600,side=300))
+        self.meta.update(lead=10.9,tail=10.01,reading=dict(kind='full',speed=63.4,vla=10,hla=-2,axis=-6.1,spin=2700,back=2600,side=300))
         self.upload()
         shot=self.state()[1][0]['shots'][0]
-        self.assertAlmostEqual(shot['clip']['squareTail'],1.85)
+        self.assertAlmostEqual(shot['clip']['squareTail'],10.46)
+        self.assertAlmostEqual(shot['clip']['triggerAt'],10.9)
         self.assertEqual(shot['monitor']['axis'],-6.1)
         self.assertEqual(shot['monitor']['delivery'],'practice')
         self.assertEqual(shot['monitor']['club'],'DR')

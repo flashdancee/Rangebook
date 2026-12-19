@@ -9,7 +9,7 @@
     if(!s)return 'Local reference';
     if(s.course)return `${s.club} · ${s.course} #${s.hole} · ${s.time.slice(0,8)}`;
     const t=[...tests,sample].find(t=>t.shots.includes(s));
-    return `${t.club} · ${t.date} · ${s.savedAt||s.group} #${t.shots.indexOf(s)+1}`;
+    return `${t.club} · ${t.date} · ${s.savedAt||s.group} #${t.shots.indexOf(s)+1}${t.phoneSession?(s.monitor?' · Square':' · Manual'):''}`;
   }
   function stop(){
     playing=false;
@@ -84,7 +84,8 @@
   $('compare').onclick=()=>{
     video.pause();
     choices=[...clipStore.keys()].filter(s=>s!==selected&&(!s.clip||s.clip.id!==selected.clip?.id))
-      .sort((a,b)=>(b.clip?.added||0)-(a.clip?.added||0));
+      .sort((a,b)=>(selected?.monitor?Number(!!b.monitor)-Number(!!a.monitor):0)||
+        (b.clip?.added||0)-(a.clip?.added||0));
     $('other').innerHTML=choices.map((s,i)=>option(i,name(s))).join('')+option(-1,'Temporary reference');
     loadFilm(0,selected);
     loadFilm(1,choices[0]);

@@ -93,3 +93,19 @@ test('user markers win and Square timing never leaks into unrelated video',()=>{
   const frames=[[5.85,.28],[6.16,.57],[6.35,.29]].map(([time,y])=>[time,{15:[.5,y,.8]}]);
   assert.equal(Lab.impact(8,null,{frames},1.9).time,6.16);
 });
+
+test('phone replay begins before takeaway and keeps non-overlapping saves selectable',()=>{
+  const group={phoneSession:'one',club:'Driver',cue:'Face on'};
+  const late={s:{clip:{}},group,added:15000};
+  const square={s:{monitor:{},clip:{}},group,added:10500};
+  assert.equal(Lab.defaultReplay([late,square]),1);
+  assert.equal(Lab.defaultReplay([square,late]),0);
+  assert.equal(Lab.defaultReplay([late,{...square,added:7000}]),0);
+  assert.equal(Lab.defaultReplay([late,{...square,group:{...group,phoneSession:'two'}}]),0);
+  const data={summary:{events:{times:[8.9,9.6,10.1,10.7]}}};
+  const marks=[null,null,null];
+  assert.ok(Lab.replayStart(20.55,marks,data,10.45)<8.9);
+  assert.ok(Lab.replayStart(20.55,marks,null,10.45)>7);
+  assert.equal(Lab.replayStart(5.6,marks,null,null),0);
+  assert.equal(Lab.replayStart(21,[3,4,5],data,10.45),2.4);
+});

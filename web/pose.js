@@ -233,7 +233,7 @@ const PoseUI=(()=>{
       }else if(!d.enabled)return;
       else if(!d.online){status('Waiting for the local worker. Check Engine for details.');retry=true;}
       else if(!job||job.status==='failed'){
-        status(job?.error||'Analyze a saved clip up to 20 seconds long.');
+        status(job?.error||'Analyze a saved clip up to 24 seconds long.');
         show('analyze',true);
         $('analyze').textContent=job?'Retry analysis':'Analyze swing';
       }else{

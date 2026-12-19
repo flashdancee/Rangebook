@@ -14,6 +14,8 @@ import java.io.File;
 import java.nio.ByteBuffer;
 import java.util.*;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicLong;
+import com.rangebook.camera.SwingBuffer.Frame;
 
 /** Camera2 to an AVC surface, retaining compressed frames only. All state lives on the camera handler. */
 final class Capture {
@@ -78,24 +80,15 @@ final class Capture {
     }
 
     interface Events {
-        void state(Capture from,String text,boolean ready);
+        void state(Capture from,String text,boolean ready,int remaining);
         void failed(Capture from,String text);
         void saved(File file,JSONObject meta);
         void message(String text);
     }
-    private static final class Frame {
-        final long time;
-        final int flags;
-        final byte[] bytes;
-        Frame(ByteBuffer data, MediaCodec.BufferInfo info){
-            time=info.presentationTimeUs;
-            flags=info.flags;
-            bytes=new byte[info.size];
-            data.get(bytes);
-        }
-        boolean sync(){return (flags & MediaCodec.BUFFER_FLAG_KEY_FRAME)!=0;}
-    }
-    private final Deque<Frame> ring=new ArrayDeque<>();
+    private static final long CAPACITY=Math.min(96L*1024*1024,Runtime.getRuntime().maxMemory()*3/8);
+    private final SwingBuffer buffer=new SwingBuffer(CAPACITY);
+    private final List<Recording> recordings=new ArrayList<>();
+    private final AtomicLong queuedBytes=new AtomicLong();
     private final Handler handler;
     private final Executor writer;
     private final File folder;
@@ -106,10 +99,8 @@ final class Capture {
     private CameraCaptureSession session;
     private Surface encoder,preview;
     private MediaFormat format;
-    private int bytes,orientation;
-    private long lastReport,trigger;
+    private long lastReport;
     private boolean closed;
-    private JSONObject pending;
 
     Capture(Mode mode,Handler handler,Executor writer,File folder,Events events){
         this.mode=mode;
@@ -129,7 +120,7 @@ final class Capture {
             config.setInteger(MediaFormat.KEY_FRAME_RATE,fps);
             config.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
             config.setInteger(MediaFormat.KEY_MAX_B_FRAMES,0);
-            config.setInteger(MediaFormat.KEY_BIT_RATE,Math.max(4_000_000,Math.min(48_000_000,w*h*fps/8)));
+            config.setInteger(MediaFormat.KEY_BIT_RATE,Math.max(4_000_000,Math.min((int)Math.min(48_000_000,CAPACITY*8/15),w*h*fps/8)));
             codec=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
             codec.setCallback(callback,handler);
             codec.configure(config,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
@@ -150,7 +141,7 @@ final class Capture {
                 public void onError(CameraDevice d,int error){d.close();fail();}
                 public void onDisconnected(CameraDevice d){d.close();fail();}
             },handler);
-            handler.postDelayed(()->{if(!closed && ring.isEmpty())fail();},9000);
+            handler.postDelayed(()->{if(!closed && buffer.duration()==0)fail();},9000);
         }catch(Exception e){fail();}
     }
 
@@ -181,82 +172,137 @@ final class Capture {
             try {
                 if(info.size>0 && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0){
                     ByteBuffer data=c.getOutputBuffer(index);
-                    if(data!=null)append(new Frame(data,info));
+                    if(data!=null){
+                        byte[] bytes=new byte[info.size];
+                        data.get(bytes);
+                        append(new Frame(info.presentationTimeUs,info.flags,bytes));
+                    }
                 }
                 c.releaseOutputBuffer(index,false);
             }catch(RuntimeException e){fail();}
         }
     };
 
-    private void append(Frame f){
-        if(!ring.isEmpty() && f.time<=ring.getLast().time)return;
-        if(ring.isEmpty() && !f.sync())return;
-        ring.add(f);
-        bytes+=f.bytes.length;
-        while(!ring.isEmpty() && (f.time-ring.getFirst().time>6_500_000 || bytes>48*1024*1024 || !ring.getFirst().sync()))
-            bytes-=ring.removeFirst().bytes.length;
-        if(ring.isEmpty())return;
-        long duration=f.time-ring.getFirst().time;
-        if(pending!=null && f.time-trigger>=1_400_000)finishClip();
-        if(f.time-lastReport>=500_000 && duration>0){
-            lastReport=f.time;
-            boolean ready=duration>=2_000_000 && pending==null;
-            String status=pending!=null?"Saving…":ready?"Ready":"Buffering…";
-            events.state(this,status+"   ·   "+mode.size.getHeight()+"p   ·   "+
-                Math.round((ring.size()-1)*1e6/duration)+" fps",ready);
+    private void append(Frame frame){
+        if(!buffer.append(frame))return;
+        for(int i=recordings.size()-1;i>=0;i--){
+            Recording clip=recordings.get(i);
+            boolean overflow=queuedBytes.get()>16L*1024*1024;
+            if(!overflow)clip.enqueue(frame);
+            if(overflow || frame.time>=clip.trigger+SwingBuffer.AFTER)finish(clip);
         }
+        if(frame.time-lastReport>=300_000 && buffer.duration()>0){
+            lastReport=frame.time;
+            report();
+        }
+    }
+
+    private void report(){
+        if(closed)return;
+        int remaining=0;
+        if(!recordings.isEmpty()){
+            long until=recordings.get(recordings.size()-1).trigger+SwingBuffer.AFTER;
+            remaining=(int)Math.max(0,Math.ceil((until-buffer.now())/1e6));
+        }
+        String text=remaining>0?"Shot detected  ·  "+remaining+"s left":
+            buffer.ready()?"Ready":"Buffering  "+Math.min(10,buffer.duration()/1_000_000)+" / 10s";
+        events.state(this,text+"  ·  "+mode.size.getHeight()+"p  ·  "+buffer.rate()+" fps",buffer.ready(),remaining);
     }
 
     void save(JSONObject meta,int degrees){
-        if(closed || format==null || pending!=null || ring.size()<2 ||
-           ring.getLast().time-ring.getFirst().time<1_000_000){
-            events.message("Camera busy or still buffering. Try again.");
+        boolean square=meta.has("reading");
+        if(closed || format==null || buffer.duration()<100_000){
+            events.message("Camera is starting. Wait for Ready before hitting.");
             return;
         }
-        pending=meta;
-        orientation=mode.rotation(degrees);
-        trigger=ring.getLast().time;
-        events.state(this,"Saving follow-through…",false);
-        handler.postDelayed(()->{if(pending==meta)finishClip();},3500);
+        // Independent Square triggers may overlap. Manual taps cannot duplicate a pending clip.
+        if(!square && !recordings.isEmpty())return;
+        if(recordings.size()>=4 || queuedBytes.get()>16L*1024*1024){
+            events.message("Phone storage is too slow. Try a lower frame rate.");
+            return;
+        }
+        Recording clip=new Recording(meta,mode.rotation(degrees),buffer.now(),format);
+        recordings.add(clip);
+        List<Frame> lead=buffer.snapshot(square);
+        writer.execute(()->clip.begin(lead));
+        report();
+        // Keep a partial recording if the encoder stops supplying frames.
+        handler.postDelayed(()->{
+            if(recordings.contains(clip)){
+                finish(clip);
+                if(!closed)fail();
+            }
+        },15_000);
     }
 
-    private void finishClip(){
-        JSONObject meta=pending;
-        pending=null;
-        if(ring.size()<2 || ring.getFirst().time>=trigger){events.message("Capture interrupted");return;}
-        // Cut only at a sync frame so the first picture is decodable.
-        List<Frame> copy=new ArrayList<>(ring);
-        int start=0;
-        for(int i=0;i<copy.size()&&copy.get(i).time<=trigger-3_500_000;i++)if(copy.get(i).sync())start=i;
-        List<Frame> frames=copy.subList(start,copy.size());
-        long tail=ring.getLast().time-trigger;
-        int rotation=orientation;
-        MediaFormat track=format;
-        writer.execute(()->write(frames,track,meta,rotation,tail));
+    private void finish(Recording clip){
+        recordings.remove(clip);
+        writer.execute(clip::end);
     }
 
-    private void write(List<Frame> frames,MediaFormat track,JSONObject meta,int rotation,long tail){
-        File file=new File(folder,meta.optString("id")+".mp4");
-        try{
-            long first=frames.get(0).time;
-            double fps=(frames.size()-1)*1e6/(frames.get(frames.size()-1).time-first);
-            meta.put("fps",Math.round(fps*100)/100.0).put("tail",tail/1e6);
-            MediaMuxer mux=new MediaMuxer(file.getPath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-            try {
+    // All MediaMuxer calls run in order on the file executor. The initial batch shares the
+    // ring's encoded frames. New frames stream straight to MP4 without another 10s of RAM.
+    private final class Recording {
+        final JSONObject meta;
+        final int rotation;
+        final long trigger;
+        final MediaFormat track;
+        final File file;
+        final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
+        MediaMuxer mux;
+        int index,count;
+        long first,last;
+
+        Recording(JSONObject meta,int rotation,long trigger,MediaFormat track){
+            this.meta=meta;
+            this.rotation=rotation;
+            this.trigger=trigger;
+            this.track=track;
+            file=new File(folder,meta.optString("id")+".mp4");
+        }
+        void begin(List<Frame> frames){
+            try{
+                first=frames.get(0).time;
+                mux=new MediaMuxer(file.getPath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
                 mux.setOrientationHint(rotation);
-                int index=mux.addTrack(track);
+                index=mux.addTrack(track);
                 mux.start();
-                MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
-                for(Frame f:frames){
-                    info.set(0,f.bytes.length,f.time-first,f.flags);
-                    mux.writeSampleData(index,ByteBuffer.wrap(f.bytes),info);
-                }
+                for(Frame frame:frames)write(frame);
+            }catch(Exception e){abort();}
+        }
+        void enqueue(Frame frame){
+            queuedBytes.addAndGet(frame.bytes.length);
+            writer.execute(()->{
+                try{if(mux!=null)write(frame);}
+                catch(RuntimeException e){abort();}
+                finally{queuedBytes.addAndGet(-frame.bytes.length);}
+            });
+        }
+        void write(Frame frame){
+            info.set(0,frame.bytes.length,frame.time-first,frame.flags);
+            mux.writeSampleData(index,ByteBuffer.wrap(frame.bytes),info);
+            last=frame.time;
+            count++;
+        }
+        void end(){
+            if(mux==null)return;
+            try{
                 mux.stop();
-            }finally{mux.release();}
-            events.saved(file,meta);
-        }catch(Exception e){
+                mux.release();
+                mux=null;
+                double fps=(count-1)*1e6/(last-first);
+                meta.put("fps",Math.round(fps*100)/100.0).put("tail",(last-trigger)/1e6)
+                    .put("lead",(trigger-first)/1e6);
+                events.saved(file,meta);
+            }catch(Exception e){abort();}
+        }
+        void abort(){
+            if(mux!=null){
+                try{mux.release();}catch(RuntimeException ignored){}
+                mux=null;
+            }
             file.delete();
-            events.message("Couldn’t save the video. Check phone storage.");
+            events.message("Couldn’t save video. Check phone storage.");
         }
     }
 
@@ -268,12 +314,12 @@ final class Capture {
     void close(){
         if(closed)return;
         closed=true;
-        if(pending!=null)finishClip();
+        for(Recording clip:new ArrayList<>(recordings))finish(clip);
         if(session!=null)session.close();
         if(device!=null)device.close();
         if(codec!=null)codec.release();
         if(encoder!=null)encoder.release();
         if(preview!=null)preview.release();
-        ring.clear();
+        buffer.clear();
     }
 }

@@ -31,7 +31,8 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     private volatile String host;
     private File folder;
     private boolean foreground,previewBusy,ready,askingNearby;
-    private int physical=-1,version,lookup,clipCount;
+    private int physical=-1,version,lookup,clipCount,remaining;
+    private boolean auto,finishThenStop;
     private String session;
     private final ArrayList<JSONObject> golfers=new ArrayList<>();
     private List<Capture.Mode> modes=new ArrayList<>();
@@ -149,9 +150,9 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         start=button("Start camera",INK,this::toggle);
         connect=button("Connect Square",Color.WHITE,this::connectSquare);
         pair(panel,start,connect);
-        ble=text("Use a volume key to save, or connect Square for auto capture.",12,MUTED);
+        ble=text("Connect Square for hands-free auto-save.",12,MUTED);
         panel.addView(ble);
-        save=button("Save swing",GREEN,()->shot(null,clubIndex,left()));
+        save=button("Save manually",GREEN,()->shot(null,clubIndex,left()));
         save.setTextSize(17);
         add(panel,save,0,50);
         share=new CheckBox(this);
@@ -163,7 +164,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             if(on)main.post(viewfinder);
         });
         panel.addView(share,-1,dp(42));
-        info=text("Start the camera and wait for Ready.",13,INK);
+        info=text("10 seconds before and after each shot. Wait for Ready.",13,INK);
         panel.addView(info);
         sync=text("",12,MUTED);
         sync.setOnClickListener(v->refresh());
@@ -247,7 +248,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     }
     public boolean onKeyDown(int key,KeyEvent event){
         if(active!=null && owner()>0 && (key==KeyEvent.KEYCODE_VOLUME_UP||key==KeyEvent.KEYCODE_VOLUME_DOWN)){
-            if(event.getRepeatCount()==0 && ready)shot(null,clubIndex,left());
+            if(event.getRepeatCount()==0 && save.isEnabled())shot(null,clubIndex,left());
             return true;
         }
         return super.onKeyDown(key,event);
@@ -404,12 +405,14 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     private void controls(){
         boolean running=active!=null;
         profile.setText((owner()==0?"Choose golfer":golfers.get(golferIndex).optString("name"))+"  ▾");
-        start.setText(running?"Stop camera":"Start camera");
+        start.setText(finishThenStop?"Stop now":running?"Stop camera":"Start camera");
         format.setEnabled(!running);
         if(mode!=null)format.setText((mode.front?"Front ":"Rear ")+mode.id+"  ·  "+mode.fps()+" fps  ▾");
-        save.setEnabled(ready&&owner()>0);
-        save.setAlpha(save.isEnabled()?1:.55f);
-        connect.setEnabled(running&&owner()>0);
+        save.setEnabled(running&&ready&&owner()>0&&square==null&&remaining==0);
+        save.setText(remaining>0?(finishThenStop?"Stopping after save":"Saving swing")+"  ·  "+remaining+"s left":
+            square!=null?(auto?"Square auto-save on":"Connecting to Square…"):"Save manually");
+        save.setAlpha(save.isEnabled()||remaining>0||square!=null?1:.55f);
+        connect.setEnabled(running&&owner()>0&&!finishThenStop);
         connect.setAlpha(connect.isEnabled()?1:.55f);
         share.setEnabled(running&&owner()>0);
         empty.setVisibility(running?View.GONE:View.VISIBLE);
@@ -418,14 +421,22 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     }
     private static String id(){return UUID.randomUUID().toString().replace("-","");}
     private void toggle(){
-        if(active!=null){stop();return;}
+        if(active!=null){
+            if(remaining>0&&!finishThenStop){
+                finishThenStop=true;
+                if(square!=null)square.stop("Finishing the current recording");
+                info.setText("Keep the app open. Stop now saves a shorter clip.");
+                controls();
+            }else stop();
+            return;
+        }
         if(!discover(1))return;
         if(!foreground||!texture.isAvailable()){message("Wait for the preview, then retry.");return;}
         fit();
         session=id();
         ready=false;
         rate.setText("Starting…");
-        info.setText(owner()==0?"Connect to your studio before saving.":mode.lens+"   ·   "+mode.label());
+        info.setText(owner()==0?"Connect to your studio before saving.":"Wait for Ready. Connect Square or save with a volume key.");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         Capture c=new Capture(mode,camera,files,folder,this);
         SurfaceTexture surface=texture.getSurfaceTexture();
@@ -434,6 +445,8 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         camera.post(()->c.open(getSystemService(CameraManager.class),surface));
     }
     private void stop(){
+        finishThenStop=false;
+        remaining=0;
         if(square!=null)square.stop("Square disconnected");
         Capture c=active;
         active=null;
@@ -442,11 +455,12 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(share!=null){share.setChecked(false);controls();}
     }
-    public void state(Capture c,String text,boolean canSave){
+    public void state(Capture c,String text,boolean canSave,int seconds){
         main.post(()->{
             if(c!=active)return;
             rate.setText(text);
-            if(canSave!=ready){ready=canSave;controls();}
+            if(finishThenStop && seconds==0){stop();return;}
+            if(canSave!=ready||seconds!=remaining){ready=canSave;remaining=seconds;controls();}
         });
     }
     public void failed(Capture c,String text){
@@ -466,13 +480,18 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     }
     public void bluetooth(String text,boolean connected){
         if(!connected)square=null;
+        auto=connected&&(text.equals("Waiting for ball")||text.equals("Square ready")||
+            text.equals("Square rearming…")||auto);
         ble.setText(text);
         connect.setText(connected?"Disconnect":"Connect Square");
+        if(auto&&clipCount==0&&remaining==0)info.setText("Each shot saves automatically. Keep the camera open.");
+        controls();
     }
     public void shot(JSONObject reading,int selected,boolean hand){
         Capture c=active;
-        if(c==null||owner()==0)return;
-        if(folder.getUsableSpace()<128L*1024*1024){message("Low phone storage. Free space before saving.");return;}
+        if(c==null||owner()==0||finishThenStop||reading==null&&square!=null)return;
+        if(folder.getUsableSpace()<192L*1024*1024){message("Low phone storage. Free space before saving.");return;}
+        if(reading!=null)info.setText("Square detected a shot. Keep the app open while saving.");
         try{
             JSONObject meta=new JSONObject().put("id",id()).put("session",session)
                 .put("at",OffsetDateTime.now().toString()).put("club",Square.CLUBS[selected])
@@ -486,8 +505,10 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         try{
             Studio.queue(file,meta);
             main.post(()->{
-                info.setText("Saved swing "+(++clipCount)+"   ·   "+Math.round(meta.optDouble("fps"))+" fps   ·   "+
-                             String.format(Locale.US,"%.1f MB",file.length()/1e6));
+                double before=meta.optDouble("lead"),after=meta.optDouble("tail");
+                info.setText((meta.has("reading")?"Square":"Manual")+" #"+(++clipCount)+" saved  ·  "+
+                     String.format(Locale.US,"%.1fs before / %.1fs after",before,after)+
+                     (before<10||after<10?" (short)":""));
                 retry();
             });
         }catch(Exception e){message("Video saved privately but couldn’t queue. Check phone storage.");}

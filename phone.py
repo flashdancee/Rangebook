@@ -65,6 +65,8 @@ def receive(db, owner, meta, reader, size, analysis, limit):
     date = instant.date().isoformat()
     clip = dict(id=cid, size=size, added=int(stamp*1000), marks=[None]*3,
                 fps=monitor.number(meta['fps'], 1, 500))
+    if 'lead' in meta:
+        clip['triggerAt'] = monitor.number(meta['lead'], 0, 15)
     shot = dict(group='A', carry=None, side=None, savedAt=instant.strftime('%H:%M:%S'), clip=clip)
     if 'reading' in meta:
         shot['monitor'] = monitor.reading(dict(meta['reading'], **settings, id=cid,

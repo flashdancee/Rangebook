@@ -69,7 +69,7 @@ function switchMode(next,session){
     current=session??current??tests[0]??sample;
     const sessions=[...tests,sample];
     if(!sessions.includes(current))sessions.unshift(current);
-    $('session').innerHTML=sessions.map(t=>option(t.id,t.date+' · '+t.club+' · '+t.cue)).join('');
+    $('session').innerHTML=sessions.map(t=>option(t.id,t.date+' · '+t.club+' · '+t.cue+(t.phoneSession?' · '+t.source:''))).join('');
     $('session').value=current.id;
     $('notes').value=current.notes;
     $('saver').textContent=current===sample?'Sample changes last until reload.':saveLabel;
@@ -361,7 +361,13 @@ $('detach').onclick=()=>{
   if(selected.clip){delete selected.clip;delete selected.timing;save();}renderLog();selectShot(selected,true);};
 video.onerror=()=>{if(activeClip)$('audioNote').textContent='Video cannot play. Remove it and try a browser-compatible MP4 or WebM.';};
 video.ontimeupdate=()=>$('clock').textContent=fmt(video.currentTime,3)+' s';
-video.onloadedmetadata=()=>video.playbackRate=+$('speed').value;
+video.onloadedmetadata=()=>{
+  video.playbackRate=+$('speed').value;
+  if(selected?.clip?.fps&&video.paused){
+    const start=Lab.replayStart(video.duration,selected.clip.marks,null,Playback.squareTail(selected));
+    if(start>0)video.currentTime=start;
+  }
+};
 $('speed').onchange=()=>video.playbackRate=+$('speed').value;
 function seek(time){video.pause();if(Number.isFinite(video.duration))video.currentTime=Math.min(video.duration,Math.max(0,time));}
 const frameStep=()=>selected?.clip?.fps?1/selected.clip.fps:.01;
@@ -484,8 +490,8 @@ function waitForFrame(source, event) {
 }
 $('scan').onclick=async()=>{
   const c=activeClip;
-  if(!Number.isFinite(video.duration) || video.duration>20 || video.duration<0.4){
-    $('scanNote').textContent='Use a loaded clip between 0.4 and 20 seconds for the motion scan.';return;
+  if(!Number.isFinite(video.duration) || video.duration>24 || video.duration<0.4){
+    $('scanNote').textContent='Use a loaded clip between 0.4 and 24 seconds for the motion scan.';return;
   }
   c.scanning=true;$('scan').disabled=true;
   const v=document.createElement('video');
