@@ -1,4 +1,4 @@
-"""Single-user Rangebook library for a loopback Docker port. Standard library only."""
+"""Rangebook profiles for a trusted household on a loopback Docker port."""
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -13,13 +13,14 @@ from urllib.parse import urlsplit
 import sys
 import uuid
 from engine import store
+import monitor
 
 BASE = Path(__file__).resolve().parent
 WEB = BASE / "web"
 DATA = Path(os.environ.get("RANGEBOOK_DATA", BASE / "private" / "library"))
-STATIC = {"/" + p.name: p for p in WEB.iterdir() if p.is_file() and p.suffix in {".css", ".js", ".html"}}
+STATIC = {"/" + p.name: p for p in WEB.iterdir() if p.is_file() and p.suffix in {".css", ".js", ".html", ".png"}}
 STATIC["/"] = WEB / "index.html"
-TYPES = {".css": "text/css", ".js": "text/javascript", ".html": "text/html"}
+TYPES = {".css": "text/css", ".js": "text/javascript", ".html": "text/html", ".png": "image/png"}
 MOVIES = {"video/mp4", "video/webm", "video/quicktime", "video/ogg", "video/x-m4v"}
 MAX_CLIP = 256 * 1024 * 1024
 MAX_STATE = 16 * 1024 * 1024
@@ -48,9 +49,16 @@ def initialize():
         db.execute("CREATE TABLE IF NOT EXISTS library (id INTEGER PRIMARY KEY, rev INTEGER, content TEXT)")
         db.execute("INSERT OR IGNORE INTO library VALUES(1,0,?)", ('{"tests":[],"rounds":null}',))
         db.execute("CREATE TABLE IF NOT EXISTS clips (id TEXT UNIQUE, mime TEXT, media BLOB, created INTEGER DEFAULT(unixepoch()))")
+        db.execute("CREATE TABLE IF NOT EXISTS golfers(id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, hand TEXT NOT NULL)")
+        db.execute("INSERT OR IGNORE INTO golfers VALUES(1,'Golfer 1','RH')")
+        if 'owner' not in {row[1] for row in db.execute("PRAGMA table_info(clips)")}:
+            db.execute("ALTER TABLE clips ADD COLUMN owner INTEGER NOT NULL DEFAULT 1")
         store.initialize(db)
+        monitor.initialize(db)
         # Pending uploads can outlive an interrupted save. Only discard unlinked originals after a day.
-        linked = references(json.loads(db.execute("SELECT content FROM library WHERE id=1").fetchone()[0]))
+        linked = set()
+        for raw, in db.execute("SELECT content FROM library"):
+            linked.update(references(json.loads(raw)))
         expired = db.execute("SELECT id FROM clips WHERE created < unixepoch()-86400").fetchall()
         db.executemany("DELETE FROM clips WHERE id=?", [r for r in expired if r[0] not in linked])
 
@@ -72,7 +80,17 @@ def references(state):
                 ids.add(cid)
     return ids
 
+class LocalServer(ThreadingHTTPServer):
+    # Browser asset bursts can coincide with video seeks and connector polls.
+    request_queue_size = 64
+
+
 class Handler(BaseHTTPRequestHandler):
+    def log_request(self, code="-", size="-"):
+        if code==200 and self.path in ("/api/monitor/control","/api/monitor/device"):
+            return
+        super().log_request(code,size)
+
     def end_headers(self):
         self.send_header("Cache-Control","no-store")
         self.send_header("Cross-Origin-Resource-Policy","same-origin")
@@ -81,6 +99,11 @@ class Handler(BaseHTTPRequestHandler):
         super().end_headers()
 
     def allowed(self, write=False):
+        self.owner=1
+        match=re.fullmatch(r"/api/p/([1-9][0-9]{0,8})/(.+)",self.path)
+        if match:
+            self.owner=int(match[1])
+            self.path="/api/"+match[2]
         host = self.headers.get("Host","")
         origin = self.headers.get("Origin")
         if (not re.fullmatch(r"(localhost|127\.0\.0\.1)(:\d{1,5})?",host)
@@ -106,18 +129,28 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in STATIC:
             page=STATIC[self.path]
             self.reply(page.read_bytes(),TYPES[page.suffix])
+        elif self.path=="/rangebook_connector.py":
+            self.reply((BASE / "connector" / "rangebook_connector.py").read_bytes(),"application/octet-stream")
         elif self.path=="/health":
             self.reply({"ok":True})
         elif self.path=="/api/engine":
             with closing(connect()) as db:
-                self.reply(store.dashboard(db,ANALYSIS))
+                self.reply(store.dashboard(db,ANALYSIS,self.owner))
         elif re.fullmatch("/api/analysis/[0-9a-f]{32}",self.path):
             with closing(connect()) as db:
-                self.reply(store.retrieve(db,self.path.rsplit("/",1)[-1]))
+                cid=self.path.rsplit("/",1)[-1]
+                if self.owns(db,cid):
+                    self.reply(store.retrieve(db,cid))
+                else:
+                    self.send_error(404)
         elif self.path=="/api/library":
             with closing(connect()) as db:
-                rev, content=db.execute("SELECT rev,content FROM library WHERE id=1").fetchone()
-                self.reply({"rev":rev,"state":json.loads(content),"camera":bool(CAMERA)})
+                row=db.execute("SELECT rev,content FROM library WHERE id=?",(self.owner,)).fetchone()
+                if not row:
+                    self.send_error(404)
+                    return
+                profiles=[dict(id=i,name=n,hand=h) for i,n,h in db.execute("SELECT id,name,hand FROM golfers ORDER BY id")]
+                self.reply({"rev":row[0],"state":json.loads(row[1]),"camera":bool(CAMERA),"profiles":profiles})
         elif self.path=="/api/camera.mjpg" and CAMERA:
             self.stream_camera()
         elif re.fullmatch("/api/clips/[0-9a-f]{32}",self.path):
@@ -155,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def video(self,cid):
         with closing(connect()) as db:
-            row=db.execute("SELECT rowid,mime,length(media) FROM clips WHERE id=?",(cid,)).fetchone()
+            row=db.execute("SELECT rowid,mime,length(media) FROM clips WHERE id=? AND owner=?",(cid,self.owner)).fetchone()
             if not row:
                 self.send_error(404)
                 return
@@ -196,6 +229,29 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(block)
                     left-=len(block)
 
+    def owns(self,db,cid):
+        return db.execute("SELECT 1 FROM clips WHERE id=? AND owner=?",(cid,self.owner)).fetchone()
+
+    def profile(self,db,body):
+        name,hand=body["name"],body["hand"]
+        if (not isinstance(name,str) or not 1<=len(name.strip())<=32 or not name.isprintable()
+                or hand not in ("LH","RH")):
+            raise ValueError("Invalid profile")
+        try:
+            with db:
+                if body["action"]=="create":
+                    pid=db.execute("INSERT INTO golfers(name,hand) VALUES(?,?)",(name.strip(),hand)).lastrowid
+                    db.execute("INSERT INTO library VALUES(?,0,?)",(pid,'{"tests":[],"rounds":null}'))
+                elif body["action"]=="edit":
+                    pid=self.owner
+                    db.execute("UPDATE golfers SET name=?, hand=? WHERE id=?",(name.strip(),hand,pid))
+                else:
+                    raise ValueError("Unknown action")
+        except sqlite3.IntegrityError:
+            self.reply({"error":"Choose a different golfer name."},status=409)
+            return
+        self.reply({"id":pid})
+
     def do_POST(self):
         if not self.allowed(True):
             return
@@ -203,14 +259,27 @@ class Handler(BaseHTTPRequestHandler):
             size=int(self.headers.get("Content-Length","0"))
             self.connection.settimeout(45)
             with closing(connect()) as db:
-                if self.path=="/api/benchmark" and ANALYSIS:
+                if not db.execute("SELECT 1 FROM golfers WHERE id=?",(self.owner,)).fetchone():
+                    self.send_error(404)
+                    return
+                if self.path=="/api/profile":
+                    if not 0<size<=2048:
+                        raise ValueError("Invalid profile")
+                    self.profile(db,json.loads(self.rfile.read(size)))
+                elif self.path in ("/api/monitor/device","/api/monitor/control"):
+                    if not 0<size<=8192:
+                        self.send_error(413)
+                        return
+                    result=monitor.monitor.handle(db,self.path.rsplit("/",1)[-1],json.loads(self.rfile.read(size)),self.owner)
+                    self.reply(result)
+                elif self.path=="/api/benchmark" and ANALYSIS:
                     with db:
                         db.execute("UPDATE engine_state SET requested=1 WHERE id=1")
                     self.reply({"queued":True},status=202)
                 elif ANALYSIS and re.fullmatch("/api/analysis/[0-9a-f]{32}",self.path):
                     cid=self.path.rsplit("/",1)[-1]
                     with db:
-                        row=store.enqueue(db,cid,replace=True)
+                        row=store.enqueue(db,cid,replace=True) if self.owns(db,cid) else None
                     if row:
                         self.reply({"status":row[0]},status=202)
                     else:
@@ -224,11 +293,11 @@ class Handler(BaseHTTPRequestHandler):
                     new_ids=references(state)
                     with db:
                         db.execute("BEGIN IMMEDIATE")
-                        rev,raw=db.execute("SELECT rev,content FROM library WHERE id=1").fetchone()
+                        rev,raw=db.execute("SELECT rev,content FROM library WHERE id=?",(self.owner,)).fetchone()
                         if envelope["rev"]!=rev:
                             self.reply({"error":"Library changed in another tab. Reload before editing."},status=409)
                             return
-                        if new_ids-set(r[0] for r in db.execute("SELECT id FROM clips")):
+                        if new_ids-set(r[0] for r in db.execute("SELECT id FROM clips WHERE owner=?",(self.owner,))):
                             raise ValueError("Missing video")
                         previous=references(json.loads(raw))
                         removed=previous-new_ids
@@ -236,7 +305,8 @@ class Handler(BaseHTTPRequestHandler):
                         if ANALYSIS:
                             for cid in sorted(new_ids-previous):
                                 store.enqueue(db,cid)
-                        db.execute("UPDATE library SET rev=?,content=? WHERE id=1",(rev+1,json.dumps(state,allow_nan=False)))
+                        monitor.acknowledge(db,state,self.owner)
+                        db.execute("UPDATE library SET rev=?,content=? WHERE id=?",(rev+1,json.dumps(state,allow_nan=False),self.owner))
                     self.reply({"rev":rev+1})
                 elif self.path=="/api/clips":
                     mime=self.headers.get_content_type()
@@ -262,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
                             reader=out.open("rb")
                             size=out.stat().st_size
                     with db:
-                        rowid=db.execute("INSERT INTO clips(id,mime,media) VALUES(?,?,zeroblob(?))",(cid,mime,size)).lastrowid
+                        rowid=db.execute("INSERT INTO clips(id,mime,media,owner) VALUES(?,?,zeroblob(?),?)",(cid,mime,size,self.owner)).lastrowid
                         with db.blobopen("clips","media",rowid) as blob:
                             while size:
                                 chunk=reader.read(min(128*1024,size))
@@ -284,4 +354,4 @@ if __name__=="__main__":
     os.umask(0o077)
     initialize()
     address=("0.0.0.0",8080) if "--container" in sys.argv else ("127.0.0.1",8787)
-    ThreadingHTTPServer(address,Handler).serve_forever()
+    LocalServer(address,Handler).serve_forever()

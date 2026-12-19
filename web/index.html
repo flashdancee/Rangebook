@@ -11,12 +11,33 @@
 <body>
 <header><div class="wrap header">
   <div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#d6f879"/><path d="M15 25V7l13 5-13 5M11 21c-10 7 11 11 16 4 2-3-1-5-6-5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/></svg>Rangebook</div>
-  <nav><button id="roundTab">Course review</button><button id="testTab">Practice lab</button><button id="swingsTab">Swings</button><button id="logTab">Journal</button></nav>
-  <div class="actions"><button id="liveBtn"><span class="rec"></span>Live</button><button id="importBtn" class="dark"><span aria-hidden="true">↑</span> Import CSV</button></div>
+  <nav><button id="homeTab" hidden>Dashboard</button><button id="roundTab">Course</button><button id="testTab">Practice</button><button id="swingsTab">Swings</button><button id="logTab">Journal</button></nav>
+  <div class="actions"><button id="golferBtn" hidden></button><button id="importBtn">Import CSV</button><button id="liveBtn" class="dark"><span class="rec"></span>Live</button></div>
 </div></header>
 <main class="wrap">
   <div id="warning" role="status" hidden></div>
   <div id="saveState" role="status"></div>
+  <section id="home" hidden>
+    <div class="line homeHead"><span class="label" id="homeInfo"></span><select id="homePick" aria-label="Choose a shot or swing"></select></div>
+    <div class="board">
+      <article class="land">
+        <div class="linksArt">
+          <div class="label" id="homeKicker"></div><h1 id="homeTitle"></h1>
+          <svg id="tracer" viewBox="0 0 1000 562" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <small id="illustration">Illustrative flight</small>
+        </div>
+        <div id="homeNumbers"></div>
+      </article>
+      <article class="replay">
+        <div class="line"><h2 id="replayHeading">Swing replay</h2><button class="link" id="homeOpen">Review ↗</button></div>
+        <div id="miniStage"><video id="homeFilm" playsinline muted controls></video><canvas id="homeBones"></canvas></div>
+        <div id="cardData"></div>
+        <div id="homeTempo"></div>
+        <div class="actions" id="homeActions"><button class="primary" id="homeLive">Start live session</button><button id="homeAdd">Add video</button></div>
+      </article>
+    </div>
+    <div id="sequence" hidden><div class="line"><h2 id="frameHeading">Swing sequence</h2><small id="frameNote"></small></div><div id="frames"></div></div>
+  </section>
   <section id="work">
     <div class="heading"><div><div id="eyebrow" class="label"></div><h1 id="title"></h1><div id="subtitle"></div></div>
       <div class="actions">
@@ -124,6 +145,18 @@
   <footer><span>Rangebook · Local golf studio</span><button class="link" id="engineFoot" hidden>Analysis engine</button><span id="location">Local only</span></footer>
 </main>
 
+<dialog id="profilesBox">
+  <div class="line"><h2>Golfer profiles</h2><button class="close" aria-label="Close">×</button></div>
+  <p>Each golfer has a separate journal, swing library and baseline. Anyone using this app can switch profiles.</p>
+  <div id="profileList"></div>
+  <div class="actions"><button id="newProfile">+ New golfer</button><button class="link" id="editProfile">Edit current golfer</button></div>
+  <form id="profileForm" hidden>
+    <div class="pair"><label>Golfer name<input id="profileNameInput" maxlength="32" required></label>
+      <label>Plays<select id="profileHand"><option value="RH">Right-handed</option><option value="LH">Left-handed</option></select></label></div>
+    <button id="saveProfile" class="primary full">Create profile</button>
+  </form>
+  <p class="error" id="profileError" role="alert"></p>
+</dialog>
 <dialog id="engineBox">
   <div class="line"><div class="label">Local analysis</div><button type="button" class="close" aria-label="Close">×</button></div>
   <h2>Engine performance</h2>
@@ -187,19 +220,39 @@
 <dialog id="liveBox">
   <div class="line"><h2>Live practice</h2><button type="button" class="close" aria-label="Close">×</button></div>
   <div class="capture">
+    <div class="liveLeft">
     <div class="monitor">
       <video id="finder" muted playsinline autoplay></video>
       <img id="network" alt="Camera preview" hidden>
       <div id="gridLines" hidden></div>
       <div id="idle"><h3>Camera off</h3><p>Fit the full swing in the frame.</p></div>
+      <div id="launchCard" hidden><div class="label">Launch monitor</div><h2 id="bayTitle"></h2></div>
       <span id="armed" hidden></span>
+      <div id="quickReplay" hidden><video id="quickFilm" playsinline muted></video><canvas id="quickBones"></canvas><button id="backCamera">Back to camera</button></div>
+    </div>
+    <div id="liveReadout" hidden>
+      <div class="line"><div id="monitorState"></div><span id="playerLabel"></span></div>
+      <div id="lastNumbers"></div>
+      <small id="shotMessage"></small>
+      <button class="link" id="recover" hidden>Recover unsaved shots</button>
+    </div>
     </div>
     <aside>
+      <label id="monitorLine">Connection<select id="monitorMode"><option value="">Camera only</option><option value="square">Square practice</option><option value="gspro">GSPro Companion</option></select></label>
+      <div id="monitorSetup" hidden>
+        <div class="pair"><label>Club<select id="monitorClub"></select></label>
+          <label>Golfer<select id="monitorHand"><option value="RH">Right-handed</option><option value="LH">Left-handed</option></select></label></div>
+        <small id="gsHint">Choose Open API in GSPro and close SQG GSPro Connect. Rangebook handles Bluetooth.</small>
+        <details><summary>Set up connector</summary>
+          <p>On the PC beside Square, close other Square apps. Install Python 3.11 or newer and <a href="/rangebook_connector.py" download>download the connector</a>. Run these in its folder.</p>
+          <code>python -m pip install bleak==2.0.0<br>python rangebook_connector.py</code>
+        </details>
+      </div>
       <fieldset id="camOptions">
-        <label>Source<select id="feed"><option value="webcam">Laptop or USB camera</option><option value="network">Network camera</option></select></label>
+        <label>Source<select id="feed"><option value="webcam">Laptop or USB camera</option><option value="network">Network camera</option><option id="noCamera" value="none" hidden>Shot data only</option></select></label>
         <label id="camLine">Camera<select id="webcam"><option value="">Default camera</option></select></label>
         <p id="camHint" hidden></p>
-        <div class="pair"><label>Club<input id="liveClub" maxlength="30" value="Driver"></label>
+        <div class="pair"><label id="manualClub">Club<input id="liveClub" maxlength="30" value="Driver"></label>
         <label>View<select id="angle"><option>Down the line</option><option>Face on</option><option>Other</option></select></label></div>
         <label class="check" id="micLine"><input type="checkbox" id="mic"> Include microphone audio</label>
         <div id="triggerOptions" hidden>
@@ -247,7 +300,9 @@
 <script src="app.js"></script>
 <script src="compare.js"></script>
 <script src="gallery.js"></script>
+<script src="monitor.js"></script>
 <script src="live.js"></script>
 <script src="insights.js"></script>
 <script src="pose.js"></script>
+<script src="dashboard.js"></script>
 </body></html>

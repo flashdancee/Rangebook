@@ -19,7 +19,7 @@ const PoseUI=(()=>{
   const profileVisible=yes=>{show('personal',yes);show('jumpProfile',yes);};
 
   // Draw in the video's content rectangle, including pillarboxes and letterboxes.
-  function paint(){
+  function paintFrame(video,canvas,ctx,data,t,full){
     if(!data?.summary.usable||!video.clientWidth||!video.videoWidth)return;
     const w=video.clientWidth,h=video.clientHeight,dpr=window.devicePixelRatio||1;
     if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){
@@ -32,9 +32,11 @@ const PoseUI=(()=>{
     const pos=p=>Insights.point(p)?[(w-dx)/2+p[0]*dx,(h-dy)/2+p[1]*dy]:null;
     const index=Insights.near(data,video.currentTime);
     const [,pose,a]=data.frames[index];
-    const outputs=$('angles').querySelectorAll('b');
-    labels.forEach((_,i)=>{outputs[i].textContent=unit(a?.[i],'°',0);});
-    for(const [i,b] of Array.from($('phases').children).entries()){
+    if(full){
+      const outputs=$('angles').querySelectorAll('b');
+      labels.forEach((_,i)=>{outputs[i].textContent=unit(a?.[i],'°',0);});
+    }
+    if(full)for(const [i,b] of Array.from($('phases').children).entries()){
       const ts=events().times;
       b.classList.toggle('at',video.currentTime>=ts[i]&&video.currentTime<(ts[i+1]??Infinity));
     }
@@ -44,7 +46,7 @@ const PoseUI=(()=>{
     };
     const stroke=(color,width)=>{ctx.lineWidth=width;ctx.strokeStyle=color;ctx.stroke();};
     ctx.lineJoin='round';ctx.lineCap='round';
-    if(pose&&$('bones').checked){
+    if(pose&&(!full||$('bones').checked)){
       const joints=pose.map(pos);
       ctx.beginPath();
       for(const [i,j] of segments){
@@ -53,8 +55,7 @@ const PoseUI=(()=>{
       stroke('#0a3027aa',5);stroke('#d8fd76',2.5);
       for(const i of new Set(segments.flat()))if(joints[i])dot(joints[i],3.4,'#f7ffea');
     }
-    if($('trace').checked){
-      const t=times();
+    if(full&&$('trace').checked){
       let pen=false;
       ctx.beginPath();
       for(let i=t?Insights.near(data,t[0]):0;i<=index;i++){
@@ -66,6 +67,7 @@ const PoseUI=(()=>{
       const head=pos(pose?.[0]);if(head)dot(head,4.5,'#70e4ff');
     }
   }
+  function paint(){if(data)paintFrame(video,canvas,ctx,data,times(),true);}
   function animate(){
     cancelAnimationFrame(animation);paint();
     if(data&&!video.paused&&!video.ended)animation=requestAnimationFrame(animate);
@@ -89,8 +91,8 @@ const PoseUI=(()=>{
   };
   $('jumpProfile').onclick=()=>$('personal').scrollIntoView({block:'center'});
   function linkResults(groups){
-    if(!groups.length)return '<p>Pair reviewed clips with carry and offline readings. Use the same club and view for at least eight different shots.</p>';
-    const name={ratio:'Tempo',head:'Head travel',carry:'carry',offline:'absolute miss'};
+    if(!groups.length)return '<p>Save reviews for eight shots with the same club and view. Live shots use speed and launch. Imported shots use carry and offline distance.</p>';
+    const name={ratio:'Tempo',head:'Head travel',carry:'carry',offline:'absolute miss',speed:'ball speed',launch:'launch angle'};
     return groups.map(g=>`<p><strong>${esc(g.label)} · ${g.count} paired</strong></p>`+
       (g.count<8?`<p>Add ${8-g.count} more paired reviews to show correlations.</p>`:
        g.correlations.map(c=>`<div class="line correlation"><span>${name[c.x]} vs. ${name[c.y]} · n = ${c.n}</span>
@@ -194,7 +196,7 @@ const PoseUI=(()=>{
     }).join('')+(Object.keys(stats.devices||{}).some(k=>k.startsWith('GPU'))?'':'<small>No OpenVINO GPU detected. CPU analysis works without one.</small>');
   }
   async function api(path,post=false){
-    const res=await fetch('/api/'+path,post?{method:'POST',headers:{'X-Rangebook':'local'}}:{});
+    const res=await fetch(library.api(path),post?{method:'POST',headers:{'X-Rangebook':'local'}}:{});
     if(!res.ok)throw Error('Local analysis request failed. Check the Docker services.');
     return res.json();
   }
@@ -268,5 +270,5 @@ const PoseUI=(()=>{
     show(id,!library.local);
     $(id).onclick=()=>{engine.showModal();refresh();};
   }
-  return {select};
+  return {select,paintFrame};
 })();

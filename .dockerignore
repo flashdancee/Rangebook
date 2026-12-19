@@ -1,5 +1,9 @@
 *
 !server.py
+!monitor.py
+!connector/
+connector/*
+!connector/rangebook_connector.py
 !web/
 !web/**
 !engine/

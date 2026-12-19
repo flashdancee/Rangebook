@@ -52,3 +52,12 @@ test('correlations isolate context, use absolute misses and reject ambiguous pai
   assert.equal(I.pearson(eight.map(s=>[s.carry,10])),null);
   assert.equal(I.history([range(eight)],'Driver','Face on','0').groups.length,0);
 });
+test('Square sessions use actual ball speed and launch even without simulator carry',()=>{
+  const shots=Array.from({length:8},(_,i)=>({...make(i),carry:null,side:null,
+    monitor:{speed:20+i,vla:30-i,hand:'LH'}}));
+  const [g]=I.history([{club:'7 iron',source:'Square practice',videoOnly:true,shots}],'7I','Face on','1').groups;
+  assert.equal(g.count,8);
+  assert.equal(g.correlations[0].y,'speed');
+  assert.ok(g.correlations[0].r>.999);
+  assert.ok(g.correlations[1].r<-.999);
+});

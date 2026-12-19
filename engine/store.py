@@ -47,12 +47,14 @@ def retrieve(db, cid):
             "frames":json.loads(zlib.decompress(result)) if result else []}
 
 
-def dashboard(db, enabled):
+def dashboard(db, enabled, owner=None):
     hb,stats,bench,requested=db.execute(
         "SELECT heartbeat,stats,benchmark,requested FROM engine_state WHERE id=1").fetchone()
     jobs={}
-    for key,status,progress,err,info in db.execute(
-            "SELECT clip,status,progress,error,summary FROM pose_jobs ORDER BY changed DESC"):
+    query="SELECT clip,status,progress,error,summary FROM pose_jobs"
+    if owner is not None:
+        query+=" WHERE clip IN (SELECT id FROM clips WHERE owner=?)"
+    for key,status,progress,err,info in db.execute(query+" ORDER BY changed DESC", () if owner is None else (owner,)):
         jobs[key]={"status":status,"progress":progress,"error":err,
                    "summary":json.loads(info) if info else None}
     return {"enabled":enabled,"online":bool(enabled and hb and time.time()-hb<20),

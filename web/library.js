@@ -3,16 +3,20 @@
 // serially. A revision conflict rejects stale writers instead of merging silently.
 const library=(()=>{
   const local=location.protocol==='file:';
+  let id=local?1:Number(sessionStorage.getItem('rangebook-golfer')||localStorage.getItem('rangebook-golfer')||1);
+  let profiles=[];
+  const api=path=>'/api/p/'+id+'/'+path;
   let camera=false;
   let rev=0,queue=Promise.resolve(),dirty=0,blocked=false;
   const key='rangebook-tests-1';
   const status=msg=>document.getElementById('saveState').textContent=msg;
   async function open(){
     if(local)return {tests:JSON.parse(localStorage.getItem(key)||'[]')};
-    const res=await fetch('/api/library');
+    let res=await fetch(api('library'));
+    if(res.status===404&&id!==1){id=1;res=await fetch(api('library'));}
     if(!res.ok)throw Error('Cannot read the local library. Reload the app.');
     const data=await res.json();
-    camera=!!data.camera;rev=data.rev;return data.state;
+    profiles=data.profiles;camera=!!data.camera;rev=data.rev;return data.state;
   }
   async function post(path,body,type,recording=false){
     const resp=await fetch(path,{method:'POST',headers:{'X-Rangebook':'local','Content-Type':type,...(recording?{'X-Recording':'webm'}:{})},body});
@@ -32,25 +36,27 @@ const library=(()=>{
     const state=JSON.stringify({tests,rounds});
     queue=queue.then(async()=>{
       if(blocked)return;
-      const response=await post('/api/library',`{"rev":${rev},"state":${state}}`,'application/json');
+      const response=await post(api('library'),`{"rev":${rev},"state":${state}}`,'application/json');
       rev=response.rev;
-    }).catch(e=>{warn(e.message);status('Unsaved changes');}).finally(()=>{if(!--dirty&&!blocked&&$('saveState').textContent==='Saving…')status('');});
+    }).catch(e=>{blocked=true;warn(e.message);status('Unsaved changes');}).finally(()=>{if(!--dirty&&!blocked&&$('saveState').textContent==='Saving…')status('');});
     dirty++;status('Saving…');
   }
   async function upload(file,recording=false){
     if(file.size>256*1024*1024)throw Error('Choose a clip up to 256 MB to save it.');
     dirty++;status('Saving local video…');
     try{
-      const {id,size}=await post('/api/clips',file,file.type,recording);
+      const {id,size}=await post(api('clips'),file,file.type,recording);
       return {id,size,added:Date.now(),marks:[null,null,null]};
     }finally{dirty--;status('');}
   }
   function restore(shot){
     const meta=shot.clip;
     if(!meta)return;
-    const url='/api/clips/'+meta.id;
+    const url=api('clips/')+meta.id;
     clipStore.set(shot,{file:{size:meta.size,arrayBuffer:async()=>(await fetch(url)).arrayBuffer()},url,marks:meta.marks,note:''});
   }
   window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true;}});
-  return {local,open,save,upload,restore,whenSaved:()=>queue,get camera(){return camera;}};
+  return {local,open,save,upload,restore,api,whenSaved:()=>queue,get camera(){return camera;},
+    get profiles(){return profiles;},get golfer(){return profiles.find(g=>g.id===id);},
+    get unsaved(){return dirty||blocked;}};
 })();

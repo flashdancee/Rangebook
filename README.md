@@ -22,6 +22,48 @@ The first build downloads the container layers and dependencies. The analysis im
 
 Use the same set of `-f` flags for subsequent Compose commands. To change configurations, run `down` with the old configuration first, then start the new one from the same folder. Keep the same Compose project name to retain the volume. Avoid `down -v` on your real library.
 
+## Golfer profiles and dashboard
+
+Use the golfer name in the header to open the profile list. **Edit current golfer** lets you rename the initial **Golfer 1** and set handedness. **New golfer** creates an empty journal with independent course imports, clips, references and launch readings. The first profile retains the pre-upgrade library. Choose the golfer before starting a session. Stop Live before switching. In a multiplayer GSPro round, GSPro's handedness and club messages do not identify players. Change Rangebook profiles manually between golfers.
+
+Profiles are for trusted users of the same installation. Anyone with access can switch profiles. They share the Docker volume and analysis hardware. There are no passwords, access roles or cloud identities. Use one editing tab per golfer and one active monitor session for the household. The portable report remains separate and single-user.
+
+The dashboard combines the paper and forest palette of [Links Almanac](concepts/links-almanac.png) with the replay layout of [Night Range](concepts/night-range.png). Choose a shot at the top. For a recording, select one of six frames to seek, or **Review** to correct marker timing. For a shot without video, **Review** opens the shot so you can attach a clip. The line on the illustrated course is a visual cue using launch and direction, with lateral distance when available. It is not a measured flight or a ballistics calculation.
+
+## Square Home Edition and GSPro Companion
+
+The [standalone connector](connector/rangebook_connector.py) runs on the Bluetooth-equipped PC by the hitting area. Only that PC needs Bluetooth. Rangebook and its CPU worker can run on a separate Docker host. If Docker is remote, first open the SSH tunnel described below on the simulator PC. Both the browser and the connector use the forwarded loopback address.
+
+| Choose under Live | Connections |
+| --- | --- |
+| Camera only | Manual save or optional sound trigger, no Bluetooth |
+| Square practice | Square HE over BLE to Rangebook |
+| GSPro Companion | One Square BLE connection, local journal and GSPro Open Connect v1 over TCP |
+
+### First session
+
+1. Power up Square. Close Square Golf, SQG GSPro Connect, the previous simulator bridge and any other app controlling the device. Companion acts as the Open Connect client itself. You still need a working GSPro installation and entitlement to play. For Companion, start GSPro, sign in and select **Open API**. See [Square's vendor workflow](https://squaregolf.com/pages/software-3ps-gspro) for the standard alternative with SQG.
+2. Select **Live → Square practice** or **GSPro Companion → Set up connector**. Download the Python file from Rangebook or use the copy in this repository. With Python 3.11+ installed, run these commands in its folder. On Windows, `py` can replace `python`. On Linux, use a virtual environment.
+
+```sh
+python -m pip install bleak==2.0.0
+python rangebook_connector.py
+```
+
+3. Keep the connector terminal open. It waits for Rangebook to start a session before scanning. The defaults are Rangebook on 127.0.0.1 port 8787 and GSPro on 127.0.0.1 port 921. Optional flags are `--address` for a specific Square Bluetooth device, `--port` for the Rangebook end of the tunnel and `--gspro-port` for a different local GSPro endpoint.
+4. Check the golfer, club, handedness and camera view. Choose the webcam, network camera or **Shot data only**. Press **Start session**. Let the buffer fill for seven seconds. Check Square shows **Ready** and, in Companion, wait for GSPro to respond. Recognized GSPro club and handedness messages update the device. Check the selection before hitting, especially after changing clubs or switching players. Supported clubs are driver, 3/5/7 wood, 4–9 iron, pitching/sand/lob wedge and putter. For unsupported selections, set a supported club manually.
+5. Hit one shot and wait for Ready again. With a camera, the shot triggers a recording after the follow-through. The microphone trigger is disabled in monitor mode. A short replay appears after saving, with a skeleton and estimated tempo when available. **Back to camera** dismisses just the replay. The launch values also appear in the journal. Without video you can still log shots and attach footage later.
+6. Keep Rangebook visible, preferably on a second display beside GSPro. Hiding its tab stops capture and ends the control session. Closing Live releases the monitor. If browser polling stops, the server expires the session after 12 seconds. Stop the connector with Ctrl+C when finished.
+
+### Data and validation
+
+The adapter decodes Square HE ball speed in metres per second, vertical and horizontal launch, spin, spin axis, backspin and sidespin using the owner's earlier simulator protocol notes. The dashboard converts speed to mph. Square putts keep missing spin in the journal. The [GSPro Open Connect v1](https://gsprogolf.com/GSProConnectV1.html) message carries numeric zeros for missing putt spin. Carry and offline results are not returned by this connection. Import PlayerShots separately for simulator outcomes. Reviewed live shots use ball speed and launch angle in correlations, grouped by source, club, handedness and camera view.
+
+**Sent to GSPro** means written to the socket. It does not confirm the game accepted a stroke. Connectivity and errors appear separately. If GSPro is offline, the connector keeps logging for Rangebook and retries the connection. It never resends a previously hit ball to the simulator. During a short web outage the connector holds unsaved shots in memory. Keep the terminal running until it reconnects. The server holds received shots in SQLite until the corresponding journal save succeeds. Use **Recover unsaved shots** in Live to pick up interrupted saves. Older readings skip automatic camera matching.
+
+The connector was tested using simulated Square notifications, a virtual camera, and a local mock GSPro server. Verify ball speed, spin signs, putts, club switching and one-stroke delivery in a GSPro practice session with the actual device. This is an independent integration. No Square hardware, GSPro instance or Proxmox host is configured by installing the Docker app.
+
+
 ## Review a swing with local analysis
 
 1. Select **Swings → Add swings** or save a live recording. Use a fixed camera, one visible golfer and one swing per clip. Include a quiet address and the complete follow-through. Choose face-on or down-the-line and keep the framing consistent across sessions.
@@ -68,7 +110,7 @@ Webcam capture requests up to a preferred 1280 × 720 at 60 fps. The actual reso
 
 ### Use a laptop when Docker runs on another computer
 
-The browser uses the camera connected to the device displaying the page. Docker needs no direct access to USB hardware. The service binds to loopback and expects one trusted user. If the laptop is separate and has SSH access to the Docker host, run the following on the laptop after replacing the login and host.
+The browser uses the camera connected to the device displaying the page. Docker needs no direct access to USB hardware. The service binds to loopback for a trusted household. If the laptop is separate and has SSH access to the Docker host, run the following on the laptop after replacing the login and host.
 
 ```sh
 ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 user@docker-host
@@ -92,12 +134,12 @@ Repeat your chosen startup command after editing the file and refresh the page. 
 
 The server uses [FFmpeg's RTSP-over-TCP or HTTP input](https://www.ffmpeg.org/ffmpeg-protocols.html) to create a local motion JPEG preview. HTTP input expects a multipart MJPEG feed. A normal web page or a video sharing link will not work. Preview and capture are video-only, capped at 20 fps and 1280 pixels wide. One network preview is allowed at a time. Check for camera lag and verify movement in the preview. Use a low-latency substream when available. A stalled network feed may appear as a still frame.
 
-Keep camera credentials out of version control and avoid sharing Compose output or system process listings with a configured secret. The URL can be visible to administrators on the Docker host. This single-user app has no account system. Keep its loopback binding intact.
+Keep camera credentials out of version control and avoid sharing Compose output or system process listings with a configured secret. The URL can be visible to administrators on the Docker host. Profiles are local and have no passwords. Keep its loopback binding intact.
 
 ## Review, compare and pair
 
 - **Swings → Add swings** takes up to ten individual clips per batch. Pick a club, date and camera angle. The Docker library accepts browser-playable WebM, MP4, QuickTime, Ogg and M4V video types up to 256 MB per clip. Codec support varies. Prefer MP4 with H.264 or WebM with VP8/VP9. Use one real-time swing per file.
-- **Course review** lets you pick a point or row, then choose **View swing**. Attach a video file or use **Pair with this shot** to link a previously saved video session or live capture. The selected time for live clips is the local save time, not a measured impact time. Match carefully. The paired shot receives its own copy of the timing marks. The library keeps a single copy of the video while it has any links.
+- **Course** lets you pick a point or row, then choose **View swing**. Attach a video file or use **Pair with this shot** to link a previously saved video session or live capture. The selected time for live clips is the local save time, not a measured impact time. Match carefully. The paired shot receives its own copy of the timing marks. The library keeps a single copy of the video while it has any links.
 - **Swing review** can scan visual motion or find a sharp audio transient. Pause at takeaway, top and impact. Mark each time to calculate backswing duration divided by downswing duration. The 10 ms buttons seek by time and do not promise exact frames. The server saves confirmed marks automatically. Source footage that has already been slowed down will distort durations.
 - **Compare two swings** accepts another clip from the library or a temporary file. Set impact separately on both, scrub the shared timeline, jump to impact or play at quarter speed. Mark adjustments in the comparison dialog last only for that comparison.
 - Motion scanning compares brightness between up to 145 samples over 0.4–20 seconds. Lighting, camera shake and background motion affect the graph. Sound search uses the first decoded audio channel up to 64 MB and 60 seconds. A mat, net or neighboring bay can trigger it. Verify impact visually. Neither method infers body joints, clubface or mechanics.
@@ -108,13 +150,13 @@ Keep camera credentials out of version control and avoid sharing Compose output 
 
 Choose **Start a fairway test** to carry over your club and lateral window. **New test** also offers approach scoring. A fairway test counts absolute offline distance only. An approach test approximates distance from the pin using carry error and offline distance as perpendicular axes. Both include the boundary. Choose a single target. **A** is your usual swing and **B** is one change. Include ordinary mishits. Review accuracy and carry together.
 
-Use **Add shot** to log shots manually, with left negative and right positive. Leave both distances blank for video-only shots. For bulk entry try [the synthetic range example](examples/range.csv) with an approach target of 150 yards and a 10-yard radius. This yields 4/10 stock hits and 8/10 with the change. For other exports, map carry, offline, optional club and optional A/B group. Explicit L/R suffixes take priority over the selected sign convention. Rows without a group column default to A and can be edited. Use UTF-8, one header, no thousands separators, at most 2 MB, 5,000 rows and 100 columns. Native Square Home range files need validation against an actual export. Live launch monitor readings are not connected.
+Use **Add shot** to log shots manually, with left negative and right positive. Leave both distances blank for video-only shots. For bulk entry try [the synthetic range example](examples/range.csv) with an approach target of 150 yards and a 10-yard radius. This yields 4/10 stock hits and 8/10 with the change. For other exports, map carry, offline, optional club and optional A/B group. Explicit L/R suffixes take priority over the selected sign convention. Rows without a group column default to A and can be edited. Use UTF-8, one header, no thousands separators, at most 2 MB, 5,000 rows and 100 columns. Native Square Home range files need validation against an actual export. For live Square readings, use the connector above.
 
 **Journal** tracks notes, achievements and saved tests. Use **Repeat this setup** to rerun a test. Matching club, target, scoring width, cue and source produce comparable progress bars. A single result is descriptive, not proof of a causal swing fix.
 
 ## Data and maintenance
 
-The container uses Python, FFmpeg and a local SQLite database in the Docker volume mounted at `/data`. Saved clips, imported course records and practice tests persist when the container is replaced. The synthetic interactive example stays temporary. Work in one editing tab. A stale tab will be asked to reload if another tab changed the library. The metadata limit is 16 MB, excluding videos. The storage model is intended for a personal library.
+The container uses Python, FFmpeg and a local SQLite database in the Docker volume mounted at `/data`. Saved clips, imported course records and practice tests persist when the container is replaced. The synthetic interactive example stays temporary. Work in one editing tab. A stale tab will be asked to reload if another tab changed the library. The metadata limit is 16 MB per profile, excluding videos. The storage model is intended for a personal library.
 
 **Journal → Export JSON** exports practice records only. For a full backup, stop both services before copying the database. Keep this backup private as it includes videos and landmarks. The example is for the analysis configuration. For the basic app omit both `-f` flags.
 

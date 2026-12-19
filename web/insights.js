@@ -56,7 +56,8 @@ const Insights = ((lab)=>{
       for(const shot of g.shots){
         const clip=shot.clip, r=clip?.review;
         if(!clip)continue;
-        const measured=!g.videoOnly&&lab.measured(shot);
+        const live=Number.isFinite(shot.monitor?.speed)&&Number.isFinite(shot.monitor?.vla);
+        const measured=live||(!g.videoOnly&&lab.measured(shot));
         if(measured){
           if(paired.has(clip.id))ambiguous.add(clip.id);
           paired.add(clip.id);
@@ -65,10 +66,12 @@ const Insights = ((lab)=>{
             canonical(shot.club||g.club)!==key||!r.marks.every((v,i)=>v===clip.marks[i]))continue;
         if(r.reference&&clip.id!==id)references.set(clip.id,r);
         if(!measured)continue;
-        const label=shot.course?'GSPro · course play':
+        const label=live?g.source+' · '+shot.monitor.hand:shot.course?'GSPro · course play':
           (g.source||'Manual')+' · '+(g.target==null?'fairway':g.target+' yd target');
         if(!rows.has(label))rows.set(label,new Map());
-        rows.get(label).set(clip.id,{...r,carry:shot.carry,offline:Math.abs(shot.side)});
+        const outcome=live?{speed:shot.monitor.speed/.44704,launch:shot.monitor.vla}:
+          {carry:shot.carry,offline:Math.abs(shot.side)};
+        rows.get(label).set(clip.id,{...r,...outcome});
       }
     }
     const results=[];
@@ -76,8 +79,9 @@ const Insights = ((lab)=>{
       const valid=Array.from(items).filter(([k])=>!ambiguous.has(k)).map(([,v])=>v);
       if(!valid.length)continue;
       const correlations=[];
-      for(const x of ['ratio','head'])for(const y of ['carry','offline']){
-        const pairs=valid.filter(v=>Number.isFinite(v[x])).map(v=>[v[x],v[y]]);
+      const outcomes='speed' in valid[0]?['speed','launch']:['carry','offline'];
+      for(const x of ['ratio','head'])for(const y of outcomes){
+        const pairs=valid.filter(v=>Number.isFinite(v[x])&&Number.isFinite(v[y])).map(v=>[v[x],v[y]]);
         correlations.push({x,y,n:pairs.length,r:pearson(pairs)});
       }
       results.push({label,count:valid.length,correlations});

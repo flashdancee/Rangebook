@@ -33,7 +33,9 @@ async function boot(){
     if(!library.local)return;
   }
   document.body.inert=false;
-  if(rounds)showRounds();else switchMode('test');
+  if(rounds)showRounds();
+  if(library.local){if(!rounds)switchMode('test');}
+  else {Dashboard.setup();switchMode('home');}
 }
 function showRounds(){
   const courses=values(rounds.shots,Rounds.roundId);
@@ -46,6 +48,9 @@ function showRounds(){
 function switchMode(next,session){
   if(next==='course'&&!rounds){openImport();return;}
   mode=next;
+  show('home',mode==='home');
+  $('homeTab').setAttribute('aria-pressed',mode==='home');
+  Dashboard.stop();
   const course=mode==='course', test=mode==='test';
   for(const [id,flag] of Object.entries({roundTab:course,testTab:test,logTab:mode==='log',swingsTab:mode==='swings'})) $(id).setAttribute('aria-pressed',flag);
   for(const id of ['course','club','tolerance'])show(id,course);
@@ -53,6 +58,7 @@ function switchMode(next,session){
   show('journal',mode==='log');show('work',course||test);show('swings',mode==='swings');
   if(mode==='swings'){$('clip').pause();renderGallery();return;}
   $('gallery').replaceChildren();
+  if(mode==='home'){video.pause();Dashboard.render();return;}
   if(mode==='log'){renderTrends();renderJournal();$('clip').pause();return;}
   if(test){
     current=session??current??tests[0]??sample;
@@ -92,7 +98,9 @@ function render(){
   show('retest',history?!!$('club').value:!filmOnly);
   document.querySelector('.map').parentElement.hidden=!!filmOnly;
   show('quality',!filmOnly);
-  if(filmOnly)$('subtitle').textContent=shots.length+' swings · Review clips and mark takeaway, top and impact.';
+  if(filmOnly)$('subtitle').textContent=current.monitor?
+    shots.length+' live shots · Launch direction is relative to the aim line. Verify spin signs against the device.':
+    shots.length+' swings · Review clips and mark takeaway, top and impact.';
   $('retest').textContent=history?'Start a fairway test →':'Repeat this setup →';
   $('mapUnits').textContent='Yards';
   $('n').textContent=shots.length;
@@ -167,6 +175,15 @@ function draw(){
 
 function renderLog(){
   const history=mode==='course';
+  if(!history&&current.monitor){
+    $('cols').innerHTML='<tr><th>Shot</th><th>Ball mph</th><th>Launch</th><th>Start</th><th>Spin rpm</th></tr>';
+    $('rows').innerHTML=shots.map((s,i)=>{
+      const m=s.monitor;
+      return `<tr data-i="${i}"><td><button class="link">#${i+1} ${esc(s.savedAt)} ${s.clip?'▷':''}</button></td>
+        <td>${fmt(m.speed/.44704)}</td><td>${fmt(m.vla)}°</td><td>${lr(m.hla,'°')}</td><td>${fmt(m.spin,0)}</td></tr>`;
+    }).join('');
+    return;
+  }
   if(!history&&current.videoOnly){
     $('cols').innerHTML='<tr><th>Swing</th><th>Tempo</th><th>Head travel</th><th>Review</th></tr>';
     $('rows').innerHTML=shots.map((s,i)=>{
@@ -201,6 +218,7 @@ function selectShot(s,scroll=false){
   $('detail').textContent=s?info+(history?`  ·  ${fmt(s.speed)} mph ball speed  ·  ${fmt(s.launch)}° launch  ·  ${lr(s.axis,'°')} spin axis  ·  ${s.spin??'—'} rpm`:''):'Add a shot before choosing a video, or select a different filter.';
   $('pick').disabled=!s;
   if(s&&!history&&current.videoOnly)$('detail').textContent=[current.club,current.cue,s.savedAt].filter(Boolean).join(' · ');
+  if(s?.monitor)$('detail').textContent=MonitorFeed.describe(s.monitor);
   $('jump').disabled=!s;
   if(s?.timing)$('detail').textContent+=' · Saved tempo '+fmt(s.timing.ratio,2)+'∶1';
   showPlayer(clipStore.get(s));
@@ -288,7 +306,7 @@ async function attach(file){
   }else{
     release(shot);clipStore.set(shot,{file,url:URL.createObjectURL(file),marks:[null,null,null],note:''});
   }
-  if(mode==='log'||mode==='swings')return;
+  if(mode==='log'||mode==='swings'||mode==='home')return;
   renderLog();selectShot(selected,true);
 }
 function showPlayer(c){
