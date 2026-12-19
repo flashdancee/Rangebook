@@ -36,13 +36,34 @@ On a Windows PC with Bluetooth, open the trusted HTTPS site in desktop Chrome. C
 
 The PC talks directly to Square. The browser transfers readings to the golfer's server inbox, then saves the journal and attaches the recorded swing. No Windows package or GSPro session is required. The [Bluetooth device picker](https://developer.chrome.com/docs/capabilities/bluetooth) needs a user action. The service ID follows the [allsquare protocol](https://docs.rs/crate/allsquare/0.6.0), with wire fields matched to the existing Windows connector. Physical firmware and Bluetooth support can vary. If direct mode is unavailable, use the Windows connector below. The GSPro companion still uses the connector.
 
-### Internal HTTPS proxy
+### Internal HTTPS proxy with Let's Encrypt
 
-Use a dedicated private proxy with only TCP 443 open to the trusted client subnet. Configure local DNS for the site. Use [Caddy local HTTPS](https://caddyserver.com/docs/automatic-https#local-https) and keep the CA data directory private and persistent. Do not forward WAN ports. For a proxy directly receiving client traffic, the example below sets the client address from the actual TCP peer.
+Use a dedicated internal Caddy host. Permit incoming TCP 443 only from the client LAN. For a name like `rangebook.example.duckdns.org` configure local DNS so internal clients receive only the proxy's private address. The public certificate name will appear in [certificate transparency logs](https://letsencrypt.org/docs/ct-logs/). [DNS-01](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge) verifies a public TXT record and needs no incoming WAN port or public reverse proxy route.
+
+Add `compose.https.yaml` after `compose.lan.yaml`. Set `RANGEBOOK_PROXY_IP` to the proxy's private IPv4 address and `RANGEBOOK_HTTPS_HOST` to the exact hostname in the backend's private environment file. Permit the proxy IP on the backend's TCP 8787 ingress filter. The backend checks source address, forwarded client subnet, scheme, host and origin. The proxy-to-application hop uses HTTP within the lab. The direct LAN port remains available for the Windows fallback.
+
+The files under `deploy/` run on the internal Caddy host. For the Debian setup, install Caddy, Certbot, python3-dnspython and OpenSSL. Use root-only mode 0700 for `/etc/letsencrypt/rangebook`. Install the two deploy scripts there with root ownership and mode 0700. Put the exact hostname in `hostname` and the DuckDNS account token in a root-owned `token` file with mode 0400 in the same directory. Keep these files and the DNS token out of Git. The Caddy service only needs to read its own TLS key and certificate.
+
+The [DuckDNS TXT API](https://www.duckdns.org/spec.jsp) shares a TXT slot across a domain's subdomains. The hook checks the authoritative servers, declines to overwrite occupied records and clears only a matching validation record. There is no atomic lock across external DNS clients. Avoid concurrent challenges under the same DuckDNS label. If a renewal fails, check for a competing challenge before retrying.
+
+After reviewing the Let's Encrypt subscriber agreement, run Certbot as root. Use the real name in the hostname file. Certbot will prompt for first-time account settings if needed.
+
+```sh
+cd /etc/letsencrypt/rangebook
+host=$(cat hostname)
+certbot certonly --manual --preferred-challenges dns-01 \
+  --manual-auth-hook '/etc/letsencrypt/rangebook/duckdns_hook.py auth' \
+  --manual-cleanup-hook '/etc/letsencrypt/rangebook/duckdns_hook.py cleanup' \
+  --deploy-hook /etc/letsencrypt/rangebook/caddy_renew.sh \
+  --key-type ecdsa --cert-name "$host" -d "$host"
+systemctl enable --now certbot.timer
+```
+
+Configure Caddy with the resulting files. Replace the sample name, subnet and backend address throughout. This example assumes Caddy directly receives the client connection. Certbot handles certificate renewal. The Caddy systemd unit must reload certificates even when its config text is unchanged (`caddy reload --force`).
 
 ```caddyfile
 {
-    auto_https disable_redirects
+    auto_https off
     skip_install_trust
     servers {
         protocols h1 h2
@@ -50,23 +71,22 @@ Use a dedicated private proxy with only TCP 443 open to the trusted client subne
     }
 }
 
-rangebook.home.arpa {
+https://rangebook.example.duckdns.org {
     bind 0.0.0.0
-    tls internal
+    tls /etc/caddy/rangebook-tls/fullchain.pem /etc/caddy/rangebook-tls/privkey.pem
     @home remote_ip 192.168.1.0/24
     handle @home {
         reverse_proxy 10.0.0.50:8787 {
             header_up X-Forwarded-For {remote_host}
-            header_up Host rangebook.home.arpa
+            header_up Host rangebook.example.duckdns.org
         }
     }
     respond 403
 }
 ```
 
-Adapt the addresses to your network. In addition to the LAN settings below, set `RANGEBOOK_PROXY_IP` to the proxy's private IPv4 address and `RANGEBOOK_HTTPS_HOST` to the exact internal hostname. Permit TCP 8787 from that proxy on the backend. Append `-f compose.https.yaml` to the LAN Compose command. The backend verifies the actual proxy address, host, scheme, forwarded client subnet and request origin. The internal proxy-to-app hop uses HTTP. The original direct HTTP endpoint stays available on the trusted LAN for the Windows fallback.
+Validate the config, reload Caddy, check `/health` with default browser trust and verify `certbot renew --dry-run --cert-name "$host"`. No root certificate installation is needed on the simulator PC. The separate `compose.private-ca.yaml` override is only for older private-CA installations that explicitly choose to serve a public root certificate.
 
-Copy **only the public root certificate** in DER format to `private/Rangebook-Root.cer` before starting this override. It is mounted read-only and served at `/Rangebook-Root.cer`. Verify its SHA-256 against a trusted copy before importing it into a client trust store. Trusting a root affects every hostname that client accepts from the CA. Never distribute a CA private key or rely on clicking through browser warnings.
 
 ## Windows simulator on a trusted LAN
 
