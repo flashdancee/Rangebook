@@ -32,6 +32,14 @@ with tempfile.TemporaryDirectory() as d:
     const errors=[];
     page.on('pageerror',error=>errors.push(error.message));
     await page.goto(base);
+    const link=page.getByRole('link',{name:'Download Android app'});
+    await link.waitFor();
+    const rect=await link.boundingBox();
+    assert.ok(rect.height>=44 && rect.y+rect.height<=815 && rect.x>=0 && rect.x+rect.width<=390);
+    const [download]=await Promise.all([page.waitForEvent('download'),link.click()]);
+    assert.equal(download.suggestedFilename(),'Rangebook.apk');
+    assert.equal(await download.failure(),null);
+    assert.equal(page.url(),base+'/');
     await page.click('#androidFoot');
     assert.match(await page.textContent('#apk'),/Build 2/);
     const apk=await page.request.get(base+'/Rangebook.apk');

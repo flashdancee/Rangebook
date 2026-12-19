@@ -29,6 +29,7 @@
     if(!res.ok)return;
     const {versionCode}=await res.json();
     if(!versionCode)return;
+    show('homeApk',true);
     $('apk').textContent='Download APK · Build '+versionCode;
     for(const id of ['androidFoot','androidLive']){
       show(id,true);

@@ -4,7 +4,7 @@ Android 12 or newer. The app uses Android's camera, H.264 encoder, MP4 muxer, Bl
 
 ## Practice
 
-1. On the same trusted network, open your Rangebook HTTPS site, tap **Live → Android camera → Download APK**, open the download and approve installation. Android may ask for permission to install apps from your browser. Only install builds from your own server. Use **Studio** to check or change the server origin.
+1. On the same trusted network, open your Rangebook HTTPS dashboard, tap **Download Android app**, open the download and approve installation. Android may ask for permission to install apps from your browser. Only install builds from your own server. Use **Studio** to check or change the server origin.
 2. Select the golfer, club and view. Handedness comes from the golfer profile. Each profile uses the same access model as the website. Changing golfer during recording stops that recording session.
 3. Choose **Lens & frame rate** before starting. The camera IDs are assigned by Android. Focal length helps distinguish lenses. The default favors a rear 120 fps mode if available. High-speed recording requires a compatible size, encoder, and fixed Camera2 high-speed rate. Try a lower setting if the combination fails to start.
 4. Tap **Start camera** and allow camera access. Hold the device upright or sideways in its final position for the whole swing. The viewfinder displays an estimate from encoded timestamps. The files play at normal speed. Review at ¼× or ⅛× on the website. A frame step uses the clip's average interval, so dropped frames can affect stepping.
