@@ -5,6 +5,9 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
+import queue
+import uuid
 import socketserver
 import subprocess
 import tempfile
@@ -13,6 +16,12 @@ import time
 
 SOCKET = "/bridge/coach.sock"
 PROVIDER = os.getenv("RANGEBOOK_AI_PROVIDER","codex")
+MANAGED = PROVIDER=="codex"
+LOCAL_KEY=Path("/account/claude_api_key")
+if MANAGED and LOCAL_KEY.exists():
+    PROVIDER="claude"
+REVISION=uuid.uuid4().hex
+LOGIN=None
 PROVIDERS = {
     "codex": ("OpenAI Codex","gpt-6.2-sol"),
     "claude": ("Anthropic Claude","claude-haiku-5-5"),
@@ -44,11 +53,11 @@ Frame offsets from approximate impact are in seconds.\n"""
 def account():
     name,model=PROVIDERS[PROVIDER]
     return {"destination":name,"model":model+(" · Low effort" if PROVIDER!="claude" else ""),
-            "subscription":PROVIDER=="codex"}
+            "subscription":PROVIDER=="codex","revision":REVISION}
 
 
 def api_key():
-    key=KEY_FILE.read_text().strip()
+    key=(LOCAL_KEY if MANAGED else KEY_FILE).read_text().strip()
     if (not key.startswith("sk-") or key.startswith("sk-ant-")!=(PROVIDER=="claude")
             or not key.isascii() or any(c.isspace() for c in key)):
         raise ValueError("Check the provider key file")
@@ -135,16 +144,105 @@ def review(sheets):
         return {"review":out.read_text()[:6000]}
 
 
+def device_signin():
+    """Parse only a device code from the official CLI. Never forward its logs."""
+    global LOGIN
+    result=queue.Queue()
+    proc=subprocess.Popen(["codex","login","--device-auth"],stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+    LOGIN=proc
+    def read():
+        verified=False
+        try:
+            with proc.stdout:
+                for line in proc.stdout:
+                    line=re.sub(r"\x1b\[[0-9;]*m","",line).strip()
+                    if "https://auth.openai.com/codex/device" in line:
+                        verified=True
+                    if verified and re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{4,5}",line):
+                        result.put(line)
+        finally:
+            proc.wait()
+            result.put(None)
+    threading.Thread(target=read,daemon=True).start()
+    try:
+        code=result.get(timeout=15)
+        if code:
+            return {"deviceCode":code}
+    except queue.Empty:
+        pass
+    if proc.poll() is None:
+        proc.terminate()
+    return {"error":"Could not start ChatGPT sign-in. Check device login settings and retry."}
+
+
+def connect_claude(key):
+    global PROVIDER
+    if not isinstance(key,str) or not re.fullmatch(r"sk-ant-[A-Za-z0-9_\-]{20,512}",key):
+        return {"error":"Enter a Claude developer API key."}
+    conn=http.client.HTTPSConnection("api.anthropic.com",timeout=12)
+    try:
+        conn.request("GET","/v1/models/"+PROVIDERS["claude"][1],
+                     headers={"x-api-key":key,"anthropic-version":"2026-10-21"})
+        if conn.getresponse().status!=200:
+            return {"error":"Claude did not confirm access to the configured model. Check the key and permissions."}
+    finally:
+        conn.close()
+    with open(LOCAL_KEY,"x",opener=lambda path,flags:os.open(path,flags,0o600)) as f:
+        f.write(key)
+    PROVIDER="claude"
+    return {"connected":True}
+
+
+def manage(action,key):
+    global PROVIDER,REVISION
+    if not MANAGED:
+        return {"error":"This installation uses a Docker-managed secret."}
+    if not SLOT.acquire(False):
+        return {"error":"Finish the current review or account action first."}
+    try:
+        pending=LOGIN is not None and LOGIN.poll() is None
+        if action=="cancel":
+            if pending:
+                LOGIN.terminate()
+                LOGIN.wait(timeout=5)
+            return {"cancelled":True}
+        if pending:
+            return {"error":"Finish or cancel the current sign-in."}
+        if action=="logout":
+            if PROVIDER=="claude":
+                LOCAL_KEY.unlink(missing_ok=True)
+                PROVIDER="codex"
+            else:
+                result=subprocess.run(["codex","logout"],capture_output=True,timeout=10)
+                if result.returncode:
+                    return {"error":"Could not disconnect Codex."}
+            REVISION=uuid.uuid4().hex
+            return {"disconnected":True}
+        if signed_in():
+            return {"error":"Disconnect the current account before switching."}
+        if action=="login":
+            return device_signin()
+        if action=="claude":
+            return connect_claude(key)
+        raise ValueError()
+    finally:
+        SLOT.release()
+
+
 def respond(request):
     if request=={"op":"status"}:
-        return {"ready":signed_in(),"account":account()}
+        return {"ready":signed_in(),"account":account(),"managed":MANAGED,"limit":LIMIT,
+                "pending":LOGIN is not None and LOGIN.poll() is None}
+    if request.get("op")=="manage":
+        return manage(request["action"],request.get("key"))
     if request.get("op")!="review" or request.get("confirmed") is not True:
         raise ValueError()
-    if request.get("account")!=account():
-        return {"error":"The provider changed. Check a new preview before sending."}
     if not SLOT.acquire(False):
         return {"error":"Another review is in progress. Try again shortly."}
     try:
+        if request.get("account")!=account():
+            return {"error":"The provider changed. Check a new preview before sending."}
         now=time.monotonic()
         while REQUESTS and REQUESTS[0]<now-3600:
             REQUESTS.popleft()

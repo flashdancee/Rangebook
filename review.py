@@ -20,7 +20,7 @@ LOCK = threading.Lock()
 
 def bridge(payload):
     with socket.socket(socket.AF_UNIX) as conn:
-        conn.settimeout(120 if payload["op"] == "review" else 10)
+        conn.settimeout(120 if payload["op"] == "review" else 25)
         conn.connect("/bridge/coach.sock")
         conn.sendall(json.dumps(payload,allow_nan=False).encode()+b"\n")
         with conn.makefile("rb") as reader:

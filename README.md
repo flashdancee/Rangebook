@@ -241,13 +241,24 @@ The default configuration makes no external AI calls. Pick one override per inst
 | Review account | Compose override | Setup |
 | --- | --- | --- |
 | Local analysis only | `compose.ai.yaml` | No external sign-in |
-| OpenAI Codex subscription | `compose.coach.yaml` | Separate device sign-in |
+| Shared dashboard connection | `compose.coach.yaml` | Sign in with ChatGPT for Codex, or connect a Claude API key |
 | Anthropic Claude API | `compose.api.yaml` | `RANGEBOOK_AI_PROVIDER=claude` and key file |
 | OpenAI Responses API | `compose.api.yaml` | `RANGEBOOK_AI_PROVIDER=openai` and key file |
 
 Both AI overrides work with or without `compose.ai.yaml`. Never combine the two AI account overrides. Only use your own provider account. Switching providers requires a new preview. To manage the whole deployment with `docker compose`, set `COMPOSE_FILE` in an ignored `.env` file. On Linux, append the desired override to your existing colon-separated list.
 
-### Codex subscription
+### Dashboard sign-in and owner pairing
+
+With `compose.coach.yaml` enabled, **Dashboard → AI account** shows the connection status to everyone in the installation. The button shows the active provider once connected. One owner browser can manage the shared account. Switching golfer profiles does not change who owns that browser. Use trusted HTTPS for the dashboard, or localhost with the local-only configuration.
+
+1. On the server, run `docker compose exec rangebook python owner.py` in the project directory. If you use explicit Compose overrides, include the same `-f` arguments you used to start Rangebook.
+2. In a browser only you control, open the dashboard account panel and enter the one-time code. Never post it in chat or Git. The code expires after ten minutes. Pairing a different browser revokes the previous one. The secure HTTP-only owner cookie lasts 30 days. Rangebook stores only hashes of the pairing and owner tokens.
+3. Choose **Sign in with ChatGPT**, then open the official OpenAI link and use the device code there. Leave the dialog open while completing login. Alternatively, **Connect Claude API** verifies a developer API key against the configured model. It uses [Anthropic API billing](https://platform.claude.com/docs/en/api/authentication). A Claude.ai subscription login does not supply API credentials for this integration. Dashboard credentials persist only in the private review account volume. The web server forwards submissions to the local service without storing the key in the golfer library.
+4. To change the shared connection, select **Disconnect shared account** and confirm. This removes the stored login or dashboard key and invalidates pending review previews. To unpair your browser without disconnecting AI, use **Remove owner access from this browser**. Pair from the server again to recover owner access.
+
+Anyone using the paired browser can administer the installation's AI connection. Never pair a shared simulator kiosk. Protect the Docker host, server terminal, private network between the proxy and app, and credential volume. The optional `compose.api.yaml` configuration uses a Docker-managed secret instead and disables dashboard account changes.
+
+### Codex subscription from the terminal
 
 The normal app, including comparison and the local worker, works without Codex. To enable on-demand review on Linux x86-64, append `compose.coach.yaml` to the active Compose file list. Keep all your other overrides. For a fresh local deployment run the following from the project directory.
 
@@ -256,7 +267,7 @@ docker compose -f compose.yaml -f compose.coach.yaml up -d --build --wait
 docker compose -f compose.yaml -f compose.coach.yaml exec coach codex login --device-auth
 ```
 
-Use [OpenAI device sign-in](https://developers.openai.com/codex/auth) on a private terminal. If the Compose file list is set in `.env`, omit the explicit `-f` flags. Check with `docker compose exec coach codex login status` or disconnect with `docker compose exec coach codex logout`. The isolated service keeps its own sign-in in the `codex-account` volume. Keep it out of exports and source control. It has outbound connectivity, no published port and no library mount. The web server can reach only the review socket. When an HTTPS host is configured, the review endpoint requires the proxy.
+Use [OpenAI device sign-in](https://developers.openai.com/codex/auth) on a private terminal. If the Compose file list is set in `.env`, omit the explicit `-f` flags. Disconnect an existing Claude account from the dashboard before signing in from a terminal. Check with `docker compose exec coach codex login status` or disconnect with `docker compose exec coach codex logout`. The isolated service keeps its own sign-in in the `codex-account` volume. A Claude key entered through the dashboard also uses this volume while connected. Keep it out of exports and source control. It has outbound connectivity, no published port and no library mount. The web server can reach only the review socket. When an HTTPS host is configured, the review endpoint requires the proxy.
 
 ### Claude or OpenAI API
 

@@ -9,17 +9,25 @@ const path=require('node:path');
 
 async function main(){
   const app=spawn('python3',['-u','-c',`
-import server, tempfile, review
+import server, tempfile, review, owner
 from pathlib import Path
+connected=False
 def mock_service(payload):
+    global connected
     if payload['op']=='status':
-        return {'ready':True,'account':{'destination':'Test provider','model':'Mock','subscription':False}}
+        return {'ready':connected,'account':{'destination':'Test provider','model':'Mock','subscription':False},
+                'managed':True,'limit':12}
+    if payload['op']=='manage':
+        connected=payload['action']=='claude'
+        return {'connected':connected}
     assert payload['confirmed'] and len(payload['sheets'])==2
     return {'review':'Test response <img> in plain text'}
 review.ENABLED=True
 review.bridge=mock_service
 with tempfile.TemporaryDirectory() as d:
     server.DATA=Path(d)
+    owner.ROOT=Path(d)
+    owner.save("owner-pair","TESTING",60)
     server.LAN=None
     server.ANALYSIS=False
     server.initialize()
@@ -90,6 +98,24 @@ with tempfile.TemporaryDirectory() as d:
       await page.goto(url);
       await page.setViewportSize({width:1536,height:730});
       await page.waitForSelector('#home');
+      await page.click('#aiAccount');
+      await page.waitForSelector('#pairOwner');
+      assert.ok(!await page.isVisible('#connectChatGPT'));
+      const change=action=>page.evaluate(async action=>(await fetch('/api/coach/account',{
+        method:'POST',headers:{'X-Rangebook':'local','Content-Type':'application/json'},body:JSON.stringify({action})})).status,action);
+      assert.equal(await change('login'),403);
+      await page.fill('#ownerCode','TESTING');
+      await page.click('#pairForm button');
+      await page.waitForSelector('#connectChatGPT');
+      await page.click('#connectAccounts summary');
+      await page.fill('#claudeKey','synthetic');
+      await page.click('#claudeForm button');
+      await page.waitForSelector('#disconnectAccount');
+      await waitText('aiLabel','Connected');
+      await page.click('#forgetOwner');
+      await page.waitForSelector('#pairOwner');
+      assert.equal(await change('logout'),403);
+      await page.click('#accountBox .close');
       await page.click('#liveBtn');
       await page.selectOption('#monitorMode','browser');
       await page.selectOption('#monitorClub','7I');

@@ -20,6 +20,7 @@ import uuid
 from engine import store
 import monitor
 import review
+import owner
 
 BASE = Path(__file__).resolve().parent
 WEB = BASE / "web"
@@ -176,14 +177,52 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def reply(self,data,kind="application/json",status=200):
+    def reply(self,data,kind="application/json",status=200,cookie=None):
         if not isinstance(data,bytes):
             data=json.dumps(data,ensure_ascii=False).encode()
         self.send_response(status)
+        if cookie:
+            self.send_header("Set-Cookie",cookie)
         self.send_header("Content-Type",kind+"; charset=utf-8")
         self.send_header("Content-Length",str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def provider_account(self,action=None):
+        host=self.headers.get("Host")
+        trusted=(self.client_address[0]==PROXY and host==HTTPS_HOST and bool(HTTPS_HOST)) or (
+            not LAN and re.fullmatch(r"(localhost|127\.0\.0\.1)(:\d+)?",host))
+        if not trusted or not review.ENABLED:
+            self.send_error(403)
+            return
+        admin=owner.paired(self.headers)
+        if action is None:
+            try:
+                result=review.bridge({"op":"status"})
+            except (OSError,ValueError):
+                self.reply({"error":"Review service unavailable."},status=503)
+                return
+            self.reply({**result,"owner":admin})
+            return
+        if not isinstance(action,dict) or not self.headers.get("Origin"):
+            self.send_error(403)
+            return
+        op=action.get("action")
+        if op=="pair":
+            cookie=owner.pair(action.get("code"))
+            if not cookie:
+                self.reply({"error":"Invalid or expired owner code."},status=403)
+            else:
+                self.reply({"paired":True},cookie=cookie)
+        elif not admin:
+            self.reply({"error":"Pair this browser as the installation owner first."},status=403)
+        elif op=="forget":
+            (owner.ROOT/"owner-session").unlink(missing_ok=True)
+            self.reply({"paired":False},cookie=owner.cookie(""))
+        elif op in ("login","cancel","claude","logout"):
+            self.reply(review.bridge({"op":"manage","action":op,"key":action.get("key") if op=="claude" else None}))
+        else:
+            self.send_error(400)
 
     def do_GET(self):
         if not self.allowed():
@@ -199,6 +238,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply((BASE / "connector" / "rangebook_connector.py").read_bytes(),"application/octet-stream")
         elif self.path=="/health":
             self.reply({"ok":True})
+        elif self.path=="/api/coach/account":
+            self.provider_account()
         elif self.path=="/api/storage":
             with closing(connect()) as db:
                 self.reply(storage_summary(db))
@@ -328,6 +369,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size=int(self.headers.get("Content-Length","0"))
             self.connection.settimeout(45)
+            if self.path=="/api/coach/account":
+                if not 0<size<=2048:
+                    raise ValueError()
+                self.provider_account(json.loads(self.rfile.read(size)))
+                return
             with closing(connect()) as db:
                 if not db.execute("SELECT 1 FROM golfers WHERE id=?",(self.owner,)).fetchone():
                     self.send_error(404)

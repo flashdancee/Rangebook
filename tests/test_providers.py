@@ -10,7 +10,7 @@ class Providers(unittest.TestCase):
 
     def mock_review(self,provider,body,status=200):
         key="sk-"+("ant-" if provider=="claude" else "")+"testing"
-        with patch.object(service,"PROVIDER",provider), patch.object(service,"KEY_FILE") as secret, \
+        with patch.object(service,"PROVIDER",provider), patch.object(service,"MANAGED",False), patch.object(service,"KEY_FILE") as secret, \
                 patch("http.client.HTTPSConnection") as connection:
             secret.read_text.return_value=key
             connection.return_value.getresponse.return_value=Mock(status=status,read=lambda size:json.dumps(body).encode())
@@ -41,7 +41,7 @@ class Providers(unittest.TestCase):
         self.assertTrue(body["input"][0]["content"][0]["image_url"].startswith("data:image/jpeg;base64,"))
 
     def test_wrong_key_type_stays_local(self):
-        with patch.object(service,"PROVIDER","claude"),patch.object(service,"KEY_FILE") as secret, \
+        with patch.object(service,"PROVIDER","claude"),patch.object(service,"MANAGED",False),patch.object(service,"KEY_FILE") as secret, \
                 patch("http.client.HTTPSConnection") as connection:
             secret.read_text.return_value="sk-"+"testing"
             self.assertFalse(service.signed_in())

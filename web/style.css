@@ -439,3 +439,16 @@ h2{font-size:25px}
 #coachBox{width:740px;max-width:94vw;max-height:92dvh}
 #coachSheets img{width:100%;border-radius:6px;display:block}
 #coachResult{white-space:pre-line;line-height:1.6;margin-top:15px;overflow-wrap:anywhere}
+#aiAccount{display:flex;align-items:center;gap:7px;padding:8px 12px;font-size:13px}
+#aiAccount span:first-child{width:8px;height:8px;border-radius:50%;background:#c17940}
+#aiAccount.online span:first-child{background:#268152}
+.homeHead .actions{min-width:0;max-width:100%}
+#accountBox{width:min(94vw,490px)}
+#accountCard{padding:16px;background:#e7efda;border-radius:7px}
+#accountCard small{margin:4px 0 0}
+#accountBox code{display:block;background:var(--ink);color:#fffae9;padding:12px;border-radius:6px;overflow-wrap:anywhere;font-size:13px}
+#accountBox details{padding:14px 0;border-block:1px solid var(--line)}
+#accountBox a{color:var(--teal);font-weight:600}
+#deviceCode{display:block;text-align:center;letter-spacing:.1em;font-size:26px;font-weight:650;margin:12px 0}
+#accountError{color:var(--rust)}
+#accountError:empty{margin:0}

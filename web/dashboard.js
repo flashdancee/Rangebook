@@ -128,6 +128,7 @@ const Dashboard=(()=>{
   }
   function render(){
     storage();
+    AIAccount.refresh();
     rows=[];
     for(const group of [...tests,rounds]){
       if(!group)continue;

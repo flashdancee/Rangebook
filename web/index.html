@@ -30,7 +30,11 @@
   <div id="saveState" role="status"></div>
   <div class="lanHelp" id="lanHelp" hidden><span id="lanIntro">Practice with Square on Windows. Extract the ZIP and open <b>Start Rangebook.cmd</b>. No Python install or GSPro needed.</span> <a id="securePage" hidden>Open HTTPS ↗</a> <a href="/Rangebook-Windows.zip" download>Download for Windows x64 ↓</a></div>
   <section id="home" hidden>
-    <div class="line homeHead"><span class="label" id="homeInfo"></span><select id="homePick" aria-label="Choose a shot or swing"></select></div>
+    <div class="line homeHead"><span class="label" id="homeInfo"></span>
+      <div class="actions"><select id="homePick" aria-label="Choose a shot or swing"></select>
+        <button id="aiAccount" hidden><span aria-hidden="true"></span><span id="aiLabel">AI account</span> ↗</button>
+      </div>
+    </div>
     <div class="board">
       <article class="land">
         <div class="linksArt">
@@ -302,6 +306,48 @@
     <div class="line"><button class="primary" id="playPair">Play both ¼×</button><button id="impact">Impact</button><output id="offset"></output><button id="coachPair" hidden>Compare with AI</button></div>
   </div>
 </dialog>
+<dialog id="accountBox" aria-labelledby="accountTitle">
+  <div class="line"><h2 id="accountTitle">AI account</h2><button class="close" aria-label="Close AI account">×</button></div>
+  <p>One connection for all golfers. Every review needs confirmation before frames leave the server.</p>
+  <div id="accountCard">
+    <div class="line"><b id="accountName"></b><span id="accountBadge" class="label"></span></div>
+    <small id="accountModel"></small>
+  </div>
+  <p role="status" id="accountNotice"></p>
+  <div id="pairOwner" hidden>
+    <h3>Owner controls</h3>
+    <p>Only pair a private browser. Generate a one-time code from the Rangebook server in the Compose directory.</p>
+    <code>docker compose exec rangebook python owner.py</code>
+    <form id="pairForm">
+      <label>One-time owner code<input id="ownerCode" type="password" autocomplete="off" required maxlength="30" spellcheck="false"></label>
+      <button class="primary">Pair this browser</button>
+    </form>
+    <small>Pairing lasts 30 days and replaces the previously paired browser.</small>
+  </div>
+  <div id="ownerTools" hidden>
+    <div id="connectAccounts" hidden>
+      <button class="primary full" id="connectChatGPT">Sign in with ChatGPT</button>
+      <small>Uses your Codex subscription. Enable device login in ChatGPT security settings.</small>
+      <details><summary>Connect Claude API</summary>
+        <p>Uses separate API billing. Get a developer key from the <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">Claude Console</a>. The review service stores it in its private server volume until disconnected.</p>
+        <form id="claudeForm">
+          <label>Anthropic API key<input id="claudeKey" type="password" autocomplete="off" spellcheck="false" required maxlength="520"></label>
+          <button class="primary">Verify and connect Claude</button>
+        </form>
+      </details>
+    </div>
+    <div id="deviceLogin" hidden>
+      <p>Use this code only on the official OpenAI sign-in page. Never share the code.</p>
+      <output id="deviceCode"></output>
+      <div class="actions"><a href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer">Open OpenAI sign-in ↗</a>
+      <button id="cancelLogin">Cancel sign-in</button></div>
+    </div>
+    <button id="disconnectAccount" hidden>Disconnect shared account</button>
+    <small>To change providers, disconnect the current account first.</small>
+    <button class="link" id="forgetOwner">Remove owner access from this browser</button>
+  </div>
+  <p id="accountError" role="alert"></p>
+</dialog>
 <dialog id="coachBox">
   <div class="line"><h2 id="coachTitle">AI swing review</h2><button class="close" aria-label="Close review">×</button></div>
   <p id="coachStatus" role="status"></p>
@@ -318,6 +364,7 @@
 <script src="library.js"></script>
 <script src="app.js"></script>
 <script src="coach.js"></script>
+<script src="account.js"></script>
 <script src="compare.js"></script>
 <script src="gallery.js"></script>
 <script src="square.js"></script>
