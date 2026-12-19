@@ -462,3 +462,47 @@ h2{font-size:25px}
 #phoneFrame img{height:100%;width:100%;object-fit:contain}
 #apk{text-decoration:none;border-radius:9px;font-size:14px;font-weight:600}
 #androidLive{justify-self:start;font-size:12px}
+
+/* Replay uses the same screen for the film and the pose in every orientation. */
+.posePlayer .screen{position:relative;min-height:0;min-width:0}
+#miniStage .screen{position:absolute;inset:0}
+.posePlayer video::-webkit-media-controls-fullscreen-button{display:none}
+.posePlayer .expand,.swingCard .more{position:absolute;top:9px;right:9px;z-index:2;background:#0b2923eb;border:1px solid #fff7;color:#fffbee;font-size:13px;min-height:40px;padding:7px 12px;box-shadow:0 2px 6px #0002}
+.posePlayer .expand:hover,.swingCard .more:hover{background:var(--teal)}
+.replayTools{display:none}
+body.watching{overflow:hidden}
+#miniStage.expanded,#stage.expanded{position:fixed;inset:0;width:100%;height:100dvh;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto;background:#10231d;border-radius:0;z-index:5000}
+#miniStage.expanded .screen{position:relative}
+.posePlayer.expanded video{width:100%;height:100%;max-height:none;border-radius:0;object-fit:contain}
+.expanded .replayTools,.jumps{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:7px}
+.expanded .replayTools{background:#fffbee;padding:8px 10px max(8px,env(safe-area-inset-bottom));color:var(--ink);font-size:14px}
+.replayTools label{display:inline-flex;align-items:center;gap:5px;margin:0}
+.replayTools input{width:18px;height:18px;accent-color:var(--teal)}
+.replayTools :is(button,select){font-size:13px;padding:9px 10px}
+.replayTools output{min-width:64px}
+@media(max-width:700px),(max-height:530px){
+  .replayTools :is(button,select){font-size:12px;padding:8px 7px}
+  .expanded .replayTools,.jumps{gap:5px}
+}
+#galleryTools{flex-wrap:wrap;margin:0 0 18px}
+.swingCard{position:relative;min-width:0}
+.swingCard .more{min-width:44px;min-height:44px;letter-spacing:2px}
+.swingCard .card{width:100%;height:100%;display:flex;flex-direction:column}
+.choosing .more{display:none}
+.choosing .card::before{content:"";position:absolute;top:12px;right:12px;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--paper);border:2px solid var(--ink)}
+.choosing .card[aria-pressed=true]::before{content:"✓";color:white;background:var(--teal);border-color:white}
+.choosing .card[aria-pressed=true]{outline:3px solid var(--teal)}
+#swingActions,#removeBox,#historyBox{width:min(92vw,540px);max-height:89dvh;overflow-wrap:anywhere}
+#swingChoices{display:grid;gap:9px}
+#swingChoices button,.closeRemoval,#removeConfirm{min-height:44px}
+button.danger{background:#92361f;border-color:#92361f;color:#fffbee}
+#removeList{max-height:32dvh;overflow:auto}
+#removeList>div,#pastReviews section{border-top:1px solid var(--line);padding:12px 0}
+#removeList small{margin:4px 0}
+#pastReviews p,#coachContext{white-space:pre-line}
+#coachContext:not(:empty){padding:12px;border-left:3px solid var(--teal);background:#eaeedc}
+.coachFields{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.coachFields label{flex:1 0 90px;min-width:0}
+.coachFields select{width:100%;text-overflow:ellipsis}
+#coachOptions>.coachFields label{flex-basis:180px}
+#coachConsent .actions,.reviewActions{flex-wrap:wrap}

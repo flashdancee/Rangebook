@@ -101,6 +101,7 @@ final class Capture {
     private MediaFormat format;
     private long lastReport;
     private boolean closed;
+    volatile boolean shortSquare;
 
     Capture(Mode mode,Handler handler,Executor writer,File folder,Events events){
         this.mode=mode;
@@ -189,7 +190,7 @@ final class Capture {
             Recording clip=recordings.get(i);
             boolean overflow=queuedBytes.get()>16L*1024*1024;
             if(!overflow)clip.enqueue(frame);
-            if(overflow || frame.time>=clip.trigger+SwingBuffer.AFTER)finish(clip);
+            if(overflow || frame.time>=clip.until)finish(clip);
         }
         if(frame.time-lastReport>=300_000 && buffer.duration()>0){
             lastReport=frame.time;
@@ -201,15 +202,16 @@ final class Capture {
         if(closed)return;
         int remaining=0;
         if(!recordings.isEmpty()){
-            long until=recordings.get(recordings.size()-1).trigger+SwingBuffer.AFTER;
+            long until=recordings.stream().mapToLong(r->r.until).max().orElse(0);
             remaining=(int)Math.max(0,Math.ceil((until-buffer.now())/1e6));
         }
+        boolean brief=shortSquare;
         String text=remaining>0?"Shot detected  ·  "+remaining+"s left":
-            buffer.ready()?"Ready":"Buffering  "+Math.min(10,buffer.duration()/1_000_000)+" / 10s";
-        events.state(this,text+"  ·  "+mode.size.getHeight()+"p  ·  "+buffer.rate()+" fps",buffer.ready(),remaining);
+            buffer.ready(brief)?"Ready":"Buffering  "+buffer.duration()/1_000_000+" / "+(brief?"3.6":"10.6")+"s";
+        events.state(this,text+"  ·  "+mode.size.getHeight()+"p  ·  "+buffer.rate()+" fps",buffer.ready(brief),remaining);
     }
 
-    void save(JSONObject meta,int degrees){
+    void save(JSONObject meta,int degrees,boolean brief){
         boolean square=meta.has("reading");
         if(closed || format==null || buffer.duration()<100_000){
             events.message("Camera is starting. Wait for Ready before hitting.");
@@ -221,9 +223,9 @@ final class Capture {
             events.message("Phone storage is too slow. Try a lower frame rate.");
             return;
         }
-        Recording clip=new Recording(meta,mode.rotation(degrees),buffer.now(),format);
+        Recording clip=new Recording(meta,mode.rotation(degrees),buffer.now(),format,square&&brief);
         recordings.add(clip);
-        List<Frame> lead=buffer.snapshot(square);
+        List<Frame> lead=buffer.snapshot(square,brief);
         writer.execute(()->clip.begin(lead));
         report();
         // Keep a partial recording if the encoder stops supplying frames.
@@ -232,7 +234,7 @@ final class Capture {
                 finish(clip);
                 if(!closed)fail();
             }
-        },15_000);
+        },(clip.until-clip.trigger)/1000+5000);
     }
 
     private void finish(Recording clip){
@@ -245,7 +247,7 @@ final class Capture {
     private final class Recording {
         final JSONObject meta;
         final int rotation;
-        final long trigger;
+        final long trigger,until;
         final MediaFormat track;
         final File file;
         final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
@@ -253,10 +255,11 @@ final class Capture {
         int index,count;
         long first,last;
 
-        Recording(JSONObject meta,int rotation,long trigger,MediaFormat track){
+        Recording(JSONObject meta,int rotation,long trigger,MediaFormat track,boolean brief){
             this.meta=meta;
             this.rotation=rotation;
             this.trigger=trigger;
+            until=trigger+SwingBuffer.after(brief);
             this.track=track;
             file=new File(folder,meta.optString("id")+".mp4");
         }

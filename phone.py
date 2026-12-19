@@ -63,7 +63,7 @@ def receive(db, owner, meta, reader, size, analysis, limit):
         raise ValueError()
     stamp = instant.timestamp()
     date = instant.date().isoformat()
-    clip = dict(id=cid, size=size, added=int(stamp*1000), marks=[None]*3,
+    clip = dict(id=cid, size=size, hand=settings["hand"], added=int(stamp*1000), marks=[None]*3,
                 fps=monitor.number(meta['fps'], 1, 500))
     if 'lead' in meta:
         clip['triggerAt'] = monitor.number(meta['lead'], 0, 15)
@@ -94,6 +94,8 @@ def receive(db, owner, meta, reader, size, analysis, limit):
         with db:
             db.execute("BEGIN IMMEDIATE")
             previous = db.execute("SELECT owner FROM clips WHERE id=?", (cid,)).fetchone()
+            if not previous:
+                previous = db.execute("SELECT owner FROM retired WHERE id=?", (cid,)).fetchone()
             if previous:
                 if previous != (owner,):
                     raise ValueError()

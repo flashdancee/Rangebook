@@ -65,5 +65,5 @@ const library=(()=>{
   window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true;}});
   return {local,open,save,upload,restore,api,whenSaved:()=>queue,get camera(){return camera;},get simulator(){return simulator;},
     get coach(){return coach;},get profiles(){return profiles;},get golfer(){return profiles.find(g=>g.id===id);},
-    get unsaved(){return dirty||blocked;}};
+    get rev(){return rev;},get unsaved(){return dirty||blocked;}};
 })();

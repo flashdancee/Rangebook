@@ -1,0 +1,348 @@
+package com.rangebook.camera;
+
+import android.app.AlertDialog;
+import android.graphics.*;
+import android.util.Base64;
+import android.view.*;
+import android.widget.*;
+import java.text.DateFormat;
+import java.util.*;
+import org.json.*;
+import static com.rangebook.camera.MainActivity.*;
+
+/** The only path to confirmation is a displayed, complete studio preview. */
+final class Coach {
+    private static final String[] GOALS={"General improvement","Contact","Direction","Distance and power",
+        "Slice or hook","Balance","Tempo"};
+    private final ReviewHub hub;
+    private final MainActivity a;
+    private final Set<String> watching=new HashSet<>();
+    private JSONArray reviews=new JSONArray(),jobs=new JSONArray();
+    private JSONObject progress;
+    private ScrollView scroll;
+    private LinearLayout feed;
+    private int generation;
+    private boolean loading,loaded;
+    private String error="";
+    private final Runnable poll=this::fetch;
+
+    Coach(ReviewHub hub){this.hub=hub;a=hub.a;}
+    void reset(){watching.clear();invalidate();}
+    void invalidate(){
+        ++generation;
+        hub.main.removeCallbacks(poll);
+        reviews=new JSONArray();jobs=new JSONArray();
+        progress=null;
+        loaded=loading=false;
+        error="";
+    }
+    void resume(){if(hub.owner>0&&(hub.historyVisible()||!watching.isEmpty()))fetch();}
+    void show(LinearLayout parent){
+        feed=hub.panel();
+        scroll=hub.scroll(feed);
+        parent.addView(scroll,-1,-1);
+        render();
+        fetch();
+    }
+    private void schedule(){
+        hub.main.removeCallbacks(poll);
+        if(hub.foreground&&!watching.isEmpty())hub.main.postDelayed(poll,error.isEmpty()?3000:12000);
+    }
+    private void fetch(){
+        if(loading)return;
+        loading=true;
+        int run=generation;
+        hub.call("coach/history",null,data->{
+            if(run!=generation)return;
+            loading=false;
+            loaded=true;
+            error="";
+            progress=data.optJSONObject("progress");
+            reviews=data.optJSONArray("reviews");
+            jobs=data.optJSONArray("jobs");
+            if(reviews==null)reviews=new JSONArray();
+            if(jobs==null)jobs=new JSONArray();
+            for(int i=0;i<reviews.length();i++){
+                if(watching.remove(reviews.optJSONObject(i).optString("id"))){
+                    if(hub.foreground)hub.note("Your review is ready in Coach.");
+                    hub.refresh();
+                }
+            }
+            Set<String> active=new HashSet<>();
+            for(int i=0;i<jobs.length();i++){
+                JSONObject job=jobs.optJSONObject(i);
+                String id=job.optString("id");
+                if("failed".equals(job.optString("status"))){
+                    if(watching.remove(id)&&hub.foreground)hub.note("Review failed. See Coach for details.");
+                }else active.add(id);
+            }
+            watching.clear();
+            watching.addAll(active);
+            render();
+            schedule();
+        },e->{
+            if(run!=generation)return;
+            loading=false;
+            error=ReviewHub.problem(e);
+            render();
+            schedule();
+        });
+    }
+    private static String label(JSONObject r){
+        String stamp=DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT)
+            .format(new Date(r.optLong("created")*1000));
+        return stamp+"   ·   "+r.optString("club")+"   "+r.optString("view");
+    }
+    private void progressRow(LinearLayout card,String metric,String latest,String prior,boolean heading){
+        LinearLayout row=a.line(true);
+        for(String value:new String[]{metric,latest,prior}){
+            boolean label=row.getChildCount()==0;
+            TextView cell=a.text(value,heading?12:14,heading?MUTED:INK);
+            if(!label)cell.setGravity(Gravity.END);
+            if(!heading&&!label)cell.setTypeface(Typeface.DEFAULT_BOLD);
+            a.add(row,cell,label?1.18f:1,-2);
+        }
+        card.addView(row);
+    }
+    private static String reading(JSONObject group,String field){
+        double value=group==null?Double.NaN:group.optDouble(field);
+        if(!Double.isFinite(value))return "—";
+        if(field.equals("speed"))return ReviewHub.fmt(value)+" mph";
+        return ReviewHub.fmt(Math.abs(value))+"°"+(value==0?"":value>0?" R":" L");
+    }
+    private void snapshot(){
+        // The studio groups and deduplicates the practice readings, including shots without video.
+        if(progress==null||progress.optJSONObject("recent")==null)return;
+        JSONObject recent=progress.optJSONObject("recent"),prior=progress.optJSONObject("prior");
+        LinearLayout card=hub.panel();
+        android.graphics.drawable.GradientDrawable background=new android.graphics.drawable.GradientDrawable();
+        background.setCornerRadius(a.dp(14));
+        background.setColor(0xffe8efda);
+        card.setBackground(background);
+        card.addView(hub.caption("LOCAL PRACTICE   ·   "+progress.optString("club")+"   ·   "+progress.optString("hand")));
+        progressRow(card,"Median","Latest 5","Previous 5",true);
+        progressRow(card,"Ball speed",reading(recent,"speed"),reading(prior,"speed"),false);
+        progressRow(card,"Spin axis",reading(recent,"axis"),reading(prior,"axis"),false);
+        card.addView(a.text("From practice readings only. No AI used.",12,MUTED));
+        a.add(feed,card,0,-2);
+    }
+    void render(){
+        if(!hub.historyVisible()||feed==null)return;
+        int y=scroll.getScrollY();
+        feed.removeAllViews();
+        LinearLayout header=a.line(true);
+        a.add(header,hub.title("Coach history",23),1,-2);
+        header.addView(a.button("Refresh",Color.WHITE,()->{hub.refresh();fetch();}),a.dp(84),a.dp(46));
+        feed.addView(header);
+        feed.addView(hub.caption(hub.golfer+"   ·   "+reviews.length()+(reviews.length()==1?" REVIEW":" REVIEWS")));
+        if(!error.isEmpty())feed.addView(a.text(error,14,INK));
+        else if(!loaded)feed.addView(a.text("Loading history…",14,MUTED));
+        snapshot();
+        if(loaded)feed.addView(a.text(hub.enabled?"Open a replay to choose a focus and preview six frames per swing.":
+            "New AI reviews are off at this studio. Saved reviews are still available.",14,MUTED));
+        for(int i=0;i<jobs.length();i++){
+            JSONObject job=jobs.optJSONObject(i);
+            boolean failed="failed".equals(job.optString("status"));
+            feed.addView(hub.title(job.optString("focus","Review")+"   ·   "+job.optString("status"),18));
+            feed.addView(a.text(failed?job.optString("error","Review failed."):
+                "Keep practising. Your result will appear here.",14,MUTED));
+        }
+        for(int i=0;i<reviews.length();i++){
+            JSONObject review=reviews.optJSONObject(i);
+            View rule=new View(a);
+            rule.setBackgroundColor(0xffccd6bf);
+            a.add(feed,rule,0,1);
+            feed.addView(hub.title(review.optString("focus"),21));
+            feed.addView(a.text(label(review),13,MUTED));
+            feed.addView(a.text(review.optString("provider")+"   ·   "+review.optString("model"),12,MUTED));
+            TextView result=a.text(review.optString("review"),16,INK);
+            result.setLineSpacing(a.dp(3),1);
+            result.setTextIsSelectable(true);
+            feed.addView(result);
+            JSONArray ids=review.optJSONArray("clips");
+            if(ids==null||ids.length()==0)continue;
+            JSONObject first=hub.byId(ids.optString(0));
+            JSONObject second=hub.byId(ids.optString(1));
+            if(first!=null&&second!=null)a.add(feed,a.button("Replay comparison",Color.WHITE,()->hub.play(first,second)),0,48);
+            else if(first!=null){
+                a.add(feed,a.button("Replay swing",Color.WHITE,()->hub.play(first)),0,48);
+                JSONObject latest=ids.length()==1?hub.latestMatch(first,review):null;
+                if(latest!=null){
+                    a.add(feed,a.button("Compare with latest swing",INK,()->hub.play(first,latest)),0,48);
+                    feed.addView(a.text("A  Reviewed swing     B  "+ReviewHub.date(latest),12,MUTED));
+                }
+            }
+        }
+        if(y>0)scroll.post(()->scroll.scrollTo(0,y));
+    }
+    private Button pick(String name,String[] values,int[] choices,int field){
+        Button b=a.button(name+"  ·  "+values[choices[field]]+"   ▾",Color.WHITE,()->{});
+        b.setOnClickListener(v->a.choose(name,values,choices[field],index->{
+            choices[field]=index;
+            b.setText(name+"  ·  "+values[index]+"   ▾");
+        }));
+        return b;
+    }
+    private int match(String[] values,String text){
+        for(int i=1;i<values.length;i++)if(values[i].equalsIgnoreCase(text))return i;
+        return 0;
+    }
+    void setup(JSONObject[] shots,double[] hits){
+        LinearLayout form=hub.panel();
+        form.addView(hub.caption(hub.golfer+"   ·   STUDIO PREVIEW"));
+        form.addView(a.text("Choose what to work on. No frames go to an AI provider until you confirm the preview.",14,MUTED));
+        int[] goal={0};
+        a.add(form,pick("Focus",GOALS,goal,0),0,52);
+        String[] previous={""};
+        Button context=a.button("Previous review  ·  None   ▾",Color.WHITE,()->{});
+        TextView quote=a.text("",13,MUTED);
+        context.setOnClickListener(v->{
+            if(!loaded){fetch();hub.note("Loading history. Try again shortly.");return;}
+            if(reviews.length()==0){hub.note("No previous reviews for this golfer.");return;}
+            JSONArray items=reviews;
+            String[] labels=new String[items.length()+1];
+            labels[0]="None";
+            int selected=0;
+            for(int i=0;i<items.length();i++){
+                JSONObject r=items.optJSONObject(i);
+                labels[i+1]=r.optString("focus")+"\n"+label(r);
+                if(r.optString("id").equals(previous[0]))selected=i+1;
+            }
+            a.choose("Include one previous review",labels,selected,i->{
+                JSONObject r=i==0?null:items.optJSONObject(i-1);
+                previous[0]=r==null?"":r.optString("id");
+                context.setText("Previous review  ·  "+(r==null?"None":r.optString("focus"))+"   ▾");
+                quote.setText(r==null?"":r.optString("review"));
+            });
+        });
+        a.add(form,context,0,52);
+        form.addView(quote);
+        String[] hands={"Omit","RH","LH"},views={"Omit","Face on","Down the line"};
+        String[] clubs=new String[a.clubs.length+1];
+        clubs[0]="Omit";
+        System.arraycopy(a.clubs,0,clubs,1,a.clubs.length);
+        int[][] fields=new int[shots.length][3];
+        for(int i=0;i<shots.length;i++){
+            JSONObject shot=shots[i];
+            form.addView(hub.title((shots.length>1?(i==0?"A   ·   ":"B   ·   "):"")+ReviewHub.date(shot),17));
+            int[] f=fields[i];
+            f[0]=match(clubs,shot.optString("club"));
+            if(f[0]==0)f[0]=Arrays.asList(Square.CLUBS).indexOf(shot.optString("club"))+1;
+            f[1]=match(hands,shot.optString("hand"));
+            f[2]=match(views,shot.optString("view"));
+            a.pair(form,pick("Club",clubs,f,0),pick("Hand",hands,f,1));
+            a.add(form,pick("View",views,f,2),0,48);
+            form.addView(a.text(hits[i]<0?"Even spacing across the clip":String.format(Locale.US,"Impact cue   ·   %.3f s",hits[i]),13,MUTED));
+        }
+        int owner=hub.owner;
+        String host=hub.host;
+        new AlertDialog.Builder(a).setTitle("Swing review").setView(hub.scroll(form))
+            .setNegativeButton("Cancel",null).setPositiveButton("Preview frames",(d,which)->{
+                if(owner!=hub.owner||!host.equals(hub.host))return;
+                try{
+                    JSONArray clips=new JSONArray();
+                    for(int i=0;i<shots.length;i++){
+                        int[] f=fields[i];
+                        clips.put(new JSONObject().put("id",shots[i].getString("id")).put("key",shots[i].getString("key"))
+                            .put("impact",hits[i]>=0?hits[i]:JSONObject.NULL)
+                            .put("club",f[0]==0?"":Square.CLUBS[f[0]-1]).put("view",f[2]==0?"":views[f[2]])
+                            .put("hand",f[1]==0?"":hands[f[1]]));
+                    }
+                    JSONObject body=new JSONObject().put("op","preview").put("focus",GOALS[goal[0]]).put("clips",clips);
+                    if(!previous[0].isEmpty())body.put("previous",previous[0]);
+                    preview(body,shots.length);
+                }catch(JSONException e){hub.note("Refresh Swings first.");}
+            }).show();
+        fetch();
+    }
+    private void preview(JSONObject body,int count){
+        AlertDialog wait=new AlertDialog.Builder(a).setTitle("Preparing frames…")
+            .setMessage("Your studio is preparing a local preview. Nothing has been sent to the provider.")
+            .setNegativeButton("Cancel",null).show();
+        hub.call("coach",body,data->{
+            if(!wait.isShowing())return;
+            wait.dismiss();
+            try{consent(data,count);}
+            catch(Exception e){hub.note("Preview incomplete. No review was sent.");}
+        },e->{
+            if(!wait.isShowing())return;
+            wait.dismiss();
+            hub.note(ReviewHub.problem(e));
+        });
+    }
+    private String readings(JSONObject launch) throws JSONException {
+        ArrayList<String> parts=new ArrayList<>();
+        String[] names={"hand","club","view","speed","vla","hla","axis","spin"};
+        String[] units={"","",""," m/s ball speed","° launch","° start","° spin axis"," rpm"};
+        for(int i=0;i<names.length;i++)if(launch.has(names[i]))parts.add(launch.getString(names[i])+units[i]);
+        return parts.isEmpty()?"No launch data or club details":String.join("   ·   ",parts);
+    }
+    private void consent(JSONObject data,int count)throws Exception{
+        String ticket=data.getString("ticket"),provider=data.getString("destination");
+        JSONArray sheets=data.getJSONArray("sheets");
+        if(sheets.length()!=count||ticket.isEmpty()||provider.isEmpty())throw new JSONException("Incomplete preview");
+        LinearLayout form=hub.panel();
+        form.addView(hub.title(data.getString("focus"),20));
+        form.addView(a.text(provider+"   ·   "+data.getString("model"),14,INK));
+        form.addView(a.text(data.optBoolean("subscription")?"Uses the studio subscription.":"Uses the studio’s paid API account.",14,MUTED));
+        for(int i=0;i<count;i++){
+            JSONObject sheet=sheets.getJSONObject(i);
+            byte[] jpeg=Base64.decode(sheet.getString("image"),Base64.DEFAULT);
+            BitmapFactory.Options options=new BitmapFactory.Options();
+            options.inJustDecodeBounds=true;
+            BitmapFactory.decodeByteArray(jpeg,0,jpeg.length,options);
+            if(options.outWidth<=0||options.outHeight<=0||options.outWidth>2304||options.outHeight>864)throw new JSONException("Unexpected sheet size");
+            Bitmap bitmap=BitmapFactory.decodeByteArray(jpeg,0,jpeg.length);
+            if(bitmap==null)throw new JSONException("Missing image");
+            form.addView(hub.caption((i==0?"A":"B")+"   ·   SIX FRAMES   ·   TAP TO ENLARGE"));
+            ImageView image=new ImageView(a);
+            image.setImageBitmap(bitmap);
+            image.setAdjustViewBounds(true);
+            image.setContentDescription("Six swing frames in time order. Tap to enlarge.");
+            image.setOnClickListener(v->{
+                ImageView large=new ImageView(a);
+                large.setImageBitmap(bitmap);
+                large.setAdjustViewBounds(true);
+                HorizontalScrollView strip=new HorizontalScrollView(a);
+                strip.addView(large,a.dp(768),a.dp(Math.round(768f*bitmap.getHeight()/bitmap.getWidth())));
+                ScrollView vertical=new ScrollView(a);
+                vertical.addView(strip);
+                new AlertDialog.Builder(a).setView(vertical).setNegativeButton("Back",null).show();
+            });
+            a.add(form,image,0,-2);
+            form.addView(a.text(readings(sheet.getJSONObject("launch")),14,INK));
+            JSONArray offsets=sheet.optJSONArray("offsets");
+            form.addView(a.text(offsets==null?"Even spacing across the clip":"Seconds from impact   "+offsets.join(", "),13,MUTED));
+        }
+        String context=data.optString("context","");
+        if(!context.isEmpty()){
+            form.addView(hub.caption("INCLUDED PREVIOUS REVIEW"));
+            form.addView(a.text(context,14,INK));
+        }
+        form.addView(a.text("Share these frames, details, focus and any displayed context with "+provider+
+            "? Get permission from everyone pictured. The full video stays at your studio. Preview expires in three minutes.",14,INK));
+        int owner=hub.owner;
+        String host=hub.host;
+        Button send=a.button("Send to "+provider,INK,()->{});
+        a.add(form,send,0,52);
+        AlertDialog dialog=new AlertDialog.Builder(a).setTitle("Confirm AI review").setView(hub.scroll(form))
+            .setNegativeButton("Cancel",null).show();
+        send.setOnClickListener(v->{
+            send.setEnabled(false);
+            dialog.dismiss();
+            if(owner!=hub.owner||!host.equals(hub.host))return;
+            try{
+                JSONObject confirmation=new JSONObject().put("op","confirm").put("confirmed",true)
+                    .put("ticket",ticket).put("background",true);
+                hub.call("coach",confirmation,result->{
+                    String id=result.optString("job");
+                    if(id.isEmpty()){hub.note("Check Coach history for your result.");return;}
+                    ++generation;loading=false;
+                    watching.add(id);
+                    hub.note("Review queued. Keep practising or open Coach.");
+                    fetch();
+                },e->hub.note(ReviewHub.problem(e)+" Check Coach before retrying."));
+            }catch(JSONException e){hub.note("Open a new preview.");}
+        });
+    }
+}

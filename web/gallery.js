@@ -38,6 +38,7 @@ async function addVideo(session,file,recording=false){
     clipStore.set(s,{file,url:URL.createObjectURL(file),marks:[null,null,null],note:''});
   }else{
     s.clip=await library.upload(file,recording);
+    if(recording&&library.golfer)s.clip.hand=library.golfer.hand;
     library.restore(s);
   }
   session.shots.push(s);
@@ -55,22 +56,139 @@ function openSwing(s){
   selectShot(s,true);
   $('videoPanel').scrollIntoView({block:'center'});
 }
+function swingKey(s){
+  const n=tests.findIndex(t=>t.shots.includes(s));
+  const index=(n===-1?rounds:tests[n])?.shots.indexOf(s);
+  const id=String(tests[n]?.id??'');
+  const stable=/^[a-zA-Z0-9_-]{1,64}$/.test(id)&&tests.filter(t=>String(t.id)===id).length===1;
+  return [library.golfer.id,stable?'g'+id:n,index,s.clip.id].join('.');
+}
+const SwingMenu=(()=>{
+  const box=$('swingActions'),remove=$('removeBox'),choices=$('swingChoices');
+  const button=(label,action,style='')=>{
+    const b=document.createElement('button');
+    b.textContent=label;b.className=style;
+    b.onclick=()=>{box.close();action();};
+    choices.append(b);
+  };
+  const group=s=>tests.find(t=>t.shots.includes(s))||rounds;
+  const describe=s=>[s.club||group(s).club,group(s).date||s.round,s.savedAt||s.time,
+    '#'+(group(s).shots.indexOf(s)+1)].filter(Boolean).join(' · ');
+  const canDetach=s=>group(s)===rounds||!group(s).videoOnly||s.monitor||s.carry!=null||s.side!=null;
+  function open(list,fromReview=false){
+    const s=list[0],one=list.length===1;
+    if(!s)return;
+    $('swingHeading').textContent=one?'Swing actions':list.length+' swings selected';
+    $('swingSummary').textContent=library.golfer.name+(one?'  ·  '+describe(s):'');
+    choices.replaceChildren();
+    if(one){
+      if(!fromReview)button('Review swing',()=>openSwing(s),'primary');
+      if(library.coach)button('Analyse swing with AI',()=>{openSwing(s);$('coachSingle').click();});
+      if(library.coach)button('Coaching history',()=>Coach.history(s));
+      button('Compare two swings',()=>{openSwing(s);compareSwings();});
+    }else if(list.length===2&&s.clip.id!==list[1].clip.id){
+      button('Compare selected swings',()=>{openSwing(s);compareSwings(list[1]);},'primary');
+    }
+    if(list.every(canDetach))button('Remove video only',()=>confirmRemoval(list,'detach'));
+    if(list.every(r=>group(r)!==rounds))button(one?'Delete swing':'Delete swings',()=>confirmRemoval(list,'delete'),'danger');
+    if(!choices.children.length)choices.textContent='Manage standalone practice videos separately from course shots.';
+    box.showModal();
+  }
+  function reload(){
+    sessionStorage.setItem('open-phone-swings','1');
+    location.reload();
+  }
+  async function confirmRemoval(list,action){
+    video.pause();
+    await library.whenSaved();
+    const rev=library.rev,keys=list.map(swingKey);
+    const title=action==='detach'?'Remove video only':list.length===1?'Delete swing':'Delete swings';
+    const status=$('removeStatus'),confirm=$('removeConfirm'),cancel=remove.querySelector('.closeRemoval');
+    $('removeHeading').textContent=title+'?';
+    $('removeEffect').textContent=library.golfer.name+' · '+(action==='detach'?
+      'Keep shots, readings and course scores. Remove video links and timing.':
+      'Remove the selected practice shots and their readings from the log and statistics. Session notes stay.')+
+      ' Removing the last link permanently clears that video, tracking and saved coaching, including comparisons. Original files on your device stay intact.';
+    $('removeList').innerHTML=list.map(s=>{
+      const shared=[...clipStore.keys()].filter(r=>!list.includes(r)&&r.clip?.id===s.clip.id).length;
+      const hit=s.clip.marks[2];
+      return `<div>${esc(describe(s))}<small>${hit==null?'Impact unmarked':'Impact '+fmt(hit,3)+' s'} · ${
+        shared?shared+' other link(s) keep this video':'Last link to video'}</small></div>`;
+    }).join('');
+    const unsafe=()=>library.unsaved||!$('sessionBar').hidden||library.rev!==rev;
+    status.textContent=unsafe()?'End live capture and save any changes before removing swings.':'';
+    confirm.textContent=title;confirm.disabled=unsafe();cancel.disabled=false;
+    cancel.onclick=()=>remove.close();
+    remove.oncancel=e=>{if(cancel.disabled)e.preventDefault();};
+    confirm.onclick=async()=>{
+      if(unsafe()){status.textContent='Library changed. Close and select again.';return;}
+      confirm.disabled=cancel.disabled=true;status.textContent='Updating swings…';
+      try{
+        const res=await fetch(library.api('swings'),{method:'POST',redirect:'error',
+          headers:{'Content-Type':'application/json','X-Rangebook':'local'},
+          body:JSON.stringify({rev,keys,action}),signal:AbortSignal.timeout(20000)});
+        if(res.status===409){
+          sessionStorage.setItem('swing-notice','Library changed. Nothing was removed by this request. Please select again.');
+        }else if(!res.ok)throw Error();
+        else sessionStorage.setItem('swing-notice',action==='delete'?'Practice selection deleted.':'Videos removed. Shot data kept.');
+        reload();
+      }catch{
+        status.textContent='Could not verify this change. Refresh the library before trying again.';
+        cancel.disabled=false;confirm.textContent='Refresh library';confirm.disabled=false;confirm.onclick=reload;
+      }
+    };
+    remove.showModal();cancel.focus();
+  }
+  $('shotOptions').onclick=()=>open([selected],true);
+  return {open,describe,canDetach,confirmRemoval};
+})();
 function renderGallery(){
   const list=[...clipStore.keys()].reverse().sort((a,b)=>(b.clip?.added||0)-(a.clip?.added||0));
+  const managed=s=>!library.local&&s.clip?.id&&!sample.shots.includes(s);
+  const chosen=new Set();
+  let choosing=false;
+  show('galleryTools',!library.local&&(library.coach||list.some(managed)));
+  show('historyBtn',library.coach);show('selectSwings',list.some(managed));
+  $('historyBtn').onclick=()=>Coach.history();
+  const notice=!library.local&&sessionStorage.getItem('swing-notice');
+  if(notice){warn(notice);sessionStorage.removeItem('swing-notice');}
   $('gallery').innerHTML=list.length?list.map((s,i)=>{
     const t=tests.find(t=>t.shots.includes(s))??sample;
     const c=clipStore.get(s),time=Lab.tempo(c.marks);
     const name=s.course?`${s.club} · ${s.course} #${s.hole}`:`${t.club} · ${t.cue} #${t.shots.indexOf(s)+1}`;
-    return `<button class="card" data-clip="${i}">
+    return `<article class="swingCard">
+      <button class="card" data-clip="${i}">
       <video preload="metadata" muted playsinline src="${esc(c.url)}#t=${c.marks[2]??s.clip?.triggerAt??0.1}"></video>
       <div>${t.phoneSession?`<small class="label">${s.monitor?'Square · Auto':'Manual'} · ${esc(s.savedAt)}</small>`:''}
         <small>${esc(s.course?s.time:t.date)} · ${time?fmt(time.ratio,2)+'∶1 tempo':'Review'}${s.clip?.fps?' · '+fmt(s.clip.fps,1)+' fps':''}${s.clip?.review?.reference?' · Reference':''}</small>
-        <h3>${esc(name)}</h3>${Lab.measured(s)?'<p>'+fmt(s.carry)+' yd · '+lr(s.side,' yd')+'</p>':''}</div></button>`;
+        <h3>${esc(name)}</h3>${Lab.measured(s)?'<p>'+fmt(s.carry)+' yd · '+lr(s.side,' yd')+'</p>':''}</div></button>
+      ${managed(s)?`<button class="more" aria-label="Manage ${esc(SwingMenu.describe(s))}" data-menu="${i}">•••</button>`:''}</article>`;
   }).join(''):'<div class="panel"><h2>Start with a single swing</h2><p>Choose Live for your laptop camera, add a saved video here, or select a shot on the course map to attach its clip.</p></div>';
+  function update(){
+    $('selectSwings').textContent=choosing?'Cancel selection':'Select swings';
+    show('manageSwings',choosing);
+    $('manageSwings').disabled=!chosen.size;
+    $('manageSwings').textContent='Manage selected ('+chosen.size+')';
+    $('gallery').classList.toggle('choosing',choosing);
+    for(const b of $('gallery').querySelectorAll('[data-clip]')){
+      const s=list[b.dataset.clip];
+      b.disabled=choosing&&!managed(s);
+      if(choosing)b.setAttribute('aria-pressed',chosen.has(s));
+      else b.removeAttribute('aria-pressed');
+    }
+  }
+  $('selectSwings').onclick=()=>{choosing=!choosing;chosen.clear();update();};
+  $('manageSwings').onclick=()=>SwingMenu.open([...chosen]);
   $('gallery').onclick=e=>{
-    const choice=e.target.closest('[data-clip]');
-    if(choice)openSwing(list[+choice.dataset.clip]);
+    const menu=e.target.closest('[data-menu]'),choice=e.target.closest('[data-clip]');
+    if(menu)return SwingMenu.open([list[menu.dataset.menu]]);
+    if(!choice)return;
+    const s=list[choice.dataset.clip];
+    if(!choosing)return openSwing(s);
+    if(chosen.has(s))chosen.delete(s);else chosen.add(s);
+    update();
   };
+  update();
 }
 $('swingsTab').onclick=()=>switchMode('swings');
 $('startVideo').onclick=()=>{

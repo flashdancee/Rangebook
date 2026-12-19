@@ -36,7 +36,7 @@ const PoseUI=(()=>{
       const outputs=$('angles').querySelectorAll('b');
       labels.forEach((_,i)=>{outputs[i].textContent=unit(a?.[i],'°',0);});
     }
-    if(full)for(const [i,b] of Array.from($('phases').children).entries()){
+    if(full&&events())for(const [i,b] of Array.from($('phases').children).entries()){
       const ts=events().times;
       b.classList.toggle('at',video.currentTime>=ts[i]&&video.currentTime<(ts[i+1]??Infinity));
     }
@@ -46,7 +46,7 @@ const PoseUI=(()=>{
     };
     const stroke=(color,width)=>{ctx.lineWidth=width;ctx.strokeStyle=color;ctx.stroke();};
     ctx.lineJoin='round';ctx.lineCap='round';
-    if(pose&&(!full||$('bones').checked)){
+    if(pose&&$(full?'bones':'homeSkeleton').checked){
       const joints=pose.map(pos);
       ctx.beginPath();
       for(const [i,j] of segments){
@@ -55,7 +55,7 @@ const PoseUI=(()=>{
       stroke('#0a3027aa',5);stroke('#d8fd76',2.5);
       for(const i of new Set(segments.flat()))if(joints[i])dot(joints[i],3.4,'#f7ffea');
     }
-    if(full&&$('trace').checked){
+    if($(full?'trace':'homePath').checked){
       let pen=false;
       ctx.beginPath();
       for(let i=t?Insights.near(data,t[0]):0;i<=index;i++){
@@ -151,6 +151,7 @@ const PoseUI=(()=>{
   };
 
   function present(){
+    video.dispatchEvent(new Event('reviewchange'));
     const s=data.summary,e=events();
     status(`${s.tracked} / ${s.frames} frames tracked · ${s.fps} fps sampling · ${fmt(s.seconds,2)} s processed`);
     if(!s.usable){
@@ -278,5 +279,5 @@ const PoseUI=(()=>{
     show(id,!library.local);
     $(id).onclick=()=>{engine.showModal();refresh();};
   }
-  return {select,paintFrame};
+  return {select,paintFrame,get data(){return data;}};
 })();

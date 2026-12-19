@@ -7,6 +7,7 @@ import java.util.List;
 /** Presentation times are in microseconds. A decodable clip always starts at a keyframe. */
 final class SwingBuffer {
     static final long BEFORE=10_000_000, AFTER=10_000_000;
+    static final long SHORT=3_000_000;
     // Square calculates the shot before notifying us. Allow extra lead-in for that delay.
     static final long SQUARE_LEAD=600_000;
     private static final long RETAIN=BEFORE+SQUARE_LEAD+2_000_000;
@@ -39,10 +40,14 @@ final class SwingBuffer {
     void clear(){history.clear();bytes=0;}
     long now(){return history.getLast().time;}
     long duration(){return history.isEmpty()?0:now()-history.getFirst().time;}
-    boolean ready(){return duration()>=BEFORE+SQUARE_LEAD;}
+    boolean ready(){return ready(false);}
+    boolean ready(boolean shortSquare){return duration()>=before(shortSquare);}
+    static long before(boolean shortSquare){return (shortSquare?SHORT:BEFORE)+SQUARE_LEAD;}
+    static long after(boolean shortSquare){return shortSquare?SHORT:AFTER;}
     int rate(){return duration()==0?0:(int)Math.round((history.size()-1)*1e6/duration());}
-    List<Frame> snapshot(boolean square){
-        long start=now()-BEFORE-(square?SQUARE_LEAD:0);
+    List<Frame> snapshot(boolean square){return snapshot(square,false);}
+    List<Frame> snapshot(boolean square,boolean shortSquare){
+        long start=now()-(square?before(shortSquare):BEFORE);
         List<Frame> result=new ArrayList<>();
         for(Frame f:history){
             if(f.sync() && f.time<=start)result.clear();

@@ -22,6 +22,9 @@ const Playback=(()=>{
       PoseUI.paintFrame(film,canvas,canvas.getContext('2d'),data,null,false);
       if(!film.paused&&!film.ended)frame=requestAnimationFrame(draw);
     }
+    film.refreshPose=draw;
+    film.poseData=data;
+    film.dispatchEvent(new Event('reviewchange'));
     film.onplay=film.onseeked=film.onloadeddata=film.onpause=draw;
     draw();
   }
@@ -182,6 +185,7 @@ const Dashboard=(()=>{
     set('replayHeading',s?.clip?'Swing replay':s?'Shot card':'Make it yours');
     if(s?.clip){
       set('homeTempo','Loading swing…');
+      film.poseData=null;film.swing=s;
       film.src=clipStore.get(s).url;film.playbackRate=.5;
       show('sequence',false);
       film.onloadedmetadata=()=>{

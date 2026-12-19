@@ -25,16 +25,44 @@ final class Studio {
         return c;
     }
     private static JSONObject response(HttpsURLConnection c) throws Exception {
-        if(c.getResponseCode()/100!=2)throw new IOException("Upload rejected");
+        return response(c,256*1024);
+    }
+    static final class Rejected extends IOException {
+        final int status;
+        Rejected(int status){this.status=status;}
+    }
+    private static JSONObject response(HttpsURLConnection c,int limit) throws Exception {
+        int status=c.getResponseCode();
+        if(status/100!=2)throw new Rejected(status);
         try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] b=new byte[8192];
             int n;
             while((n=in.read(b))!=-1){
-                if(out.size()+n>256*1024)throw new IOException();
+                if(out.size()+n>limit)throw new IOException();
                 out.write(b,0,n);
             }
             return new JSONObject(out.toString("UTF-8"));
         }
+    }
+    static JSONObject request(String host,int owner,String path,JSONObject body) throws Exception {
+        HttpsURLConnection c=connection(host,"/api/p/"+owner+"/"+path);
+        try{
+            boolean coach=path.equals("coach");
+            c.setReadTimeout(coach?55000:20000);
+            if(body!=null){
+                byte[] bytes=body.toString().getBytes("UTF-8");
+                c.setDoOutput(true);
+                c.setFixedLengthStreamingMode(bytes.length);
+                c.setRequestProperty("Content-Type","application/json");
+                try(OutputStream out=c.getOutputStream()){out.write(bytes);}
+            }
+            JSONObject data=response(c,coach?3*1024*1024:8*1024*1024);
+            if(data.has("error")&&!data.isNull("error"))throw new RejectedMessage(data.getString("error"));
+            return data;
+        }finally{c.disconnect();}
+    }
+    static final class RejectedMessage extends IOException {
+        RejectedMessage(String message){super(message);}
     }
     static JSONObject status(String host) throws Exception {
         HttpsURLConnection c=connection(host,"/api/phone");
@@ -68,6 +96,7 @@ final class Studio {
         for(File entry:pending(folder)){
             JSONObject metadata=new JSONObject(new String(Files.readAllBytes(entry.toPath()),"UTF-8"));
             if(!host.equals(metadata.remove("host")))continue;
+            metadata.remove("window");
             int owner=(Integer)metadata.remove("owner");
             String id=metadata.getString("id");
             File file=new File(folder,id+".mp4");

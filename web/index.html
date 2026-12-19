@@ -50,7 +50,7 @@
       </article>
       <article class="replay">
         <div class="line"><h2 id="replayHeading">Swing replay</h2><button class="link" id="homeOpen">Review ↗</button></div>
-        <div id="miniStage"><video id="homeFilm" playsinline muted controls></video><canvas id="homeBones"></canvas></div>
+        <div id="miniStage" class="posePlayer"><div class="screen"><video controlslist="nofullscreen" id="homeFilm" playsinline muted controls></video><canvas id="homeBones"></canvas></div><button class="expand" aria-label="Expand replay">⛶  Expand</button></div>
         <div id="cardData"></div>
         <div id="homeTempo"></div>
         <div class="actions" id="homeActions"><button class="primary" id="homeLive">Start live session</button><button id="homeAdd">Add video</button></div>
@@ -123,13 +123,14 @@
         </div>
         <input type="file" hidden id="videoFile" accept="video/*">
         <div id="player" hidden>
-          <div id="stage"><video controls playsinline id="clip" preload="metadata"></video><canvas id="skeleton" aria-hidden="true"></canvas></div>
+          <div id="stage" class="posePlayer"><div class="screen"><video controlslist="nofullscreen" controls playsinline id="clip" preload="metadata"></video><canvas id="skeleton" aria-hidden="true"></canvas></div><button class="expand" aria-label="Expand replay">⛶  Expand</button></div>
           <div class="transport">
             <select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value=".5">½×</option><option value=".25" selected>¼×</option><option value=".125">⅛×</option></select>
             <button id="prev">−10 ms</button><button id="next">+10 ms</button><output id="clock"></output>
           </div>
           <div class="actions reviewActions">
             <button class="primary" id="compare">Compare two swings</button>
+            <button id="shotOptions" hidden aria-label="Swing actions">•••</button>
             <button id="coachSingle" hidden>Analyse swing with AI</button>
           </div>
           <section id="analysisBox" hidden>
@@ -148,7 +149,7 @@
               <button id="applyPhases" class="primary full">Use estimated timing</button>
             </div>
           </section>
-          <div class="line"><button id="audio">Find sharp sound</button><button class="link" id="detach">Remove clip</button></div>
+          <div class="line"><button id="audio">Find sharp sound</button><button class="link" id="detach">Remove video only</button></div>
           <p id="audioNote" role="status"></p>
           <button id="scan">Scan video motion</button>
           <svg id="motion" viewBox="0 0 340 62" hidden role="img" aria-label="Motion over time. Click the graph to seek."></svg>
@@ -165,6 +166,11 @@
   </section>
   <section id="swings" hidden>
     <div class="heading"><div><div class="label">Swing library</div><h1>Your swings</h1><p>Open a swing to check tempo or compare clips.</p></div><div class="actions"><button id="engineBtn" hidden>Local analysis</button><button class="primary" id="startVideo">+ Add swings</button></div></div>
+    <div id="galleryTools" class="actions" hidden>
+      <button id="historyBtn" hidden>Coaching history</button>
+      <button id="selectSwings">Select swings</button>
+      <button id="manageSwings" class="primary" hidden>Manage selection</button>
+    </div>
     <div id="gallery"></div>
   </section>
   <section id="journal" hidden>
@@ -364,12 +370,36 @@
   </div>
   <p id="accountError" role="alert"></p>
 </dialog>
+<dialog id="swingActions">
+  <div class="line"><h2 id="swingHeading">Swing actions</h2><button class="close" aria-label="Close actions">×</button></div>
+  <p id="swingSummary"></p>
+  <div id="swingChoices"></div>
+</dialog>
+<dialog id="removeBox">
+  <h2 id="removeHeading"></h2>
+  <p id="removeEffect"></p>
+  <div id="removeList"></div>
+  <p id="removeStatus" role="status"></p>
+  <div class="actions"><button class="closeRemoval" autofocus>Cancel</button><button id="removeConfirm" class="danger">Delete swing</button></div>
+</dialog>
+<dialog id="historyBox">
+  <div class="line"><h2>Coaching history</h2><button class="close" aria-label="Close history">×</button></div>
+  <p id="historyStatus" role="status"></p><div id="pastReviews"></div>
+</dialog>
 <dialog id="coachBox">
   <div class="line"><h2 id="coachTitle">AI swing review</h2><button class="close" aria-label="Close review">×</button></div>
+  <div id="coachOptions">
+    <div class="coachFields">
+      <label>Practice focus<select id="coachFocus"></select></label>
+      <label>Previous advice<select id="coachPrevious"></select></label>
+    </div>
+    <div id="coachMeta"></div>
+    <button id="refreshCoach" hidden>Update preview</button>
+  </div>
   <p id="coachStatus" role="status"></p>
-  <div id="coachSheets"></div>
+  <div id="coachSheets"></div><p id="coachContext"></p>
   <div id="coachConsent" hidden>
-    <p><b id="coachDestination"></b> Only the stills and readings above are included with the coaching request. Confirm you have permission from everyone shown. The full recording, audio, profile name and notes stay in your library.</p>
+    <p><b id="coachDestination"></b> Your focus, these stills, readings and any previous advice shown above will be sent. Confirm you have permission from everyone shown. The full recording, audio, profile name and notes stay in your library.</p>
     <div class="actions"><button class="primary" id="sendReview">Send review</button><button id="cancelReview">Cancel</button></div>
   </div>
   <div id="coachResult"></div>
@@ -390,4 +420,5 @@
 <script src="insights.js"></script>
 <script src="pose.js"></script>
 <script src="dashboard.js"></script>
+<script src="player.js"></script>
 </body></html>

@@ -20,6 +20,7 @@ import uuid
 from engine import store
 import monitor
 import review
+import swings
 import owner
 import phone
 
@@ -106,6 +107,8 @@ def initialize():
             db.execute("ALTER TABLE clips ADD COLUMN owner INTEGER NOT NULL DEFAULT 1")
         store.initialize(db)
         monitor.initialize(db)
+        swings.initialize(db)
+        review.initialize(db)
         # Pending uploads can outlive an interrupted save. Only discard unlinked originals after a day.
         linked = set()
         for raw, in db.execute("SELECT content FROM library"):
@@ -272,6 +275,19 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(store.retrieve(db,cid))
                 else:
                     self.send_error(404)
+        elif self.path in ("/api/swings","/api/coach/history"):
+            secure = not HTTPS_HOST or self.headers.get("Host")==HTTPS_HOST
+            with closing(connect()) as db:
+                if self.path=="/api/swings":
+                    result=swings.listing(db,self.owner,review.ENABLED and secure)
+                    if result is None:
+                        self.send_error(404)
+                    else:
+                        self.reply(result)
+                elif not secure:
+                    self.send_error(403)
+                else:
+                    self.reply(review.history(db,self.owner))
         elif self.path=="/api/library":
             with closing(connect()) as db:
                 row=db.execute("SELECT rev,content FROM library WHERE id=?",(self.owner,)).fetchone()
@@ -416,11 +432,19 @@ class Handler(BaseHTTPRequestHandler):
                     if not 0<size<=2048:
                         raise ValueError("Invalid profile")
                     self.profile(db,json.loads(self.rfile.read(size)))
+                elif self.path=="/api/swings":
+                    if not 0<size<=MAX_STATE:
+                        raise ValueError()
+                    if swings.mutate(db,self.owner,json.loads(self.rfile.read(size))):
+                        secure = not HTTPS_HOST or self.headers.get("Host")==HTTPS_HOST
+                        self.reply(swings.listing(db,self.owner,review.ENABLED and secure))
+                    else:
+                        self.reply({"error":"Swings changed. Refresh and select again."},status=409)
                 elif self.path=="/api/coach" and review.ENABLED:
                     if not 0<size<=2048 or (HTTPS_HOST and self.headers.get("Host")!=HTTPS_HOST):
                         self.send_error(403)
                         return
-                    self.reply(review.handle(db,self.owner,json.loads(self.rfile.read(size))))
+                    self.reply(review.handle(db,self.owner,json.loads(self.rfile.read(size)),connect))
                 elif self.path in ("/api/monitor/device","/api/monitor/control"):
                     if not 0<size<=8192:
                         self.send_error(413)
@@ -456,7 +480,7 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError("Missing video")
                         previous=references(json.loads(raw))
                         removed=previous-new_ids
-                        db.executemany("DELETE FROM clips WHERE id=?",[(i,) for i in removed])
+                        swings.cleanup(db,self.owner,removed)
                         if ANALYSIS:
                             for cid in sorted(new_ids-previous):
                                 store.enqueue(db,cid)

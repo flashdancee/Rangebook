@@ -237,6 +237,9 @@ function selectShot(s,scroll=false){
   $('jump').disabled=!s;
   if(s?.timing)$('detail').textContent+=' · Saved tempo '+fmt(s.timing.ratio,2)+'∶1';
   showPlayer(clipStore.get(s));
+  show('shotOptions',!library.local&&!!s?.clip?.id);
+  if(!library.local&&s?.clip?.id)show('detach',SwingMenu.canDetach(s));
+  else show('detach',true);
   show('coachSingle',library.coach&&!!s?.clip?.id);
   const waiting=mode==='test'&&current.videoOnly&&!s;
   show('awaiting',waiting);
@@ -356,7 +359,7 @@ $('videoFile').onchange=e=>{attach(e.target.files[0]);e.target.value='';};
 $('dropzone').ondragover=e=>e.preventDefault();
 $('dropzone').ondrop=e=>{e.preventDefault();attach(e.dataTransfer.files[0]);};
 $('detach').onclick=()=>{
-  if(selected.clip && !confirm('Remove this clip from the selected shot? Other pairings and your original file stay intact.'))return;
+  if(selected.clip&&!library.local){SwingMenu.confirmRemoval([selected],"detach");return;}
   release(selected);
   if(selected.clip){delete selected.clip;delete selected.timing;save();}renderLog();selectShot(selected,true);};
 video.onerror=()=>{if(activeClip)$('audioNote').textContent='Video cannot play. Remove it and try a browser-compatible MP4 or WebM.';};

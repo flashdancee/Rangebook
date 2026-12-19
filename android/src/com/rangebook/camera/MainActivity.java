@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.hardware.camera2.CameraManager;
 import android.net.Uri;
 import android.os.*;
+import android.speech.tts.TextToSpeech;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
@@ -19,7 +20,7 @@ import java.util.concurrent.*;
 import org.json.*;
 
 public final class MainActivity extends Activity implements Capture.Events, Square.Events, TextureView.SurfaceTextureListener {
-    private static final int INK=0xff103a29, PAPER=0xfffaf7ee, GREEN=0xffd6f879, MUTED=0xff557266;
+    static final int INK=0xff103a29, PAPER=0xfffaf7ee, GREEN=0xffd6f879, MUTED=0xff557266;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final HandlerThread cameraThread=new HandlerThread("camera");
     private Handler camera;
@@ -44,21 +45,43 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     private FrameLayout stage;
     private ScrollView tools;
     private LinearLayout body;
+    private ReviewHub hub;
+    private TextToSpeech speech;
+    private boolean voiceReady;
+    private boolean shortSquare(){return prefs.getBoolean("shortSquare",true);}
+    private String golfer(){return owner()==0?"Choose golfer":golfers.get(golferIndex).optString("name");}
+    private void voice(){
+        if(speech!=null){speech.stop();speech.shutdown();speech=null;}
+        voiceReady=false;
+        if(!prefs.getBoolean("speak",false))return;
+        speech=new TextToSpeech(this,status->main.post(()->{
+            if(speech==null||isDestroyed())return;
+            Set<android.speech.tts.Voice> voices=status==TextToSpeech.SUCCESS?speech.getVoices():null;
+            if(voices!=null){
+                for(android.speech.tts.Voice v:voices){
+                    if(!v.isNetworkConnectionRequired()&&v.getLocale().getLanguage().equals("en")&&
+                        !v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)&&
+                        speech.setVoice(v)==TextToSpeech.SUCCESS){voiceReady=true;return;}
+                }
+            }
+            message("Install an offline English voice for shot feedback.");
+        }));
+    }
     private Button start,save,connect,profile,format,view,club,settings,update;
     private CheckBox share;
     private TextView rate,info,sync,ble,empty;
     private int golferIndex,clubIndex,viewIndex;
     private final String[] views={"Down the line","Face on","Other"};
-    private final String[] clubs={"Driver","3 wood","5 wood","7 wood","4 iron","5 iron","6 iron","7 iron","8 iron","9 iron","Pitching wedge","Sand wedge","Lob wedge","Putter"};
+    final String[] clubs={"Driver","3 wood","5 wood","7 wood","4 iron","5 iron","6 iron","7 iron","8 iron","9 iron","Pitching wedge","Sand wedge","Lob wedge","Putter"};
 
-    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private LinearLayout line(boolean horizontal){
+    int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    LinearLayout line(boolean horizontal){
         LinearLayout row=new LinearLayout(this);
         row.setOrientation(horizontal?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         return row;
     }
-    private TextView text(String label,int size,int color){
+    TextView text(String label,int size,int color){
         TextView item=new TextView(this);
         item.setText(label);
         item.setTextSize(size);
@@ -66,7 +89,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         item.setPadding(dp(4),dp(3),dp(4),dp(3));
         return item;
     }
-    private Button button(String title,int color,Runnable action){
+    Button button(String title,int color,Runnable action){
         Button b=new Button(this);
         b.setAllCaps(false);
         b.setTextSize(14);
@@ -74,22 +97,23 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         b.setText(title);
         b.setMinHeight(0);
         b.setMinimumHeight(0);
+        b.setMinWidth(0); b.setMinimumWidth(0);
         b.setPadding(dp(7),dp(3),dp(7),dp(3));
         b.setTextColor(color==INK?PAPER:INK);
         GradientDrawable bg=new GradientDrawable();
         bg.setColor(color);
         bg.setCornerRadius(dp(12));
         if(color==Color.WHITE)bg.setStroke(dp(1),0xffdae1d6);
-        b.setBackground(bg);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x30729c65),bg,null));
         b.setOnClickListener(v->action.run());
         return b;
     }
-    private void add(LinearLayout parent,View v,float weight,int height){
+    void add(LinearLayout parent,View v,float weight,int height){
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(weight>0?0:-1,height<0?height:dp(height),weight);
         p.setMargins(dp(3),dp(3),dp(3),dp(3));
         parent.addView(v,p);
     }
-    private void pair(LinearLayout parent,View a,View b){
+    void pair(LinearLayout parent,View a,View b){
         LinearLayout l=line(true);
         add(l,a,1,48);
         add(l,b,1,48);
@@ -109,7 +133,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         icon.setImageResource(R.drawable.flag);
         header.addView(icon,dp(36),dp(36));
         TextView brand=text("Rangebook",22,INK);
-        brand.setTypeface(Typeface.DEFAULT_BOLD);
+        brand.setTypeface(Typeface.SERIF,Typeface.BOLD);
         brand.setLetterSpacing(-.04f);
         add(header,brand,1,-2);
         update=button("Update",GREEN,()->browse("/Rangebook.apk"));
@@ -119,7 +143,11 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         header.addView(settings,dp(74),dp(44));
         root.addView(header,-1,dp(53));
         body=line(false);
-        root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        FrameLayout workspace=new FrameLayout(this);
+        workspace.addView(body);
+        hub=new ReviewHub(this,header,workspace,body);
+        root.addView(hub.nav,-1,dp(52));
+        root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1));
         stage=new FrameLayout(this);
         stage.setBackgroundColor(0xff0b251e);
         texture=new TextureView(this);
@@ -137,6 +165,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         LinearLayout panel=line(false);
         panel.setPadding(dp(12),dp(6),dp(12),dp(6));
         tools.addView(panel);
+        panel.addView(hub.last);
         profile=button("Choose golfer",Color.WHITE,this::selectGolfer);
         club=button(clubs[clubIndex]+"  ▾",Color.WHITE,()->choose("Club",clubs,clubIndex,i->{
             clubIndex=i;club.setText(clubs[i]+"  ▾");prefs.edit().putInt("club",i).apply();
@@ -164,7 +193,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             if(on)main.post(viewfinder);
         });
         panel.addView(share,-1,dp(42));
-        info=text("10 seconds before and after each shot. Wait for Ready.",13,INK);
+        info=text("Manual saves include 10 seconds either side. Wait for Ready.",13,INK);
         panel.addView(info);
         sync=text("",12,MUTED);
         sync.setOnClickListener(v->refresh());
@@ -181,9 +210,10 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         boolean wide=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
         body.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
         stage.setLayoutParams(new LinearLayout.LayoutParams(wide?0:-1,wide?-1:0,1));
-        int height=Math.min(365,(int)(getResources().getConfiguration().screenHeightDp*.54f));
+        int height=Math.min(416,(int)(getResources().getConfiguration().screenHeightDp*.54f));
         tools.setLayoutParams(new LinearLayout.LayoutParams(wide?dp(Math.min(363,getResources().getConfiguration().screenWidthDp/2)):-1,wide?-1:dp(height)));
         stage.post(this::fit);
+        hub.resize();
     }
     @Override public void onConfigurationChanged(Configuration configuration){
         super.onConfigurationChanged(configuration);
@@ -227,18 +257,26 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             }
         };
         layout();
+        if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::goBack);
+        voice();
         restore();
         if(host.isEmpty())configure();
     }
+    private void goBack(){if(!hub.back())finish();}
+    @Override public void onBackPressed(){goBack();}
     public void onResume(){
         super.onResume();
         foreground=true;
         orientation.enable();
+        hub.resume();
         if(!host.isEmpty())refresh();
     }
     public void onPause(){
         foreground=false;
         orientation.disable();
+        hub.pause();
+        if(speech!=null)speech.stop();
         if(!askingNearby)stop();
         super.onPause();
     }
@@ -255,13 +293,15 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     }
     public void onDestroy(){
         main.removeCallbacksAndMessages(null);
+        hub.close();
+        if(speech!=null)speech.shutdown();
         cameraThread.quitSafely();
         network.shutdown();
         frames.shutdown();
         super.onDestroy();
     }
 
-    private void configure(){
+    void configure(){
         EditText url=new EditText(this);
         url.setHint("https://your-server");
         url.setText(host);
@@ -271,12 +311,26 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         form.setPadding(dp(20),dp(8),dp(20),0);
         form.addView(text("Rangebook HTTPS address",14,MUTED));
         form.addView(url);
+        CheckBox longer=new CheckBox(this),spoken=new CheckBox(this);
+        longer.setText("Long Square clips · 10 s each side");
+        longer.setChecked(!shortSquare());
+        spoken.setText("Speak Square shots · offline English");
+        spoken.setChecked(prefs.getBoolean("speak",false));
+        form.addView(longer);
+        form.addView(text("Default Square clips include 3 s before and after. Manual saves always use 10 s.",13,MUTED));
+        form.addView(spoken);
         form.addView(text("Build "+Defaults.BUILD+"   ·   "+Studio.pending(folder).length+" queued\nClips go to the selected golfer. Starting another app stops the camera.",13,MUTED));
         if(version>Defaults.BUILD)add(form,button("Download update · "+version,GREEN,()->browse("/Rangebook.apk")),0,48);
-        new AlertDialog.Builder(this).setTitle("Your studio").setView(form)
-            .setPositiveButton("Connect",(d,i)->{
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(form);
+        new AlertDialog.Builder(this).setTitle("Your studio").setView(scroll)
+            .setPositiveButton("Save & connect",(d,i)->{
                 try{
                     String selected=Studio.origin(url.getText().toString());
+                    boolean voiceChanged=spoken.isChecked()!=prefs.getBoolean("speak",false);
+                    prefs.edit().putBoolean("shortSquare",!longer.isChecked()).putBoolean("speak",spoken.isChecked()).apply();
+                    if(voiceChanged)voice();
+                    if(active!=null)active.shortSquare=square!=null&&shortSquare();
                     if(!selected.equals(host)){
                         stop();
                         host=selected;
@@ -327,6 +381,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
                     version=reply.optInt("versionCode");
                     update.setVisibility(version>Defaults.BUILD?View.VISIBLE:View.GONE);
                     if(active==null)restore();
+                    hub.refresh();
                     sync.setText("Studio connected   ·   Tap to refresh");
                     retry();
                 });
@@ -337,8 +392,8 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             }
         });
     }
-    private interface Selection{void select(int i);}
-    private void choose(String title,String[] labels,int selected,Selection listener){
+    interface Selection{void select(int i);}
+    void choose(String title,String[] labels,int selected,Selection listener){
         new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(labels,selected,(d,i)->{
             d.dismiss();listener.select(i);
         }).setNegativeButton("Cancel",null).show();
@@ -352,6 +407,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             golferIndex=i;
             prefs.edit().putInt("profile",owner()).apply();
             controls();
+            hub.refresh();
         });
     }
     private boolean permission(String permission){return checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;}
@@ -404,6 +460,9 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     }
     private void controls(){
         boolean running=active!=null;
+        if(running)active.shortSquare=square!=null&&shortSquare();
+        hub.identity(host,owner(),golfer());
+        hub.capture(running?(square==null?"Camera on":ble.getText().toString()):"Camera off",remaining>0?"Saving · "+remaining+"s":auto?"Auto-save on":running?"Manual":"");
         profile.setText((owner()==0?"Choose golfer":golfers.get(golferIndex).optString("name"))+"  ▾");
         start.setText(finishThenStop?"Stop now":running?"Stop camera":"Start camera");
         format.setEnabled(!running);
@@ -479,7 +538,10 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         square.scan();
     }
     public void bluetooth(String text,boolean connected){
-        if(!connected)square=null;
+        if(!connected){
+            if(active!=null&&active.shortSquare)ready=false;
+            square=null;
+        }
         auto=connected&&(text.equals("Waiting for ball")||text.equals("Square ready")||
             text.equals("Square rearming…")||auto);
         ble.setText(text);
@@ -491,14 +553,21 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         Capture c=active;
         if(c==null||owner()==0||finishThenStop||reading==null&&square!=null)return;
         if(folder.getUsableSpace()<192L*1024*1024){message("Low phone storage. Free space before saving.");return;}
-        if(reading!=null)info.setText("Square detected a shot. Keep the app open while saving.");
+        if(reading!=null){
+            info.setText("Square detected a shot. Keep the app open while saving.");
+            if(voiceReady&&speech!=null)speech.speak(String.format(Locale.US,
+                "Ball speed %.1f miles per hour. Launch %.1f degrees.",reading.optDouble("speed")/.44704,reading.optDouble("vla")),
+                TextToSpeech.QUEUE_FLUSH,null,"shot");
+        }
         try{
             JSONObject meta=new JSONObject().put("id",id()).put("session",session)
                 .put("at",OffsetDateTime.now().toString()).put("club",Square.CLUBS[selected])
                 .put("hand",hand?"LH":"RH").put("view",views[viewIndex]).put("reading",reading)
                 .put("owner",owner()).put("host",host);
             int degrees=physical>=0?physical:(360-getDisplay().getRotation()*90)%360;
-            camera.post(()->c.save(meta,degrees));
+            boolean brief=reading!=null&&shortSquare();
+            meta.put("window",brief?3:10);
+            camera.post(()->c.save(meta,degrees,brief));
         }catch(Exception e){message("Couldn’t prepare swing.");}
     }
     public void saved(File file,JSONObject meta){
@@ -506,9 +575,11 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             Studio.queue(file,meta);
             main.post(()->{
                 double before=meta.optDouble("lead"),after=meta.optDouble("tail");
+                if(!host.equals(meta.optString("host"))||owner()!=meta.optInt("owner")){retry();return;}
+                int goal=meta.optInt("window",10);
                 info.setText((meta.has("reading")?"Square":"Manual")+" #"+(++clipCount)+" saved  ·  "+
                      String.format(Locale.US,"%.1fs before / %.1fs after",before,after)+
-                     (before<10||after<10?" (short)":""));
+                     (before<goal||after<goal?" (short)":""));
                 retry();
             });
         }catch(Exception e){message("Video saved privately but couldn’t queue. Check phone storage.");}
@@ -522,7 +593,8 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             int count=Studio.pending(folder).length;
             main.post(()->{
                 if(!host.equals(origin)||isDestroyed())return;
-                sync.setText(count==0?"Synced   ·   Open Swings on the web to review":count+" queued on phone   ·   Tap to retry");
+                hub.refresh();
+                sync.setText(count==0?"Synced   ·   Tap to refresh":count+" queued on phone   ·   Tap to retry");
                 main.removeCallbacks(retryLater);
                 if(count>0 && foreground)main.postDelayed(retryLater,30000);
             });
