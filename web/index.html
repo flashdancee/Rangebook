@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Rangebook · Golf practice lab</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="wrap header">
+  <div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#d6f879"/><path d="M15 25V7l13 5-13 5M11 21c-10 7 11 11 16 4 2-3-1-5-6-5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/></svg>Rangebook</div>
+  <nav><button id="roundTab">Course review</button><button id="testTab">Practice lab</button><button id="swingsTab">Swings</button><button id="logTab">Journal</button></nav>
+  <div class="actions"><button id="liveBtn"><span class="rec"></span>Live</button><button id="importBtn" class="dark"><span aria-hidden="true">↑</span> Import CSV</button></div>
+</div></header>
+<main class="wrap">
+  <div id="warning" role="status" hidden></div>
+  <div id="saveState" role="status"></div>
+  <section id="work">
+    <div class="heading"><div><div id="eyebrow" class="label"></div><h1 id="title"></h1><div id="subtitle"></div></div>
+      <div class="actions">
+        <select aria-label="Course session" id="course"></select>
+        <select aria-label="Club" id="club"></select>
+        <select aria-label="Practice session" id="session"></select>
+        <button id="newBtn" class="primary">+ New test</button>
+      </div>
+    </div>
+    <div class="grid">
+      <article class="map">
+        <div class="line"><h2 id="mapHeading"></h2><span id="mapUnits"></span></div>
+        <div id="legend"></div>
+        <svg id="plot" viewBox="0 0 600 340" role="group" aria-label="Shot dispersion. Select a point to inspect the shot."></svg>
+        <div class="line inspect"><span id="inspected"></span><button class="link" id="jump">View swing ↓</button></div>
+      </article>
+      <article class="panel score">
+        <div id="results"></div>
+        <label id="tolerance">Offline window
+          <select aria-label="Offline window" id="band"><option value="5">±5 yd</option><option value="10" selected>±10 yd</option><option value="15">±15 yd</option><option value="20">±20 yd</option><option value="30">±30 yd</option></select>
+        </label>
+        <div class="tip"><div class="label">Next practice</div><h3 id="tipTitle"></h3><p id="tip"></p><button id="retest" class="link">Start a fairway test →</button></div>
+      </article>
+    </div>
+    <details id="quality"><summary id="qualityTitle"></summary><p id="qualityNote"></p></details>
+    <div class="grid lower" id="review">
+      <article class="panel log">
+        <div class="line"><h2>Shot log <small id="n"></small></h2><button id="addBtn">+ Add shot</button></div>
+        <div class="tablewrap"><table><thead id="cols"></thead><tbody id="rows"></tbody></table></div>
+        <div id="journalNote"><label>Practice notes<textarea id="notes" rows="2" maxlength="1500" placeholder="What did you try? What will you repeat?"></textarea></label><small id="saver"></small></div>
+      </article>
+      <article class="panel video" id="videoPanel">
+        <div class="line"><h2>Swing review</h2><span class="label" id="shotName"></span></div>
+        <p id="detail"></p>
+        <div id="dropzone">
+          <svg width="44" height="38" viewBox="0 0 44 38" aria-hidden="true"><rect x="2" y="3" width="40" height="32" rx="7" stroke="currentColor" stroke-width="2" fill="none"/><path d="M18 12L29 19L18 26Z" fill="currentColor"/></svg>
+          <h3>Match a clip to this shot</h3>
+          <p>Drop a single swing here or choose a local video.</p>
+          <button id="pick" class="primary">Choose video</button>
+          <div id="fromLibrary" hidden><label>Or pair a saved swing<select id="savedClips"></select></label><button id="pairClip">Pair with this shot</button></div>
+        </div>
+        <input type="file" hidden id="videoFile" accept="video/*">
+        <div id="player" hidden>
+          <video controls playsinline id="clip" preload="metadata"></video>
+          <div class="transport">
+            <select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value=".5">½×</option><option value=".25" selected>¼×</option><option value=".125">⅛×</option></select>
+            <button id="prev">−10 ms</button><button id="next">+10 ms</button><output id="clock"></output>
+          </div>
+          <div class="line"><button id="audio">Find sharp sound</button><button class="link" id="detach">Remove clip</button></div>
+          <p id="audioNote" role="status"></p>
+          <button id="scan">Scan video motion</button>
+          <svg id="motion" viewBox="0 0 340 62" hidden role="img" aria-label="Motion over time. Click the graph to seek."></svg>
+          <p id="scanNote" role="status"></p>
+          <p>Pause at each event and set its time. Press again to adjust.</p>
+          <div class="markers"><button data-mark="0">Takeaway</button><button data-mark="1">Top</button><button data-mark="2">Impact</button></div>
+          <p id="tempo" aria-live="polite"></p>
+          <button id="recordTempo" hidden>Save timing to test</button>
+          <button class="primary full" id="compare">Compare two swings</button>
+        </div>
+        <small id="storageNote"></small>
+      </article>
+    </div>
+  </section>
+  <section id="swings" hidden>
+    <div class="heading"><div><div class="label">Swing library</div><h1>Your swings</h1><p>Open a swing to mark impact, check tempo or compare clips.</p></div><button class="primary" id="startVideo">+ Add swings</button></div>
+    <div id="gallery"></div>
+  </section>
+  <section id="journal" hidden>
+    <div class="heading"><div><div class="label">Local history</div><h1>Practice journal</h1><p>Compare tests with the same club, target and radius. Sample data is excluded.</p></div><button class="primary" id="start">+ New test</button></div>
+    <div class="panel" id="trends" hidden></div>
+    <div class="panel" id="entries"></div>
+  </section>
+  <footer><span>Rangebook · Local golf studio</span><span id="location">No cloud · No AI</span></footer>
+</main>
+
+<dialog id="setup">
+<form id="setupForm">
+  <div class="line"><h2 id="setupTitle">New practice test</h2><button type="button" class="close" aria-label="Close">×</button></div>
+  <p>Use one club and one target. A is your usual swing. B is a single change you want to test.</p>
+  <label>Scoring<select id="shape"><option value="circle">Approach · distance to the pin</option><option value="lane">Fairway · left and right only</option></select></label>
+  <div class="pair"><label>Club<input required maxlength="30" id="newClub" value="7 iron"></label><label>Practice date<input type="date" required id="date"></label>
+    <label id="targetLabel">Target (yd)<input type="number" required min="1" max="600" id="distance" value="150"></label>
+    <label><span id="widthLabel">Scoring radius (yd)</span><input type="number" required min="1" max="100" id="radius" value="10"></label></div>
+  <label>Change to test<input id="cue" maxlength="55" required placeholder="e.g. Shorter backswing"></label>
+  <div id="mapping" hidden>
+    <h3>Range export</h3>
+    <p>Use a Square Home or GSPro range file with a single target. Verify yards or metres and left/right signs against the source.</p>
+    <div class="pair">
+      <label>Carry<select id="carryCol"></select></label><label>Offline distance<select id="sideCol"></select></label>
+      <label>Club column<select id="clubCol"></select></label><label>Include club<select id="onlyClub"></select></label>
+      <label>Input distances<select id="units"><option value="yd">Yards</option><option value="m">Metres</option></select></label>
+      <label>Positive numbers mean<select id="flip"><option value="no">Right</option><option value="yes">Left</option></select></label>
+      <label>Group column<select id="groupCol"></select></label><label>Source<select id="source"><option>Square Home</option><option>GSPro range</option><option>Other range</option></select></label>
+    </div>
+    <p id="preview" role="status"></p>
+    <label class="check"><input type="checkbox" id="confirmData"> I checked the units, club, target and row counts.</label>
+  </div>
+  <p id="setupError" class="error"></p>
+  <button class="primary full">Start test</button>
+</form>
+</dialog>
+<dialog id="shotBox">
+<form id="shotForm">
+  <div class="line"><h2 id="shotTitle">Add shot</h2><button type="button" class="close" aria-label="Close">×</button></div>
+  <label>Group<select id="group"><option value="A">A · Stock swing</option><option value="B">B · Change</option></select></label>
+  <div class="pair">
+    <label>Carry (yd)<input type="number" min="0" max="700" step="any" id="carry"></label>
+    <label>Offline (yd)<input type="number" min="-500" max="500" step="any" id="side"></label>
+  </div>
+  <p>Left is negative. Right is positive. Leave both blank for a video-only swing.</p>
+  <p id="shotError" class="error"></p>
+  <button class="primary full">Save shot</button>
+</form>
+</dialog>
+<dialog id="importBox"><form method="dialog">
+  <div class="line"><h2>Import shots</h2><button aria-label="Close" class="close">×</button></div>
+  <p><strong>GSPro PlayerShots</strong> adds shots to Course review. Exact shot keys already in the library are skipped. Filter by club or course session.</p>
+  <p><strong>Square Home or GSPro range CSV</strong> opens a column preview for a new practice test. Use a single target with carry and offline distances.</p>
+  <input type="file" id="csv" accept=".csv,.tsv,text/csv">
+  <p id="importError" class="error" role="alert"></p>
+  <small>Local storage only. Use a UTF-8 export up to 2 MB and 5,000 rows.</small>
+</form></dialog>
+<dialog id="liveBox">
+  <div class="line"><h2>Live practice</h2><button type="button" class="close" aria-label="Close">×</button></div>
+  <div class="capture">
+    <div class="monitor">
+      <video id="finder" muted playsinline autoplay></video>
+      <img id="network" alt="Camera preview" hidden>
+      <div id="gridLines" hidden></div>
+      <div id="idle"><h3>Camera off</h3><p>Fit the full swing in the frame.</p></div>
+      <span id="armed" hidden></span>
+    </div>
+    <aside>
+      <fieldset id="camOptions">
+        <label>Source<select id="feed"><option value="webcam">Laptop or USB camera</option><option value="network">Network camera</option></select></label>
+        <label id="camLine">Camera<select id="webcam"><option value="">Default camera</option></select></label>
+        <p id="camHint" hidden></p>
+        <div class="pair"><label>Club<input id="liveClub" maxlength="30" value="Driver"></label>
+        <label>View<select id="angle"><option>Down the line</option><option>Face on</option><option>Other</option></select></label></div>
+        <label class="check" id="micLine"><input type="checkbox" id="mic"> Include microphone audio</label>
+      </fieldset>
+      <label class="check"><input type="checkbox" id="gridToggle" checked> Show setup grid</label>
+      <button class="full" id="begin">Start camera</button>
+      <button class="primary full" id="keep" disabled>Save last swing</button>
+      <p id="liveNote" role="status"></p>
+      <button class="link" id="reviewLive" hidden>Stop &amp; review latest swing →</button>
+    </aside>
+  </div>
+</dialog>
+<dialog id="videoBox">
+  <form id="videoForm">
+    <div class="line"><h2>Add swings</h2><button type="button" class="close" aria-label="Close">×</button></div>
+    <p>Start a video-only session. Choose up to 10 individual clips of the same club. To match a clip to a monitor reading, select that shot in Course review or Practice lab instead.</p>
+    <div class="pair"><label>Club<input required maxlength="30" id="vidClub" value="Driver"></label><label>Session date<input type="date" required id="vidDate"></label></div>
+    <label>Camera view<select id="camera"><option>Down the line</option><option>Face on</option><option>Other</option></select></label>
+    <label>Clips<input type="file" id="multi" multiple accept="video/*" required></label>
+    <small id="videoHint"></small><p class="error" id="videoError"></p>
+    <button class="primary full" id="createVideos">Add to library</button>
+  </form>
+</dialog>
+<dialog id="duel">
+  <div class="line"><h2>Swing comparison</h2><button type="button" class="close" aria-label="Close">×</button></div>
+  <div class="line comparePick"><select id="other" aria-label="Reference shot"></select><button id="browseRef">Choose second video</button></div>
+  <input id="refFile" type="file" hidden accept="video/*">
+  <div class="pair film">
+    <div><h3 id="nameA"></h3><video id="filmA" controls muted playsinline></video><button id="syncA">Mark impact A</button><p id="infoA"></p></div>
+    <div><h3 id="nameB"></h3><video id="filmB" controls muted playsinline></video><button id="syncB">Mark impact B</button><p id="infoB"></p></div>
+  </div>
+  <div id="syncTools" hidden>
+    <input type="range" aria-label="Milliseconds from impact" id="syncTime" step="1" value="0">
+    <div class="line"><button class="primary" id="playPair">Play both ¼×</button><button id="impact">Impact</button><output id="offset"></output></div>
+  </div>
+  <p id="compareHelp">Mark impact on both clips to align the timeline.</p>
+</dialog>
+<script id="seed" type="application/json">null</script>
+<script src="core.js"></script>
+<script src="rounds.js"></script>
+<script src="library.js"></script>
+<script src="app.js"></script>
+<script src="compare.js"></script>
+<script src="gallery.js"></script>
+<script src="live.js"></script>
+</body></html>
