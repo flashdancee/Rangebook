@@ -6,6 +6,7 @@ const MonitorFeed=(()=>{
   let lastEdit=-Infinity;
   club.onchange=hand.onchange=()=>{lastEdit=performance.now();};
   const camera=()=>$('feed').value!=='none';
+  const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
   const clubs=['DR','3W','5W','7W','4I','5I','6I','7I','8I','9I','PW','SW','LW','PT'];
   const name=c=>c==='PT'?'Putter':/^\d[IW]$/.test(c)?c[0]+(c[1]==='I'?' iron':' wood'):clubName(c);
   club.innerHTML=clubs.map(c=>option(c,name(c))).join('');
@@ -17,7 +18,7 @@ const MonitorFeed=(()=>{
       ...(m.kind==='full'?[m.spin+' rpm',fmt(m.axis)+'° spin axis',m.back+' backspin',m.side+' sidespin']:['Putt · spin unavailable']),sent(m)].join(' · ');
   }
   function prepare(){
-    session=crypto.randomUUID().replaceAll('-','');
+    session=newId();
     hand.value=library.golfer.hand;
     club.value=clubs.find(c=>Insights.canonical(name(c))===Insights.canonical($('liveClub').value))||'DR';
     $('lastNumbers').replaceChildren();$('shotMessage').textContent='';
@@ -53,7 +54,7 @@ const MonitorFeed=(()=>{
     let t=tests.find(t=>t.monitor===m.session&&t.club===name(m.club)&&t.cue===m.view);
     if(!t){
       t=videoSession(name(m.club),m.view,new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,10),source(m));
-      t.id=crypto.randomUUID();t.monitor=m.session;
+      t.id=newId();t.monitor=m.session;
       tests.unshift(t);
     }
     const s={group:'A',carry:null,side:null,savedAt:d.toTimeString().slice(0,8),monitor:reading};
@@ -103,7 +104,7 @@ const MonitorFeed=(()=>{
   };
   function start(callback,fail){
     clearTimeout(timer);running=true;receive=callback;halt=fail;
-    session=crypto.randomUUID().replaceAll('-','');
+    session=newId();
     modeField.disabled=true;show('recover',false);
     poll('start',++generation);
   }

@@ -1,6 +1,8 @@
 "use strict";
 (()=>{
   const box=$('liveBox'),finder=$('finder'),img=$('network');
+  const lan=!library.local&&!window.isSecureContext;
+  show('lanHelp',lan);show('lanLive',lan);show('connectorSetup',!lan);
   let stream, timer, canvasTimer, windows=[], started=false, saving=false, token=0, session, latest, mime;
   const note=msg=>$('liveNote').textContent=msg;
   let audio,listener,delayedSave,blockedUntil=0;
@@ -33,7 +35,8 @@
     show('triggerOptions',!meter&&!net&&$('mic').checked);
     $('begin').textContent=meter?'Start session':'Start camera';
     $('camHint').textContent=library.camera?'Video only · server camera · up to 20 fps':'Set RANGEBOOK_CAMERA_URL in the Docker .env file and restart the app. Use RTSP or HTTP MJPEG.';
-    $('begin').disabled=net&&!library.camera;
+    $('begin').disabled=(net&&!library.camera)||(lan&&!net&&cam);
+    if(lan&&!net&&cam){note('Open the Windows launcher to use a webcam.');return;}
     if(meter){
       note(cam?'Each shot saves a clip. Keep this window visible next to GSPro.':'Save launch readings without video. Keep this window visible.');
       return;

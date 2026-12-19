@@ -1,0 +1,12 @@
+# Use a reserved guest IPv4 address. Only clients on the given subnet are accepted.
+services:
+  rangebook:
+    image: rangebook/web:lan
+    restart: unless-stopped
+    ports: !override
+      - "${RANGEBOOK_LAN_IP:?Set the private IPv4 address}:8787:8080"
+    environment:
+      RANGEBOOK_LAN_IP: "${RANGEBOOK_LAN_IP:?Set the private IPv4 address}"
+      RANGEBOOK_SUBNET: "${RANGEBOOK_SUBNET:?Set the trusted client subnet}"
+  analysis:
+    image: rangebook/analysis:${RANGEBOOK_WORKER_TAG:-local}

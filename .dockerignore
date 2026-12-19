@@ -4,6 +4,8 @@
 !connector/
 connector/*
 !connector/rangebook_connector.py
+!connector/rangebook_sim.py
+!connector/start_windows.cmd
 !web/
 !web/**
 !engine/

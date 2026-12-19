@@ -4,7 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 RANGEBOOK_DATA=/data
 WORKDIR /app
 RUN mkdir -p /data && chown 10001:10001 /data
 COPY server.py monitor.py .
-COPY connector/rangebook_connector.py connector/
+COPY connector/rangebook_connector.py connector/rangebook_sim.py connector/start_windows.cmd connector/
 COPY engine/store.py engine/
 COPY web/ web/
 USER 10001:10001

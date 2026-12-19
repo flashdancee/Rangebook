@@ -2,6 +2,9 @@
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import io
+import ipaddress
+import zipfile
 import os
 from pathlib import Path
 import re
@@ -27,6 +30,24 @@ MAX_STATE = 16 * 1024 * 1024
 CAMERA = os.environ.get("RANGEBOOK_CAMERA_URL","").strip()
 CAMERA_SLOT = BoundedSemaphore(1)
 ANALYSIS = os.environ.get("RANGEBOOK_ANALYSIS")=="1"
+LAN_IP = os.environ.get("RANGEBOOK_LAN_IP","")
+LAN = ipaddress.IPv4Network(os.environ["RANGEBOOK_SUBNET"]) if LAN_IP else None
+if LAN and (not LAN.is_private or not ipaddress.IPv4Address(LAN_IP).is_private):
+    raise ValueError("Use a private address and private network for LAN access.")
+
+
+def windows_bundle():
+    files = BASE / "connector"
+    out = io.BytesIO()
+    with zipfile.ZipFile(out,"w",zipfile.ZIP_DEFLATED) as bundle:
+        for name in ("rangebook_connector.py","rangebook_sim.py"):
+            bundle.write(files/name,name)
+        bundle.writestr("Start Rangebook.cmd",(files/"start_windows.cmd").read_text().replace("\n","\r\n"))
+        bundle.writestr("server.txt",LAN_IP+"\r\n")
+        bundle.writestr("Instructions.txt","Extract all files. Install Python 3.11 or newer. Run Start Rangebook.cmd.\r\n"
+                        "Leave the window open. In GSPro use Open API. Close SQG GSPro Connect.\r\n"
+                        "In the local browser select Live, then GSPro Companion, then Start session.\r\n")
+    return out.getvalue()
 
 def camera_command(url):
     scheme=urlsplit(url).scheme
@@ -106,7 +127,10 @@ class Handler(BaseHTTPRequestHandler):
             self.path="/api/"+match[2]
         host = self.headers.get("Host","")
         origin = self.headers.get("Origin")
-        if (not re.fullmatch(r"(localhost|127\.0\.0\.1)(:\d{1,5})?",host)
+        valid_host=bool(re.fullmatch(r"(localhost|127\.0\.0\.1)(:\d{1,5})?",host))
+        if LAN and not ipaddress.ip_address(self.client_address[0]).is_loopback:
+            valid_host=host==LAN_IP+":8787" and ipaddress.ip_address(self.client_address[0]) in LAN
+        if (not valid_host
                 or origin not in (None,"http://"+host)
                 or self.headers.get("Sec-Fetch-Site") in ("cross-site","same-site")
                 or (write and self.headers.get("X-Rangebook")!="local")):
@@ -129,6 +153,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in STATIC:
             page=STATIC[self.path]
             self.reply(page.read_bytes(),TYPES[page.suffix])
+        elif self.path=="/Rangebook-Windows.zip" and LAN:
+            self.reply(windows_bundle(),"application/zip")
         elif self.path=="/rangebook_connector.py":
             self.reply((BASE / "connector" / "rangebook_connector.py").read_bytes(),"application/octet-stream")
         elif self.path=="/health":

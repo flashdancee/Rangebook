@@ -30,9 +30,25 @@ Profiles are for trusted users of the same installation. Anyone with access can 
 
 The dashboard combines the paper and forest palette of [Links Almanac](concepts/links-almanac.png) with the replay layout of [Night Range](concepts/night-range.png). Choose a shot at the top. For a recording, select one of six frames to seek, or **Review** to correct marker timing. For a shot without video, **Review** opens the shot so you can attach a clip. The line on the illustrated course is a visual cue using launch and direction, with lateral distance when available. It is not a measured flight or a ballistics calculation.
 
+## Windows simulator on a trusted LAN
+
+For an installation using [compose.lan.yaml](compose.lan.yaml), open the guest's HTTP address on port 8787. Choose **Download Windows launcher**. Extract the whole ZIP on the simulator PC, install Python 3.11 or newer if needed, and double-click **Start Rangebook.cmd**. On first run it creates a Python environment in the local application data folder and installs Bleak. Keep the terminal open. Use the browser window it opens at [localhost](http://127.0.0.1:8787/) for webcam access. This uses a local forwarding process and does not require SSH. Close other copies of the connector first.
+
+For GSPro, start **Open API**, close SQG GSPro Connect and any other Square clients, then select **Live → GSPro Companion** in that local window. Confirm the golfer and club, start the session, and wait for Ready and seven seconds of camera buffer. Keep the window visible on a second display or beside GSPro. For practice without GSPro, select **Square practice**. No video is recorded by opening the dashboard.
+
+The LAN URL works directly for review, imports, and access to saved clips. Browsers [require a secure context for camera access](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia), which loopback provides. The link from the launcher to the guest uses plain HTTP. All clients on the chosen subnet can read and edit all profiles. Use only a trusted private network. Do not publish this port to the internet.
+
+To reproduce this deployment, set `RANGEBOOK_LAN_IP` to the guest's stable private IPv4 address and `RANGEBOOK_SUBNET` to the trusted IPv4 CIDR in the untracked `.env` file. Configure the guest firewall to admit TCP 8787 only from that subnet before Docker port translation. This setup was tested with Compose 2.26.1 and its [port override](https://docs.docker.com/reference/compose-file/merge/) support.
+
+```sh
+docker compose -f compose.yaml -f compose.ai.yaml -f compose.lan.yaml up -d --build --wait
+```
+
+The Intel device override below is optional. Reserve the address in DHCP for reliable restarts. If the guest changes address, update `.env`, recreate the web service and download the new launcher or update the extracted `server.txt`. When moving an existing installation, use SQLite backup and verify it before starting the new stack. The source and destination volumes remain independent.
+
 ## Square Home Edition and GSPro Companion
 
-The [standalone connector](connector/rangebook_connector.py) runs on the Bluetooth-equipped PC by the hitting area. Only that PC needs Bluetooth. Rangebook and its CPU worker can run on a separate Docker host. If Docker is remote, first open the SSH tunnel described below on the simulator PC. Both the browser and the connector use the forwarded loopback address.
+The [standalone connector](connector/rangebook_connector.py) runs on the Bluetooth-equipped PC by the hitting area. Only that PC needs Bluetooth. Rangebook and its CPU worker can run on a separate Docker host. The Windows LAN launcher above already runs this connector. If using the default loopback deployment remotely, first open the SSH tunnel described below on the simulator PC. Both the browser and the connector use the forwarded loopback address.
 
 | Choose under Live | Connections |
 | --- | --- |

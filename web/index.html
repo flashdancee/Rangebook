@@ -17,6 +17,7 @@
 <main class="wrap">
   <div id="warning" role="status" hidden></div>
   <div id="saveState" role="status"></div>
+  <div class="lanHelp" id="lanHelp" hidden><span>Playing on Windows? Extract the ZIP and run <b>Start Rangebook.cmd</b> for Square and webcam access. Requires Python 3.11+.</span> <a href="/Rangebook-Windows.zip" download>Download Windows launcher ↓</a></div>
   <section id="home" hidden>
     <div class="line homeHead"><span class="label" id="homeInfo"></span><select id="homePick" aria-label="Choose a shot or swing"></select></div>
     <div class="board">
@@ -243,12 +244,13 @@
         <div class="pair"><label>Club<select id="monitorClub"></select></label>
           <label>Golfer<select id="monitorHand"><option value="RH">Right-handed</option><option value="LH">Left-handed</option></select></label></div>
         <small id="gsHint">Choose Open API in GSPro and close SQG GSPro Connect. Rangebook handles Bluetooth.</small>
-        <details><summary>Set up connector</summary>
+        <details id="connectorSetup"><summary>Set up connector</summary>
           <p>On the PC beside Square, close other Square apps. Install Python 3.11 or newer and <a href="/rangebook_connector.py" download>download the connector</a>. Run these in its folder.</p>
           <code>python -m pip install bleak==2.0.0<br>python rangebook_connector.py</code>
         </details>
       </div>
       <fieldset id="camOptions">
+        <small id="lanLive" hidden>For webcam and Square, <a href="/Rangebook-Windows.zip" download>download the launcher</a>, extract the ZIP and run Start Rangebook.cmd. Use the local window it opens.</small>
         <label>Source<select id="feed"><option value="webcam">Laptop or USB camera</option><option value="network">Network camera</option><option id="noCamera" value="none" hidden>Shot data only</option></select></label>
         <label id="camLine">Camera<select id="webcam"><option value="">Default camera</option></select></label>
         <p id="camHint" hidden></p>
