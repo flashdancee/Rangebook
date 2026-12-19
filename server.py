@@ -1,5 +1,6 @@
 """Rangebook profiles for a trusted household on a loopback Docker port."""
 from contextlib import closing
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import io
@@ -8,6 +9,7 @@ import zipfile
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -36,18 +38,34 @@ if LAN and (not LAN.is_private or not ipaddress.IPv4Address(LAN_IP).is_private):
     raise ValueError("Use a private address and private network for LAN access.")
 
 
+@lru_cache(maxsize=1)
 def windows_bundle():
     files = BASE / "connector"
-    out = io.BytesIO()
-    with zipfile.ZipFile(out,"w",zipfile.ZIP_DEFLATED) as bundle:
+    # The interpreter and wheels are verified at image build time. The only
+    # machine-specific setting is the guest address, known at container startup.
+    out = io.BytesIO((files/"runtime.zip").read_bytes())
+    with zipfile.ZipFile(out,"a",zipfile.ZIP_DEFLATED) as bundle:
         for name in ("rangebook_connector.py","rangebook_sim.py"):
-            bundle.write(files/name,name)
+            bundle.write(files/name,"runtime/"+name)
         bundle.writestr("Start Rangebook.cmd",(files/"start_windows.cmd").read_text().replace("\n","\r\n"))
         bundle.writestr("server.txt",LAN_IP+"\r\n")
-        bundle.writestr("Instructions.txt","Extract all files. Install Python 3.11 or newer. Run Start Rangebook.cmd.\r\n"
-                        "Leave the window open. In GSPro use Open API. Close SQG GSPro Connect.\r\n"
-                        "In the local browser select Live, then GSPro Companion, then Start session.\r\n")
+        bundle.writestr("Instructions.txt",
+            "Rangebook for Windows x64  |  Square Home Edition\r\n\r\n"
+            "1. Extract All and open Start Rangebook.cmd. Everything is included.\r\n"
+            "2. Turn on Square and Bluetooth. Close apps that use Square. Leave GSPro closed.\r\n"
+            "3. In the browser, confirm your golfer and choose Live > Square practice.\r\n"
+            "4. Choose your club, hand, and camera or Shot data only. Click Start session.\r\n"
+            "5. Wait for Ready and, with a camera, at least seven seconds of buffer.\r\n"
+            "6. Keep the browser visible. You can minimize the connector window.\r\n"
+            "7. Stop the session and wait for saves to finish before closing both windows.\r\n\r\n"
+            "Only select GSPro Companion if you want to forward shots to an open game.\r\n")
     return out.getvalue()
+
+def storage_summary(db):
+    disk = shutil.disk_usage(DATA)
+    clips, size = db.execute("SELECT count(*), coalesce(sum(length(media)),0) FROM clips").fetchone()
+    return {"free": disk.free, "total": disk.total, "clips": clips, "videoBytes": size,
+            "low": disk.free <= max(3 * 1024**3, disk.total // 10)}
 
 def camera_command(url):
     scheme=urlsplit(url).scheme
@@ -153,12 +171,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in STATIC:
             page=STATIC[self.path]
             self.reply(page.read_bytes(),TYPES[page.suffix])
-        elif self.path=="/Rangebook-Windows.zip" and LAN:
+        elif self.path=="/Rangebook-Windows.zip" and LAN and (BASE/"connector"/"runtime.zip").is_file():
             self.reply(windows_bundle(),"application/zip")
         elif self.path=="/rangebook_connector.py":
             self.reply((BASE / "connector" / "rangebook_connector.py").read_bytes(),"application/octet-stream")
         elif self.path=="/health":
             self.reply({"ok":True})
+        elif self.path=="/api/storage":
+            with closing(connect()) as db:
+                self.reply(storage_summary(db))
         elif self.path=="/api/engine":
             with closing(connect()) as db:
                 self.reply(store.dashboard(db,ANALYSIS,self.owner))
@@ -360,12 +381,13 @@ class Handler(BaseHTTPRequestHandler):
                     with db:
                         rowid=db.execute("INSERT INTO clips(id,mime,media,owner) VALUES(?,?,zeroblob(?),?)",(cid,mime,size,self.owner)).lastrowid
                         with db.blobopen("clips","media",rowid) as blob:
-                            while size:
-                                chunk=reader.read(min(128*1024,size))
+                            remaining=size
+                            while remaining:
+                                chunk=reader.read(min(128*1024,remaining))
                                 if not chunk:
                                     raise ValueError("Short upload")
                                 blob.write(chunk)
-                                size-=len(chunk)
+                                remaining-=len(chunk)
                     if reader is not self.rfile:
                         reader.close()
                     self.reply({"id":cid,"size":size},status=201)

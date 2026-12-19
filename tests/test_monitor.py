@@ -71,6 +71,17 @@ class Wire(unittest.TestCase):
         s.notify(RAW)
         self.assertEqual(s.outbox[0][0]["delivery"],"offline")
 
+    def test_square_practice_records_once_without_simulator(self):
+        session=link.Session(dict(CONFIG,mode="square"),deque(),[0])
+        session.applied=("7I","LH")
+        with patch.object(session,"send",side_effect=AssertionError("unexpected simulator write")):
+            session.notify(RAW)
+            session.notify(RAW)
+        self.assertEqual(len(session.outbox),1)
+        shot=session.outbox[0][0]
+        self.assertEqual((shot["delivery"],shot["club"],shot["hand"]),("practice","7I","LH"))
+        self.assertEqual(monitor.reading(shot)["speed"],51)
+
 
 class Inbox(unittest.TestCase):
     def setUp(self):

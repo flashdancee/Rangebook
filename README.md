@@ -32,17 +32,30 @@ The dashboard combines the paper and forest palette of [Links Almanac](concepts/
 
 ## Windows simulator on a trusted LAN
 
-For an installation using [compose.lan.yaml](compose.lan.yaml), open the guest's HTTP address on port 8787. Choose **Download Windows launcher**. Extract the whole ZIP on the simulator PC, install Python 3.11 or newer if needed, and double-click **Start Rangebook.cmd**. On first run it creates a Python environment in the local application data folder and installs Bleak. Keep the terminal open. Use the browser window it opens at [localhost](http://127.0.0.1:8787/) for webcam access. This uses a local forwarding process and does not require SSH. Close other copies of the connector first.
+Open the server address on port 8787 directly for profiles, CSV imports, uploaded videos, analysis, the journal and replay. The server can also capture a configured network camera. The browser on a plain HTTP LAN address cannot directly use the PC's webcam. The Windows package connects that computer's Bluetooth radio to Square and opens the app on [localhost](http://127.0.0.1:8787/), which meets [browser camera requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
 
-For GSPro, start **Open API**, close SQG GSPro Connect and any other Square clients, then select **Live → GSPro Companion** in that local window. Confirm the golfer and club, start the session, and wait for Ready and seven seconds of camera buffer. Keep the window visible on a second display or beside GSPro. For practice without GSPro, select **Square practice**. No video is recorded by opening the dashboard.
+### Standalone practice
 
-The LAN URL works directly for review, imports, and access to saved clips. Browsers [require a secure context for camera access](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia), which loopback provides. The link from the launcher to the guest uses plain HTTP. All clients on the chosen subnet can read and edit all profiles. Use only a trusted private network. Do not publish this port to the internet.
+1. On the Windows x64 simulator PC, select **Download for Windows x64** from the dashboard. Choose **Extract All** once. The ZIP includes the Python runtime, Bleak and its Windows dependencies. The simulator PC needs no separate Python installation, package downloads, SSH or GSPro.
+2. Enable Bluetooth, turn on Square and close any other Square clients. Open **Start Rangebook.cmd** in the extracted folder. Minimize the connector window and leave it running. You can bookmark the local address while it's running. Opening the same script a second time reopens the dashboard.
+3. Confirm your golfer and choose **Live**. The Windows connection defaults to **Square practice**. Pick the club, hand and camera, or select **Shot data only**. Press **Start session** and wait for **Ready**. When using a camera, allow seven seconds for the buffer. Keep the tab visible.
+4. Hit one shot. Confirm the readings and, with a camera, check the replay. Stop the session before closing the windows. The server stores the shots and videos. There is no simulator socket in Square practice.
+
+**Optional GSPro mode** — Start GSPro with **Open API** selected, leave SQG GSPro Connect closed and select **Live → GSPro Companion**. This mode also forwards shots to the game.
+
+### Storage and deployment
+
+The dashboard displays free space on the filesystem holding the shared library and the total bytes of recorded videos across profiles. Live shows free space on the same disk. They refresh every minute while visible and after a live save. An alert appears at 10% free or 3 GiB remaining, whichever comes first. Check the Proxmox thin pool separately. The indicator never purges clips.
+
+The link from the PC to the guest uses plain HTTP. All clients on the chosen subnet can read and edit all profiles. Use only a trusted private network. Do not publish this port to the internet.
 
 To reproduce this deployment, set `RANGEBOOK_LAN_IP` to the guest's stable private IPv4 address and `RANGEBOOK_SUBNET` to the trusted IPv4 CIDR in the untracked `.env` file. Configure the guest firewall to admit TCP 8787 only from that subnet before Docker port translation. This setup was tested with Compose 2.26.1 and its [port override](https://docs.docker.com/reference/compose-file/merge/) support.
 
 ```sh
 docker compose -f compose.yaml -f compose.ai.yaml -f compose.lan.yaml up -d --build --wait
 ```
+
+The LAN Compose override enables the Windows download at image build time. The [builder](connector/build_windows.py) verifies the [pinned downloads](connector/windows.lock) before combining the [embedded interpreter](https://docs.python.org/3.14/using/windows.html#the-embeddable-package) with Windows x64 wheels. The web service adds the configured LAN address and Rangebook scripts to the ZIP. Local-only builds skip these downloads.
 
 The Intel device override below is optional. Reserve the address in DHCP for reliable restarts. If the guest changes address, update `.env`, recreate the web service and download the new launcher or update the extracted `server.txt`. When moving an existing installation, use SQLite backup and verify it before starting the new stack. The source and destination volumes remain independent.
 
@@ -56,7 +69,9 @@ The [standalone connector](connector/rangebook_connector.py) runs on the Bluetoo
 | Square practice | Square HE over BLE to Rangebook |
 | GSPro Companion | One Square BLE connection, local journal and GSPro Open Connect v1 over TCP |
 
-### First session
+### Manual connector setup for other installations
+
+Skip this section when using the Windows package.
 
 1. Power up Square. Close Square Golf, SQG GSPro Connect, the previous simulator bridge and any other app controlling the device. Companion acts as the Open Connect client itself. You still need a working GSPro installation and entitlement to play. For Companion, start GSPro, sign in and select **Open API**. See [Square's vendor workflow](https://squaregolf.com/pages/software-3ps-gspro) for the standard alternative with SQG.
 2. Select **Live → Square practice** or **GSPro Companion → Set up connector**. Download the Python file from Rangebook or use the copy in this repository. With Python 3.11+ installed, run these commands in its folder. On Windows, `py` can replace `python`. On Linux, use a virtual environment.
@@ -69,7 +84,7 @@ python rangebook_connector.py
 3. Keep the connector terminal open. It waits for Rangebook to start a session before scanning. The defaults are Rangebook on 127.0.0.1 port 8787 and GSPro on 127.0.0.1 port 921. Optional flags are `--address` for a specific Square Bluetooth device, `--port` for the Rangebook end of the tunnel and `--gspro-port` for a different local GSPro endpoint.
 4. Check the golfer, club, handedness and camera view. Choose the webcam, network camera or **Shot data only**. Press **Start session**. Let the buffer fill for seven seconds. Check Square shows **Ready** and, in Companion, wait for GSPro to respond. Recognized GSPro club and handedness messages update the device. Check the selection before hitting, especially after changing clubs or switching players. Supported clubs are driver, 3/5/7 wood, 4–9 iron, pitching/sand/lob wedge and putter. For unsupported selections, set a supported club manually.
 5. Hit one shot and wait for Ready again. With a camera, the shot triggers a recording after the follow-through. The microphone trigger is disabled in monitor mode. A short replay appears after saving, with a skeleton and estimated tempo when available. **Back to camera** dismisses just the replay. The launch values also appear in the journal. Without video you can still log shots and attach footage later.
-6. Keep Rangebook visible, preferably on a second display beside GSPro. Hiding its tab stops capture and ends the control session. Closing Live releases the monitor. If browser polling stops, the server expires the session after 12 seconds. Stop the connector with Ctrl+C when finished.
+6. Keep Rangebook visible. If playing GSPro, a second display works well. Hiding its tab stops capture and ends the control session. Closing Live releases the monitor. If browser polling stops, the server expires the session after 12 seconds. Stop the connector with Ctrl+C when finished.
 
 ### Data and validation
 

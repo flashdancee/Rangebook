@@ -26,6 +26,12 @@ class LocalView(BaseHTTPRequestHandler):
                 or (self.command == "POST" and self.headers.get("X-Rangebook") != "local")):
             self.send_error(403)
             return
+        if self.path == "/_rangebook_pc" and self.command == "GET":
+            self.send_response(204)
+            self.send_header("X-Rangebook-PC", self.server.target)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         try:
             length = int(self.headers.get("Content-Length", 0))
             if not 0 <= length <= 256 * 1024 * 1024:
@@ -52,8 +58,10 @@ class LocalView(BaseHTTPRequestHandler):
             response = upstream.getresponse()
             self.send_response(response.status)
             for key, value in response.getheaders():
-                if key.lower() not in ("server", "date", "connection", "transfer-encoding"):
+                if key.lower() not in ("server", "date", "connection", "transfer-encoding", "x-rangebook-simulator"):
                     self.send_header(key, value)
+            if self.server.square:
+                self.send_header("X-Rangebook-Simulator", "square")
             self.end_headers()
             sent = True
             while block := response.read1(131072):
@@ -67,6 +75,18 @@ class LocalView(BaseHTTPRequestHandler):
     do_POST = do_GET = forward
 
 
+def already_running(port, target):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        connection.request("GET", "/_rangebook_pc")
+        response = connection.getresponse()
+        return response.status == 204 and response.getheader("X-Rangebook-PC") == str(target)
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        connection.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", help="Private IPv4 address of the Docker guest")
@@ -76,11 +96,26 @@ def main():
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--camera-only", action="store_true")
     args = parser.parse_args()
-    target = ipaddress.IPv4Address(args.server or Path(__file__).with_name("server.txt").read_text().strip())
+    config = Path(__file__).resolve().with_name("server.txt")
+    if not config.exists():
+        config = config.parent.parent / "server.txt"
+    target = ipaddress.IPv4Address(args.server or config.read_text().strip())
     if not any(target in ipaddress.ip_network(n) for n in ("192.168.0.0/16","10.0.0.0/8","172.16.0.0/12")):
         parser.error("Use the private IPv4 address of the Rangebook guest.")
-    with Window(("127.0.0.1", args.port), LocalView) as httpd:
+    if not args.camera_only:
+        import bleak
+        import rangebook_connector
+    try:
+        listener = Window(("127.0.0.1", args.port), LocalView)
+    except OSError:
+        if already_running(args.port, target):
+            if not args.no_browser:
+                webbrowser.open(f"http://127.0.0.1:{args.port}/")
+            return
+        parser.error(f"Another app is using port {args.port}. Close it and try again.")
+    with listener as httpd:
         httpd.target = str(target)
+        httpd.square = not args.camera_only
         args.port = httpd.server_port
         url = f"http://127.0.0.1:{args.port}/"
         print(f"Rangebook at {url} via {target}. Leave this window open. Ctrl+C to stop.", flush=True)
@@ -91,8 +126,6 @@ def main():
             if args.camera_only:
                 threading.Event().wait()
             else:
-                import bleak
-                import rangebook_connector
                 asyncio.run(rangebook_connector.run(args))
         except KeyboardInterrupt:
             pass

@@ -1,4 +1,5 @@
 import io
+from email.message import Message
 import json
 from pathlib import Path
 import sqlite3
@@ -53,6 +54,22 @@ class Profiles(unittest.TestCase):
     def create(self):
         status,data=self.request('/api/p/1/profile',dict(action='create',name='Other',hand='LH'))
         self.assertEqual((status,data['id']),(200,2))
+
+    def test_uploaded_size_matches_stored_clip(self):
+        h=self.handler
+        h.path='/api/p/1/clips'
+        payload=b'x'*(130*1024)
+        h.rfile=io.BytesIO(payload)
+        headers=Message()
+        for name,value in h.headers.items():
+            headers[name]=value
+        headers['Content-Length']=str(len(payload))
+        headers['Content-Type']='video/webm'
+        h.headers=headers
+        h.do_POST()
+        status,result=self.response
+        self.assertEqual((status,result["size"]),(201,len(payload)))
+        self.assertEqual(self.request('/api/storage')[1]['videoBytes'],len(payload)+1)
 
     def test_upgrade_and_edit(self):
         self.create()

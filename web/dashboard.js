@@ -33,6 +33,29 @@ const Dashboard=(()=>{
   const film=$('homeFilm');
   const set=(id,v)=>$(id).textContent=v;
   const number=(v,d=1)=>Number.isFinite(v)?fmt(v,d):'—';
+  let refreshing=false;
+  async function storage(){
+    if(refreshing||document.hidden)return;
+    refreshing=true;
+    try{
+      const response=await fetch('/api/storage',{signal:AbortSignal.timeout(4500)});
+      if(!response.ok)throw Error();
+      const d=await response.json();
+      const gib=n=>fmt(n/2**30)+' GiB';
+      const free=(d.low?'Low space · ':'')+gib(d.free)+' free';
+      set('diskText',free+' of '+gib(d.total));
+      set('diskClips',d.clips+(d.clips===1?' clip':' clips')+' · '+(d.videoBytes<2**30?fmt(d.videoBytes/2**20,0)+' MiB':gib(d.videoBytes))+' across all golfers');
+      set('liveSpace',free+(d.low?' · Check storage before recording more video.':' on server'));
+      $('diskBar').value=100*(1-d.free/d.total);
+      for(const id of ['diskStatus','liveSpace'])$(id).classList.toggle('lowSpace',d.low);
+      show('diskBar',true);
+    }catch{
+      set('diskText','Storage check unavailable');set('liveSpace','Storage check unavailable');
+      set('diskClips','');show('diskBar',false);
+    }finally{
+      show('diskStatus',true);show('liveSpace',true);refreshing=false;
+    }
+  }
   function stop(){
     generation++;
     for(const v of [film,thumb]){
@@ -42,6 +65,12 @@ const Dashboard=(()=>{
     $('homeBones').width=1;
   }
   function setup(){
+    if(library.simulator){
+      $('monitorMode').value='square';
+      show('connectorSetup',false);
+    }
+    setInterval(storage,60000);
+    document.addEventListener('visibilitychange',storage);
     show('golferBtn',true);show('homeTab',true);
     set('golferBtn',library.golfer.name+' ▾');
     $('golferBtn').title='Switch or create a golfer';
@@ -91,6 +120,7 @@ const Dashboard=(()=>{
     }
   }
   function render(){
+    storage();
     rows=[];
     for(const group of [...tests,rounds]){
       if(!group)continue;
@@ -215,5 +245,5 @@ const Dashboard=(()=>{
     };
     v.src=film.src;
   }
-  return {setup,stop,render};
+  return {setup,stop,render,storage};
 })();

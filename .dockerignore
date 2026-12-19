@@ -6,6 +6,8 @@ connector/*
 !connector/rangebook_connector.py
 !connector/rangebook_sim.py
 !connector/start_windows.cmd
+!connector/build_windows.py
+!connector/windows.lock
 !web/
 !web/**
 !engine/

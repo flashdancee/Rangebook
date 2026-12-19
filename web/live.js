@@ -36,9 +36,9 @@
     $('begin').textContent=meter?'Start session':'Start camera';
     $('camHint').textContent=library.camera?'Video only · server camera · up to 20 fps':'Set RANGEBOOK_CAMERA_URL in the Docker .env file and restart the app. Use RTSP or HTTP MJPEG.';
     $('begin').disabled=(net&&!library.camera)||(lan&&!net&&cam);
-    if(lan&&!net&&cam){note('Open the Windows launcher to use a webcam.');return;}
+    if(lan&&!net&&cam){note('Use the browser window opened by Start Rangebook for webcam access.');return;}
     if(meter){
-      note(cam?'Each shot saves a clip. Keep this window visible next to GSPro.':'Save launch readings without video. Keep this window visible.');
+      note(cam?'Each shot saves a clip. Keep this window visible.':'Save launch readings without video. Keep this window visible.');
       return;
     }
     note(library.local?'Clips in this portable view last until reload. Use Docker to keep them.':'A short buffer runs while the camera is on. Only the swings you save go to the local library.');
@@ -224,7 +224,7 @@
       }
       if(mode==='swings')renderGallery();
     }catch(e){note(e.message);if(!windows.length)stop(e.message);}
-    finally{saving=false;}
+    finally{saving=false;if(!library.local)Dashboard.storage();}
   }
   $('liveBtn').onclick=()=>{
     video.pause();$('homeFilm').pause();latest=null;show('reviewLive',false);
@@ -232,6 +232,7 @@
     else if(mode==='test'&&current!==sample)$('liveClub').value=current.club;
     if(!library.local)MonitorFeed.prepare();
     box.showModal();configure();devices();
+    if(!library.local)Dashboard.storage();
   };
   $('monitorMode').onchange=configure;
   $('feed').onchange=configure;

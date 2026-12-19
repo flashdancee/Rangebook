@@ -325,7 +325,9 @@ async def run(args):
                         tasks.append(asyncio.create_task(current.companion(args.gspro_port)))
                 if config:
                     current.update(config)
-                    label = f"{current.square} · {current.club} {current.hand} · GSPro {current.gs}"
+                    label = f"{current.square} · {current.club} {current.hand}"
+                    if config["mode"] == "gspro":
+                        label += f" · GSPro {current.gs}"
             except (OSError, http.client.HTTPException, ValueError):
                 label = "Rangebook unavailable · retrying"
                 if current and time.monotonic()-last_contact > 6:

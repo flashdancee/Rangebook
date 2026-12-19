@@ -259,6 +259,12 @@ fieldset{padding:0;margin:0;border:0;min-width:0}
 /* The links */
 .lanHelp{margin-top:14px;display:flex;gap:12px;align-items:center;justify-content:space-between;background:#e8eddc;border-radius:6px;padding:11px 16px;font-size:13px;flex-wrap:wrap}
 .lanHelp a,#lanLive a{font-weight:650;color:var(--teal)}
+.diskStatus{margin:18px 0 0;display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--muted)}
+#diskBar{height:8px;width:128px;accent-color:var(--teal)}
+#diskClips{margin-left:auto}
+.lowSpace,#liveSpace.lowSpace,.lowSpace .label{color:#934118;font-weight:650}
+.lowSpace #diskBar{accent-color:#ad4b18}
+@media(max-width:640px){#diskClips{margin-left:0}.diskStatus{column-gap:10px}}
 :root{--ink:#103a29;--teal:#196142;--light:#f7f2e5;--muted:#526756;--line:#c7cbb4;--lime:#ece68b;--paper:#fffbee;--rust:#bb482c}
 body{background:radial-gradient(#9377330b .65px,transparent .8px) 0 0/4px 4px,var(--light)}
 header{background:#fbf6e9;border-bottom:2px solid var(--ink)}

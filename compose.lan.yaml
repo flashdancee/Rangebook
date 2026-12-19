@@ -1,6 +1,9 @@
 # Use a reserved guest IPv4 address. Only clients on the given subnet are accepted.
 services:
   rangebook:
+    build:
+      args:
+        RANGEBOOK_WINDOWS: "1"
     image: rangebook/web:lan
     restart: unless-stopped
     ports: !override

@@ -31,6 +31,7 @@ const MonitorFeed=(()=>{
     for(const id of ['monitorSetup','liveReadout','noCamera'])show(id,on);
     for(const id of ['manualClub','keep'])show(id,!on);
     show('gsHint',modeField.value==='gspro');
+    show('squareHint',modeField.value==='square');
     if(!on&&!camera())$('feed').value='webcam';
     show('launchCard',!camera());show('idle',camera());
     $('bayTitle').textContent=name(club.value);

@@ -6,7 +6,7 @@ const library=(()=>{
   let id=local?1:Number(sessionStorage.getItem('rangebook-golfer')||localStorage.getItem('rangebook-golfer')||1);
   let profiles=[];
   const api=path=>'/api/p/'+id+'/'+path;
-  let camera=false;
+  let camera=false,simulator=false;
   let rev=0,queue=Promise.resolve(),dirty=0,blocked=false;
   const key='rangebook-tests-1';
   const status=msg=>document.getElementById('saveState').textContent=msg;
@@ -15,6 +15,7 @@ const library=(()=>{
     let res=await fetch(api('library'));
     if(res.status===404&&id!==1){id=1;res=await fetch(api('library'));}
     if(!res.ok)throw Error('Cannot read the local library. Reload the app.');
+    simulator=res.headers.get('X-Rangebook-Simulator')==='square';
     const data=await res.json();
     profiles=data.profiles;camera=!!data.camera;rev=data.rev;return data.state;
   }
@@ -56,7 +57,7 @@ const library=(()=>{
     clipStore.set(shot,{file:{size:meta.size,arrayBuffer:async()=>(await fetch(url)).arrayBuffer()},url,marks:meta.marks,note:''});
   }
   window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true;}});
-  return {local,open,save,upload,restore,api,whenSaved:()=>queue,get camera(){return camera;},
+  return {local,open,save,upload,restore,api,whenSaved:()=>queue,get camera(){return camera;},get simulator(){return simulator;},
     get profiles(){return profiles;},get golfer(){return profiles.find(g=>g.id===id);},
     get unsaved(){return dirty||blocked;}};
 })();

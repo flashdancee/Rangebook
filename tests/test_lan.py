@@ -1,5 +1,8 @@
 import io
 import ipaddress
+from pathlib import Path
+import sqlite3
+import tempfile
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -39,10 +42,41 @@ class LanTest(unittest.TestCase):
         self.assertFalse(self.h.allowed(True))
 
     def test_simulator_download_is_self_contained(self):
-        with zipfile.ZipFile(io.BytesIO(server.windows_bundle())) as package:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / "connector"
+            folder.mkdir()
+            for name in ("rangebook_sim.py","rangebook_connector.py","start_windows.cmd"):
+                (folder/name).write_bytes((server.BASE/"connector"/name).read_bytes())
+            with zipfile.ZipFile(folder/"runtime.zip","w") as runtime:
+                runtime.writestr("runtime/python.exe",b"mock interpreter")
+                runtime.writestr("runtime/bleak/__init__.py",b"")
+            with patch.object(server,"BASE",root):
+                data = server.windows_bundle.__wrapped__()
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
             self.assertIsNone(package.testzip())
             self.assertEqual(package.read("server.txt").strip(), b"10.1.2.3")
-            self.assertEqual(set(package.namelist()),{"rangebook_sim.py","rangebook_connector.py",
-                                                   "Instructions.txt","Start Rangebook.cmd","server.txt"})
-            for name in ("rangebook_sim.py","rangebook_connector.py"):
+            self.assertIn("runtime/python.exe",package.namelist())
+            self.assertIn("runtime/bleak/__init__.py",package.namelist())
+            cmd = package.read("Start Rangebook.cmd").decode()
+            self.assertIn(r"runtime\python.exe",cmd)
+            self.assertNotIn("pip install",cmd)
+            self.assertIn("Square practice",package.read("Instructions.txt").decode())
+            for name in ("runtime/rangebook_sim.py","runtime/rangebook_connector.py"):
                 compile(package.read(name),name,"exec")
+
+    def test_shared_library_storage_and_alert(self):
+        db=sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE clips(owner INTEGER, media BLOB)")
+        disk = server.shutil.disk_usage(server.BASE)
+        with patch("server.shutil.disk_usage",return_value=disk._replace(total=32<<30, free=24<<30)) as usage:
+            empty=server.storage_summary(db)
+            self.assertFalse(empty["low"])
+            self.assertEqual(empty["videoBytes"],0)
+            db.execute("INSERT INTO clips VALUES(1,zeroblob(123)),(2,zeroblob(456))")
+            for total, free in ((32,3),(100,9),(12,2)):
+                usage.return_value=disk._replace(total=total<<30,free=free<<30)
+                stats=server.storage_summary(db)
+                self.assertTrue(stats["low"])
+                self.assertEqual((stats["clips"],stats["videoBytes"]),(2,579))
