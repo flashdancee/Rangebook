@@ -30,6 +30,10 @@ Profiles are for trusted users of the same installation. Anyone with access can 
 
 The dashboard combines the paper and forest palette of [Links Almanac](concepts/links-almanac.png) with the replay layout of [Night Range](concepts/night-range.png). Choose a shot at the top. For a recording, select one of six frames to seek, or **Review** to correct marker timing. For a shot without video, **Review** opens the shot so you can attach a clip. The line on the illustrated course is a visual cue using launch and direction, with lateral distance when available. It is not a measured flight or a ballistics calculation.
 
+## Android camera
+
+The optional [native Android app](android/README.md) uses Camera2, a rolling video buffer and direct Square Home Bluetooth. Choose a golfer and a lens, then check the measured frame rate on the viewfinder. It offers 120 or 240 fps when the selected camera reports compatible high-speed modes. Use **Live → Android camera** in the HTTPS web app to install a published APK or see a framing preview. A volume button also saves a swing without a launch monitor.
+
 ## Direct webcam and Square capture over HTTPS
 
 On a Windows PC with Bluetooth, open the trusted HTTPS site in desktop Chrome. Choose **Live → Square · Browser Bluetooth**, confirm your golfer, hand and club, and select a camera or **Shot data only**. Turn on the Square Home Edition and close other software connected to it. Click **Connect Square**, pick the monitor in Chrome and grant camera access if prompted. Wait for **Ready** and seven seconds of video buffer before swinging. Keep the tab visible. If the connection drops, click **Connect Square** again. **Camera only** also works without a monitor.

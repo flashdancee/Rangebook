@@ -36,7 +36,11 @@ async function boot(){
   show('roundTab',!!rounds);
   if(rounds)showRounds();
   if(library.local){if(!rounds)switchMode('test');}
-  else {Dashboard.setup();switchMode('home');}
+  else {
+    Dashboard.setup();
+    switchMode(sessionStorage.getItem('open-phone-swings')?'swings':'home');
+    sessionStorage.removeItem('open-phone-swings');
+  }
 }
 function showRounds(){
   const courses=values(rounds.shots,Rounds.roundId);
@@ -226,6 +230,10 @@ function selectShot(s,scroll=false){
   $('pick').disabled=!s;
   if(s&&!history&&current.videoOnly)$('detail').textContent=[current.club,current.cue,s.savedAt].filter(Boolean).join(' · ');
   if(s?.monitor)$('detail').textContent=MonitorFeed.describe(s.monitor);
+  const fps=s?.clip?.fps;
+  if(fps)$('detail').textContent+=' · '+fmt(fps,1)+' fps';
+  $('prev').textContent=fps?'−1 frame':'−10 ms';
+  $('next').textContent=fps?'+1 frame':'+10 ms';
   $('jump').disabled=!s;
   if(s?.timing)$('detail').textContent+=' · Saved tempo '+fmt(s.timing.ratio,2)+'∶1';
   showPlayer(clipStore.get(s));
@@ -356,8 +364,9 @@ video.ontimeupdate=()=>$('clock').textContent=fmt(video.currentTime,3)+' s';
 video.onloadedmetadata=()=>video.playbackRate=+$('speed').value;
 $('speed').onchange=()=>video.playbackRate=+$('speed').value;
 function seek(time){video.pause();if(Number.isFinite(video.duration))video.currentTime=Math.min(video.duration,Math.max(0,time));}
-$('prev').onclick=()=>seek(video.currentTime-.01);
-$('next').onclick=()=>seek(video.currentTime+.01);
+const frameStep=()=>selected?.clip?.fps?1/selected.clip.fps:.01;
+$('prev').onclick=()=>seek(video.currentTime-frameStep());
+$('next').onclick=()=>seek(video.currentTime+frameStep());
 document.querySelectorAll('[data-mark]').forEach(b=>b.onclick=()=>{
   if(video.readyState<1)return;
   video.pause();activeClip.marks[+b.dataset.mark]=video.currentTime;if(selected.clip){

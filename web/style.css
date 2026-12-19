@@ -452,3 +452,8 @@ h2{font-size:25px}
 #deviceCode{display:block;text-align:center;letter-spacing:.1em;font-size:26px;font-weight:650;margin:12px 0}
 #accountError{color:var(--rust)}
 #accountError:empty{margin:0}
+
+#phoneFrame{display:grid;place-items:center;height:min(42vh,360px);aspect-ratio:auto;color:#fcf7eb;background:#103a29}
+#phoneFrame img{height:100%;width:100%;object-fit:contain}
+#apk{text-decoration:none;border-radius:9px;font-size:14px;font-weight:600}
+#androidLive{justify-self:start;font-size:12px}

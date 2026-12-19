@@ -1,4 +1,10 @@
 private/
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+*.idsig
 # Local agent sign-ins, secrets, and personal Compose settings
 .codex/
 .claude/

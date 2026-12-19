@@ -1,0 +1,533 @@
+package com.rangebook.camera;
+
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.hardware.camera2.CameraManager;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.time.OffsetDateTime;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+public final class MainActivity extends Activity implements Capture.Events, Square.Events, TextureView.SurfaceTextureListener {
+    private static final int INK=0xff103a29, PAPER=0xfffaf7ee, GREEN=0xffd6f879, MUTED=0xff557266;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final HandlerThread cameraThread=new HandlerThread("camera");
+    private Handler camera;
+    private static final ExecutorService files=Executors.newSingleThreadExecutor();
+    private static final ExecutorService uploads=Executors.newSingleThreadExecutor();
+    private final ExecutorService network=Executors.newSingleThreadExecutor();
+    private final ExecutorService frames=Executors.newSingleThreadExecutor();
+    private SharedPreferences prefs;
+    private volatile String host;
+    private File folder;
+    private boolean foreground,previewBusy,ready,askingNearby;
+    private int physical=-1,version,lookup,clipCount;
+    private String session;
+    private final ArrayList<JSONObject> golfers=new ArrayList<>();
+    private List<Capture.Mode> modes=new ArrayList<>();
+    private Capture.Mode mode;
+    private Capture active;
+    private Square square;
+    private OrientationEventListener orientation;
+    private TextureView texture;
+    private FrameLayout stage;
+    private ScrollView tools;
+    private LinearLayout body;
+    private Button start,save,connect,profile,format,view,club,settings,update;
+    private CheckBox share;
+    private TextView rate,info,sync,ble,empty;
+    private int golferIndex,clubIndex,viewIndex;
+    private final String[] views={"Down the line","Face on","Other"};
+    private final String[] clubs={"Driver","3 wood","5 wood","7 wood","4 iron","5 iron","6 iron","7 iron","8 iron","9 iron","Pitching wedge","Sand wedge","Lob wedge","Putter"};
+
+    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private LinearLayout line(boolean horizontal){
+        LinearLayout row=new LinearLayout(this);
+        row.setOrientation(horizontal?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        return row;
+    }
+    private TextView text(String label,int size,int color){
+        TextView item=new TextView(this);
+        item.setText(label);
+        item.setTextSize(size);
+        item.setTextColor(color);
+        item.setPadding(dp(4),dp(3),dp(4),dp(3));
+        return item;
+    }
+    private Button button(String title,int color,Runnable action){
+        Button b=new Button(this);
+        b.setAllCaps(false);
+        b.setTextSize(14);
+        b.setTypeface(Typeface.create("sans-serif-medium",0));
+        b.setText(title);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setPadding(dp(7),dp(3),dp(7),dp(3));
+        b.setTextColor(color==INK?PAPER:INK);
+        GradientDrawable bg=new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(12));
+        if(color==Color.WHITE)bg.setStroke(dp(1),0xffdae1d6);
+        b.setBackground(bg);
+        b.setOnClickListener(v->action.run());
+        return b;
+    }
+    private void add(LinearLayout parent,View v,float weight,int height){
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(weight>0?0:-1,height<0?height:dp(height),weight);
+        p.setMargins(dp(3),dp(3),dp(3),dp(3));
+        parent.addView(v,p);
+    }
+    private void pair(LinearLayout parent,View a,View b){
+        LinearLayout l=line(true);
+        add(l,a,1,48);
+        add(l,b,1,48);
+        parent.addView(l);
+    }
+    private void layout(){
+        LinearLayout root=line(false);
+        root.setBackgroundColor(PAPER);
+        root.setOnApplyWindowInsetsListener((v,insets)->{
+            Insets pad=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            root.setPadding(pad.left,pad.top,pad.right,pad.bottom);
+            return insets;
+        });
+        LinearLayout header=line(true);
+        header.setPadding(dp(12),0,dp(12),0);
+        ImageView icon=new ImageView(this);
+        icon.setImageResource(R.drawable.flag);
+        header.addView(icon,dp(36),dp(36));
+        TextView brand=text("Rangebook",22,INK);
+        brand.setTypeface(Typeface.DEFAULT_BOLD);
+        brand.setLetterSpacing(-.04f);
+        add(header,brand,1,-2);
+        update=button("Update",GREEN,()->browse("/Rangebook.apk"));
+        update.setVisibility(View.GONE);
+        header.addView(update,dp(72),dp(40));
+        settings=button("Studio",PAPER,this::configure);
+        header.addView(settings,dp(74),dp(44));
+        root.addView(header,-1,dp(53));
+        body=line(false);
+        root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        stage=new FrameLayout(this);
+        stage.setBackgroundColor(0xff0b251e);
+        texture=new TextureView(this);
+        texture.setSurfaceTextureListener(this);
+        stage.addView(texture);
+        empty=text("Set the phone on a stable surface.\nLeave space above the club and below the ball.",15,PAPER);
+        empty.setGravity(Gravity.CENTER);
+        stage.addView(empty,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
+        rate=text("CAMERA OFF",13,GREEN);
+        rate.setBackgroundColor(0xb510332a);
+        rate.setPadding(dp(13),dp(8),dp(13),dp(8));
+        stage.addView(rate,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START));
+        stage.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
+        tools=new ScrollView(this);
+        LinearLayout panel=line(false);
+        panel.setPadding(dp(12),dp(6),dp(12),dp(6));
+        tools.addView(panel);
+        profile=button("Choose golfer",Color.WHITE,this::selectGolfer);
+        club=button(clubs[clubIndex]+"  ▾",Color.WHITE,()->choose("Club",clubs,clubIndex,i->{
+            clubIndex=i;club.setText(clubs[i]+"  ▾");prefs.edit().putInt("club",i).apply();
+        }));
+        view=button(views[viewIndex]+"  ▾",Color.WHITE,()->choose("Camera angle",views,viewIndex,i->{
+            viewIndex=i;view.setText(views[i]+"  ▾");prefs.edit().putInt("angle",i).apply();
+        }));
+        format=button("Lens & frame rate  ▾",Color.WHITE,this::selectCamera);
+        pair(panel,profile,club);
+        pair(panel,view,format);
+        start=button("Start camera",INK,this::toggle);
+        connect=button("Connect Square",Color.WHITE,this::connectSquare);
+        pair(panel,start,connect);
+        ble=text("Use a volume key to save, or connect Square for auto capture.",12,MUTED);
+        panel.addView(ble);
+        save=button("Save swing",GREEN,()->shot(null,clubIndex,left()));
+        save.setTextSize(17);
+        add(panel,save,0,50);
+        share=new CheckBox(this);
+        share.setText("Share preview on this Rangebook network");
+        share.setTextSize(13);
+        share.setTextColor(INK);
+        share.setOnCheckedChangeListener((b,on)->{
+            main.removeCallbacks(viewfinder);
+            if(on)main.post(viewfinder);
+        });
+        panel.addView(share,-1,dp(42));
+        info=text("Start the camera and wait for Ready.",13,INK);
+        panel.addView(info);
+        sync=text("",12,MUTED);
+        sync.setOnClickListener(v->refresh());
+        sync.setPadding(dp(4),dp(7),dp(4),dp(8));
+        panel.addView(sync);
+        body.addView(stage);
+        body.addView(tools);
+        resize();
+        setContentView(root);
+        controls();
+    }
+
+    private void resize(){
+        boolean wide=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
+        body.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        stage.setLayoutParams(new LinearLayout.LayoutParams(wide?0:-1,wide?-1:0,1));
+        int height=Math.min(365,(int)(getResources().getConfiguration().screenHeightDp*.54f));
+        tools.setLayoutParams(new LinearLayout.LayoutParams(wide?dp(Math.min(363,getResources().getConfiguration().screenWidthDp/2)):-1,wide?-1:dp(height)));
+        stage.post(this::fit);
+    }
+    @Override public void onConfigurationChanged(Configuration configuration){
+        super.onConfigurationChanged(configuration);
+        resize();
+    }
+    private void fit(){
+        if(mode==null||stage.getWidth()<1||stage.getHeight()<1)return;
+        int rotation=getDisplay().getRotation()*90;
+        boolean swap=(mode.sensor-rotation)%180!=0;
+        int w=swap?mode.size.getHeight():mode.size.getWidth();
+        int h=swap?mode.size.getWidth():mode.size.getHeight();
+        float scale=Math.min(stage.getWidth()/(float)w,stage.getHeight()/(float)h);
+        int width=Math.round(w*scale),height=Math.round(h*scale);
+        texture.setLayoutParams(new FrameLayout.LayoutParams(width,height,Gravity.CENTER));
+        // TextureView applies the sensor transform, but the display rotation is ours.
+        Matrix matrix=new Matrix();
+        if(rotation%180!=0)matrix.setScale(height/(float)width,width/(float)height,width/2f,height/2f);
+        matrix.postRotate(-rotation,width/2f,height/2f);
+        texture.setTransform(matrix);
+    }
+    public void onSurfaceTextureAvailable(SurfaceTexture s,int w,int h){fit();}
+    public void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h){}
+    public void onSurfaceTextureUpdated(SurfaceTexture s){}
+    public boolean onSurfaceTextureDestroyed(SurfaceTexture s){stop();return true;}
+
+    @Override public void onCreate(Bundle b){
+        super.onCreate(b);
+        prefs=getSharedPreferences("studio",MODE_PRIVATE);
+        host=prefs.getString("host",Defaults.URL);
+        folder=new File(getFilesDir(),"swings");
+        folder.mkdirs();
+        clubIndex=prefs.getInt("club",0);
+        viewIndex=prefs.getInt("angle",0);
+        cameraThread.start();
+        camera=new Handler(cameraThread.getLooper());
+        orientation=new OrientationEventListener(this){
+            public void onOrientationChanged(int angle){
+                if(angle==ORIENTATION_UNKNOWN)return;
+                int nearest=((angle+45)/90*90)%360;
+                if(Math.abs((angle-nearest+540)%360-180)<32)physical=nearest;
+            }
+        };
+        layout();
+        restore();
+        if(host.isEmpty())configure();
+    }
+    public void onResume(){
+        super.onResume();
+        foreground=true;
+        orientation.enable();
+        if(!host.isEmpty())refresh();
+    }
+    public void onPause(){
+        foreground=false;
+        orientation.disable();
+        if(!askingNearby)stop();
+        super.onPause();
+    }
+    public void onStop(){
+        stop();
+        super.onStop();
+    }
+    public boolean onKeyDown(int key,KeyEvent event){
+        if(active!=null && owner()>0 && (key==KeyEvent.KEYCODE_VOLUME_UP||key==KeyEvent.KEYCODE_VOLUME_DOWN)){
+            if(event.getRepeatCount()==0 && ready)shot(null,clubIndex,left());
+            return true;
+        }
+        return super.onKeyDown(key,event);
+    }
+    public void onDestroy(){
+        main.removeCallbacksAndMessages(null);
+        cameraThread.quitSafely();
+        network.shutdown();
+        frames.shutdown();
+        super.onDestroy();
+    }
+
+    private void configure(){
+        EditText url=new EditText(this);
+        url.setHint("https://your-server");
+        url.setText(host);
+        url.setSingleLine();
+        url.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        LinearLayout form=line(false);
+        form.setPadding(dp(20),dp(8),dp(20),0);
+        form.addView(text("Rangebook HTTPS address",14,MUTED));
+        form.addView(url);
+        form.addView(text("Build "+Defaults.BUILD+"   ·   "+Studio.pending(folder).length+" queued\nClips go to the selected golfer. Starting another app stops the camera.",13,MUTED));
+        if(version>Defaults.BUILD)add(form,button("Download update · "+version,GREEN,()->browse("/Rangebook.apk")),0,48);
+        new AlertDialog.Builder(this).setTitle("Your studio").setView(form)
+            .setPositiveButton("Connect",(d,i)->{
+                try{
+                    String selected=Studio.origin(url.getText().toString());
+                    if(!selected.equals(host)){
+                        stop();
+                        host=selected;
+                        golfers.clear();
+                        prefs.edit().putString("host",host).remove("roster").remove("profile").apply();
+                        version=0;
+                        update.setVisibility(View.GONE);
+                        controls();
+                    }
+                    refresh();
+                }catch(Exception e){message("Enter an HTTPS server address without a path.");}
+            }).setNegativeButton("Cancel",null).setNeutralButton("Open web app",(d,i)->browse("/")).show();
+    }
+    private void browse(String path){
+        if(host.isEmpty())return;
+        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(host+path)));}
+        catch(ActivityNotFoundException e){message("Open the Rangebook website in your browser.");}
+    }
+    private void restore(){
+        try{
+            JSONArray array=new JSONArray(prefs.getString("roster","[]"));
+            int previous=prefs.getInt("profile",-1);
+            golfers.clear();
+            golferIndex=0;
+            for(int i=0;i<array.length();i++){
+                JSONObject obj=array.getJSONObject(i);
+                golfers.add(obj);
+                if(obj.getInt("id")==previous)golferIndex=i;
+            }
+            controls();
+        }catch(Exception ignored){}
+    }
+    private int owner(){return golfers.isEmpty()?0:golfers.get(golferIndex).optInt("id");}
+    public boolean left(){return !golfers.isEmpty()&&"LH".equals(golfers.get(golferIndex).optString("hand"));}
+    public int club(){return clubIndex;}
+    private void refresh(){
+        String origin=host;
+        if(origin.isEmpty()){configure();return;}
+        int token=++lookup;
+        sync.setText("Connecting to studio…");
+        network.execute(()->{
+            try{
+                JSONObject reply=Studio.status(origin);
+                String roster=reply.getJSONArray("profiles").toString();
+                main.post(()->{
+                    if(token!=lookup||isDestroyed())return;
+                    prefs.edit().putString("roster",roster).apply();
+                    version=reply.optInt("versionCode");
+                    update.setVisibility(version>Defaults.BUILD?View.VISIBLE:View.GONE);
+                    if(active==null)restore();
+                    sync.setText("Studio connected   ·   Tap to refresh");
+                    retry();
+                });
+            }catch(Exception e){
+                main.post(()->{
+                    if(token==lookup)sync.setText("Offline   ·   "+Studio.pending(folder).length+" queued   ·   Tap to retry");
+                });
+            }
+        });
+    }
+    private interface Selection{void select(int i);}
+    private void choose(String title,String[] labels,int selected,Selection listener){
+        new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(labels,selected,(d,i)->{
+            d.dismiss();listener.select(i);
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private void selectGolfer(){
+        if(golfers.isEmpty()){configure();return;}
+        String[] names=new String[golfers.size()];
+        for(int i=0;i<names.length;i++)names[i]=golfers.get(i).optString("name")+"  ·  "+golfers.get(i).optString("hand");
+        choose("Golfer",names,golferIndex,i->{
+            if(golferIndex!=i && active!=null)stop();
+            golferIndex=i;
+            prefs.edit().putInt("profile",owner()).apply();
+            controls();
+        });
+    }
+    private boolean permission(String permission){return checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;}
+    private boolean discover(int request){
+        if(!permission(Manifest.permission.CAMERA)){
+            requestPermissions(new String[]{Manifest.permission.CAMERA},request);
+            return false;
+        }
+        try{
+            if(modes.isEmpty()){
+                modes=Capture.modes(getSystemService(CameraManager.class));
+                if(modes.isEmpty())throw new IllegalStateException();
+                mode=modes.get(0);
+                for(Capture.Mode m:modes)if(key(m).equals(prefs.getString("mode","")))mode=m;
+                controls();
+            }
+            return true;
+        }catch(Exception e){message("No supported camera available. Close other camera apps.");return false;}
+    }
+    private String key(Capture.Mode m){return m.id+"/"+m.size+"/"+m.fps();}
+    private void selectCamera(){
+        if(!discover(2))return;
+        ArrayList<String> lenses=new ArrayList<>();
+        for(Capture.Mode m:modes)if(!lenses.contains(m.lens))lenses.add(m.lens);
+        choose("Camera lens",lenses.toArray(new String[0]),lenses.indexOf(mode.lens),i->{
+            ArrayList<Capture.Mode> options=new ArrayList<>();
+            for(Capture.Mode m:modes)if(m.lens.equals(lenses.get(i)))options.add(m);
+            String[] labels=new String[options.size()];
+            for(int j=0;j<labels.length;j++)labels[j]=options.get(j).label();
+            choose("Recording mode",labels,options.indexOf(mode),j->{
+                mode=options.get(j);
+                prefs.edit().putString("mode",key(mode)).apply();
+                info.setText(mode.lens+"   ·   "+mode.label());
+                controls();fit();
+            });
+        });
+    }
+    public void onRequestPermissionsResult(int code,String[] permissions,int[] grants){
+        super.onRequestPermissionsResult(code,permissions,grants);
+        askingNearby=false;
+        for(int result:grants)if(result!=PackageManager.PERMISSION_GRANTED){
+            message(code==3?"Allow Nearby devices to use Square.":"Allow camera access in Android Settings.");return;
+        }
+        if(grants.length==0)return;
+        main.post(()->{
+            if(code==3)connectSquare();
+            else if(code==2)selectCamera();
+            else toggle();
+        });
+    }
+    private void controls(){
+        boolean running=active!=null;
+        profile.setText((owner()==0?"Choose golfer":golfers.get(golferIndex).optString("name"))+"  ▾");
+        start.setText(running?"Stop camera":"Start camera");
+        format.setEnabled(!running);
+        if(mode!=null)format.setText((mode.front?"Front ":"Rear ")+mode.id+"  ·  "+mode.fps()+" fps  ▾");
+        save.setEnabled(ready&&owner()>0);
+        save.setAlpha(save.isEnabled()?1:.55f);
+        connect.setEnabled(running&&owner()>0);
+        connect.setAlpha(connect.isEnabled()?1:.55f);
+        share.setEnabled(running&&owner()>0);
+        empty.setVisibility(running?View.GONE:View.VISIBLE);
+        texture.setAlpha(running?1:0);
+        if(!running)rate.setText("CAMERA OFF");
+    }
+    private static String id(){return UUID.randomUUID().toString().replace("-","");}
+    private void toggle(){
+        if(active!=null){stop();return;}
+        if(!discover(1))return;
+        if(!foreground||!texture.isAvailable()){message("Wait for the preview, then retry.");return;}
+        fit();
+        session=id();
+        ready=false;
+        rate.setText("Starting…");
+        info.setText(owner()==0?"Connect to your studio before saving.":mode.lens+"   ·   "+mode.label());
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        Capture c=new Capture(mode,camera,files,folder,this);
+        SurfaceTexture surface=texture.getSurfaceTexture();
+        active=c;
+        controls();
+        camera.post(()->c.open(getSystemService(CameraManager.class),surface));
+    }
+    private void stop(){
+        if(square!=null)square.stop("Square disconnected");
+        Capture c=active;
+        active=null;
+        ready=false;
+        if(c!=null)camera.post(c::close);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(share!=null){share.setChecked(false);controls();}
+    }
+    public void state(Capture c,String text,boolean canSave){
+        main.post(()->{
+            if(c!=active)return;
+            rate.setText(text);
+            if(canSave!=ready){ready=canSave;controls();}
+        });
+    }
+    public void failed(Capture c,String text){
+        main.post(()->{if(c==active){stop();message(text);}});
+    }
+    public void message(String text){main.post(()->info.setText(text));}
+    private void connectSquare(){
+        if(square!=null){square.stop("Square disconnected");return;}
+        if(!permission(Manifest.permission.BLUETOOTH_CONNECT)||!permission(Manifest.permission.BLUETOOTH_SCAN)){
+            askingNearby=true;
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT},3);
+            return;
+        }
+        if(active==null){message("Start the camera first.");return;}
+        square=new Square(this,this);
+        square.scan();
+    }
+    public void bluetooth(String text,boolean connected){
+        if(!connected)square=null;
+        ble.setText(text);
+        connect.setText(connected?"Disconnect":"Connect Square");
+    }
+    public void shot(JSONObject reading,int selected,boolean hand){
+        Capture c=active;
+        if(c==null||owner()==0)return;
+        if(folder.getUsableSpace()<128L*1024*1024){message("Low phone storage. Free space before saving.");return;}
+        try{
+            JSONObject meta=new JSONObject().put("id",id()).put("session",session)
+                .put("at",OffsetDateTime.now().toString()).put("club",Square.CLUBS[selected])
+                .put("hand",hand?"LH":"RH").put("view",views[viewIndex]).put("reading",reading)
+                .put("owner",owner()).put("host",host);
+            int degrees=physical>=0?physical:(360-getDisplay().getRotation()*90)%360;
+            camera.post(()->c.save(meta,degrees));
+        }catch(Exception e){message("Couldn’t prepare swing.");}
+    }
+    public void saved(File file,JSONObject meta){
+        try{
+            Studio.queue(file,meta);
+            main.post(()->{
+                info.setText("Saved swing "+(++clipCount)+"   ·   "+Math.round(meta.optDouble("fps"))+" fps   ·   "+
+                             String.format(Locale.US,"%.1f MB",file.length()/1e6));
+                retry();
+            });
+        }catch(Exception e){message("Video saved privately but couldn’t queue. Check phone storage.");}
+    }
+    private void retry(){
+        String origin=host;
+        if(Studio.pending(folder).length==0)return;
+        sync.setText("Uploading to studio…");
+        uploads.execute(()->{
+            try{Studio.send(folder,origin);}catch(Exception ignored){}
+            int count=Studio.pending(folder).length;
+            main.post(()->{
+                if(!host.equals(origin)||isDestroyed())return;
+                sync.setText(count==0?"Synced   ·   Open Swings on the web to review":count+" queued on phone   ·   Tap to retry");
+                main.removeCallbacks(retryLater);
+                if(count>0 && foreground)main.postDelayed(retryLater,30000);
+            });
+        });
+    }
+    private final Runnable retryLater=()->{if(foreground)retry();};
+    private final Runnable viewfinder=new Runnable(){
+        public void run(){
+            if(!share.isChecked()||active==null)return;
+            main.postDelayed(this,1000);
+            if(!foreground||previewBusy||!ready||!texture.isAvailable()||texture.getWidth()<1||texture.getHeight()<1)return;
+            float scale=480f/Math.max(texture.getWidth(),texture.getHeight());
+            Bitmap bitmap=texture.getBitmap(Math.max(1,Math.round(texture.getWidth()*scale)),
+                                             Math.max(1,Math.round(texture.getHeight()*scale)));
+            if(bitmap==null)return;
+            previewBusy=true;
+            String origin=host;
+            int profileId=owner();
+            frames.execute(()->{
+                try{
+                    ByteArrayOutputStream data=new ByteArrayOutputStream();
+                    bitmap.compress(Bitmap.CompressFormat.JPEG,62,data);
+                    Studio.preview(origin,profileId,data.toByteArray());
+                }catch(Exception e){message("Preview offline. Check Wi-Fi.");}
+                finally{bitmap.recycle();main.post(()->previewBusy=false);}
+            });
+        }
+    };
+}

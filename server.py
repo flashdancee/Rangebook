@@ -21,13 +21,14 @@ from engine import store
 import monitor
 import review
 import owner
+import phone
 
 BASE = Path(__file__).resolve().parent
 WEB = BASE / "web"
 DATA = Path(os.environ.get("RANGEBOOK_DATA", BASE / "private" / "library"))
-STATIC = {"/" + p.name: p for p in WEB.iterdir() if p.is_file() and p.suffix in {".css", ".js", ".html", ".png"}}
+STATIC = {"/" + p.name: p for p in WEB.iterdir() if p.is_file() and p.suffix in {".css", ".js", ".html", ".png", ".svg"}}
 STATIC["/"] = WEB / "index.html"
-TYPES = {".css": "text/css", ".js": "text/javascript", ".html": "text/html", ".png": "image/png"}
+TYPES = {".css": "text/css", ".js": "text/javascript", ".html": "text/html", ".png": "image/png", ".svg": "image/svg+xml"}
 MOVIES = {"video/mp4", "video/webm", "video/quicktime", "video/ogg", "video/x-m4v"}
 MAX_CLIP = 256 * 1024 * 1024
 MAX_STATE = 16 * 1024 * 1024
@@ -137,7 +138,7 @@ class LocalServer(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     def log_request(self, code="-", size="-"):
-        if code==200 and self.path in ("/api/monitor/control","/api/monitor/device"):
+        if code in (200,204) and self.path in ("/api/monitor/control","/api/monitor/device","/api/phone/preview"):
             return
         super().log_request(code,size)
 
@@ -145,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control","no-store")
         self.send_header("Cross-Origin-Resource-Policy","same-origin")
         self.send_header("X-Content-Type-Options","nosniff")
-        self.send_header("Content-Security-Policy","default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; img-src 'self' data:")
+        self.send_header("Content-Security-Policy","default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; img-src 'self' data: blob:")
         super().end_headers()
 
     def allowed(self, write=False):
@@ -183,7 +184,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         if cookie:
             self.send_header("Set-Cookie",cookie)
-        self.send_header("Content-Type",kind+"; charset=utf-8")
+        if kind=="application/vnd.android.package-archive":
+            self.send_header("Content-Disposition",'attachment; filename="Rangebook.apk"')
+        self.send_header("Content-Type",kind+("; charset=utf-8" if kind.startswith("text/") or kind=="application/json" else ""))
         self.send_header("Content-Length",str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -230,6 +233,22 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in STATIC:
             page=STATIC[self.path]
             self.reply(page.read_bytes(),TYPES[page.suffix])
+        elif self.path in ("/api/phone","/api/phone/preview","/Rangebook.apk"):
+            if HTTPS_HOST and self.headers.get("Host")!=HTTPS_HOST:
+                self.send_error(403)
+            elif self.path=="/api/phone/preview":
+                jpeg=phone.preview.get(self.owner)
+                self.reply(jpeg,"image/jpeg",200 if jpeg else 204)
+            elif self.path=="/Rangebook.apk":
+                _,apk=phone.release(DATA)
+                if apk:
+                    self.reply(apk.read_bytes(),"application/vnd.android.package-archive")
+                else:
+                    self.send_error(404)
+            else:
+                with closing(connect()) as db:
+                    profiles=[dict(id=i,name=n,hand=h) for i,n,h in db.execute("SELECT id,name,hand FROM golfers ORDER BY id")]
+                    self.reply({"versionCode":phone.release(DATA)[0],"profiles":profiles})
         elif self.path=="/Rangebook-Root.cer" and PROXY and PUBLIC_CA.is_file():
             self.reply(PUBLIC_CA.read_bytes(),"application/pkix-cert")
         elif self.path=="/Rangebook-Windows.zip" and LAN and (BASE/"connector"/"runtime.zip").is_file():
@@ -378,7 +397,22 @@ class Handler(BaseHTTPRequestHandler):
                 if not db.execute("SELECT 1 FROM golfers WHERE id=?",(self.owner,)).fetchone():
                     self.send_error(404)
                     return
-                if self.path=="/api/profile":
+                if self.path in ("/api/phone","/api/phone/preview"):
+                    if HTTPS_HOST and self.headers.get("Host")!=HTTPS_HOST:
+                        self.send_error(403)
+                        return
+                    if self.path.endswith("/preview"):
+                        if not 0<size<=160000 or self.headers.get_content_type()!="image/jpeg":
+                            raise ValueError()
+                        phone.preview.put(self.owner,self.rfile.read(size))
+                        self.reply({"ok":True})
+                    else:
+                        raw=self.headers.get("X-Rangebook-Shot","")
+                        if len(raw)>2048 or not 8<=size<=MAX_CLIP or self.headers.get_content_type()!="video/mp4":
+                            raise ValueError()
+                        cid=phone.receive(db,self.owner,json.loads(raw),self.rfile,size,ANALYSIS,MAX_STATE)
+                        self.reply({"id":cid},status=201)
+                elif self.path=="/api/profile":
                     if not 0<size<=2048:
                         raise ValueError("Invalid profile")
                     self.profile(db,json.loads(self.rfile.read(size)))

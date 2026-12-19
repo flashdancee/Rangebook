@@ -13,6 +13,7 @@ fs.mkdirSync(dir,{recursive:true,mode:0o700});
 const out=path.join(dir,path.basename(file,path.extname(file))+'-review.html');
 for(const s of r.shots)delete s.key;
 const doc=web('index.html')
+  .replace('href="flag.svg"',()=>'href="data:image/svg+xml,'+encodeURIComponent(web('flag.svg'))+'"')
   .replace('<link rel="stylesheet" href="style.css">',()=>'<style>'+web('style.css')+'</style>')
   .replace(/<script src="([^"]+)"><\/script>/g,(_,src)=>'<script>'+web(src)+'</script>')
   .replace('type="application/json">null',()=> 'type="application/json">'+JSON.stringify(r).replaceAll('<','\\u003c'));

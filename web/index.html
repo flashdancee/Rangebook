@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
 <title>Rangebook · Golf practice lab</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="flag.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -168,7 +168,7 @@
     <div class="panel" id="trends" hidden></div>
     <div class="panel" id="entries"></div>
   </section>
-  <footer><span>Rangebook · Local golf studio</span><button class="link" id="engineFoot" hidden>Analysis engine</button><span id="location">Local only</span></footer>
+  <footer><span>Rangebook · Local golf studio</span><button class="link" id="androidFoot" hidden>Android camera</button><button class="link" id="engineFoot" hidden>Analysis engine</button><span id="location">Local only</span></footer>
 </main>
 
 <dialog id="profilesBox">
@@ -222,6 +222,17 @@
   <button class="primary full">Save shot</button>
 </form>
 </dialog>
+<dialog id="phoneBox">
+  <div class="line"><h2>Android camera</h2><button class="close" aria-label="Close">×</button></div>
+  <p id="phoneIntro"></p>
+  <div class="monitor" id="phoneFrame">
+    <img id="phoneView" alt="Phone camera framing preview" hidden>
+    <span id="phoneWaiting">Waiting for the phone…</span>
+  </div>
+  <p>Open Rangebook on your phone, start the camera and turn on <b>Share preview</b>. Anyone on your Rangebook network can see the preview for this golfer.</p>
+  <div class="actions"><a class="primary" id="apk" href="/Rangebook.apk" download>Download APK</a><button id="phoneRefresh">Reload swings</button></div>
+  <small>Install or update on Android 12 or newer. Keep the app open while recording. Square connects directly to the phone.</small>
+</dialog>
 <dialog id="liveBox">
   <div class="line"><h2>Live practice</h2><button type="button" class="close" aria-label="Close">×</button></div>
   <div class="capture">
@@ -259,7 +270,7 @@
       </div>
       <fieldset id="camOptions">
         <small id="lanLive" hidden>For the PC webcam or Bluetooth, <a href="/Rangebook-Windows.zip" download>download Rangebook for Windows x64</a>. Extract all and open Start Rangebook.cmd on the simulator PC.</small>
-        <label>Source<select id="feed"><option value="webcam">Laptop or USB camera</option><option value="network">Network camera</option><option id="noCamera" value="none" hidden>Shot data only</option></select></label>
+        <label>Source<select id="feed"><option value="webcam">Phone, laptop or USB camera</option><option value="network">Network camera</option><option id="noCamera" value="none" hidden>Shot data only</option></select></label>
         <label id="camLine">Camera<select id="webcam"><option value="">Default camera</option></select></label>
         <p id="camHint" hidden></p>
         <div class="pair"><label id="manualClub">Club<input id="liveClub" maxlength="30" value="Driver"></label>
@@ -272,6 +283,7 @@
       </fieldset>
       <label class="check"><input type="checkbox" id="gridToggle" checked> Show setup grid</label>
       <button class="full" id="begin">Start camera</button>
+      <button class="link" id="androidLive" hidden>Android camera · Install or preview</button>
       <button class="primary full" id="keep" disabled>Save last swing</button>
       <p id="liveNote" role="status"></p>
       <small id="liveSpace" hidden></small>
@@ -370,6 +382,7 @@
 <script src="square.js"></script>
 <script src="monitor.js"></script>
 <script src="live.js"></script>
+<script src="phone.js"></script>
 <script src="insights.js"></script>
 <script src="pose.js"></script>
 <script src="dashboard.js"></script>

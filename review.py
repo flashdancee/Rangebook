@@ -1,5 +1,6 @@
 """Local contact-sheet preview. Only an explicit second request can send it."""
 import base64
+from fractions import Fraction
 import json
 import math
 import os
@@ -34,9 +35,16 @@ def samples(db, rowid, hit):
         with db.blobopen("clips","media",rowid,readonly=True) as source, path.open("wb") as dest:
             shutil.copyfileobj(source,dest)
         restrict=["-protocol_whitelist","file","-format_whitelist","mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg"]
-        info=subprocess.run(["ffprobe","-v","error",*restrict,"-show_entries","format=duration",
-                             "-of","csv=p=0",str(path)],capture_output=True,timeout=6)
-        duration=float(info.stdout)
+        info=subprocess.run(["ffprobe","-v","error",*restrict,"-select_streams","v:0",
+                             "-show_entries","stream=avg_frame_rate:format=duration",
+                             "-of","json",str(path)],capture_output=True,timeout=6)
+        probe=json.loads(info.stdout)
+        duration=float(probe.get("format",{}).get("duration","nan"))
+        # Preserve high-speed timing near a marked impact. Still send only the six confirmed frames.
+        try:
+            rate=min(240,max(30,round(Fraction(probe["streams"][0]["avg_frame_rate"]))))
+        except (KeyError,IndexError,ZeroDivisionError,ValueError):
+            rate=30
         if not math.isfinite(duration) or not .65<=duration<=120 or hit is not None and not 0<=hit<duration:
             raise ValueError()
         # Without a trustworthy timing cue, show a uniform overview for confirmation.
@@ -46,11 +54,11 @@ def samples(db, rowid, hit):
             before=min(1.45,hit)
             times=[hit-before*f for f in (1,.53,.22,.08,0)]+[hit+min(.5,(duration-hit)*.65)]
         start=times[0]
-        indices=sorted({round((t-start)*30) for t in times})
+        indices=sorted({round((t-start)*rate) for t in times})
         if len(indices)!=6:
             raise ValueError()
         choose="+".join(f"eq(n\\,{n})" for n in indices)
-        graph=(f"fps=30,select={choose},scale=384:216:force_original_aspect_ratio=decrease,"
+        graph=(f"fps={rate},select={choose},scale=384:216:force_original_aspect_ratio=decrease,"
                "pad=384:216:(ow-iw)/2:(oh-ih)/2,tile=3x2")
         result=subprocess.run(["ffmpeg","-nostdin","-loglevel","error",*restrict,
             "-threads","2","-ss",str(start),"-i",str(path),"-map","0:v:0","-map_metadata","-1",

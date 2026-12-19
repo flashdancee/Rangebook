@@ -5,7 +5,21 @@
   show('lanHelp',lan);show('lanLive',lan);
   const startLabel=()=>MonitorFeed.direct()?'Connect Square':MonitorFeed.enabled()?'Start session':'Start camera';
   let stream, timer, canvasTimer, windows=[], started=false, saving=false, token=0, session, latest, mime;
-  let docked=false, barTimer, pendingShot, previous, triggerTime;
+  let docked=false, barTimer, pendingShot, previous, triggerTime, previewRate='';
+  function measurePreview(generation){
+    if(!finder.requestVideoFrameCallback)return;
+    let start,baseline;
+    function frame(now,{presentedFrames}){
+      if(generation!==token)return;
+      if(!start){start=now;baseline=presentedFrames;}
+      if(now-start>=2000){
+        previewRate=Math.round(1000*(presentedFrames-baseline)/(now-start))+' fps preview';
+        start=now;baseline=presentedFrames;
+      }
+      finder.requestVideoFrameCallback(frame);
+    }
+    finder.requestVideoFrameCallback(frame);
+  }
   const note=msg=>{
     $('liveNote').textContent=msg;
     $('liveSummary').textContent=msg;
@@ -14,7 +28,7 @@
     const meter=MonitorFeed.enabled();
     const state=meter?$('monitorState').textContent:'Camera on';
     const secs=windows.length?Math.floor((performance.now()-windows[0].start)/1000):0;
-    $('liveState').textContent=[library.golfer?.name,state,stream?secs+' s buffered':'Shot data only'].filter(Boolean).join(' · ');
+    $('liveState').textContent=[library.golfer?.name,state,stream?secs+' s buffered':'Shot data only',previewRate].filter(Boolean).join(' · ');
     $('liveState').classList.toggle('ready',(!meter||$('monitorState').classList.contains('ready'))&&(!stream||secs>=7));
     $('barKeep').disabled=$('keep').disabled;
   }
@@ -114,7 +128,7 @@
   }
   function stop(message){
     if(started&&pendingShot&&!saving)keep(pendingShot);
-    token++;started=false;pendingShot=null;
+    token++;started=false;pendingShot=null;previewRate='';
     MonitorFeed.stop();clearInterval(barTimer);
     if(docked){
       docked=false;
@@ -217,7 +231,7 @@
       if(generation!==token){source.getTracks().forEach(t=>t.stop());return;}
       stream=source;
       stream.getVideoTracks()[0].onended=()=>{if(token===generation)stop('The camera disconnected.');};
-      if(!net){finder.srcObject=stream;await finder.play();devices();}
+      if(!net){finder.srcObject=stream;await finder.play();devices();measurePreview(generation);}
       if(generation!==token)return;
       session=videoSession($('liveClub').value.trim()||'Unspecified',$('angle').value,localDate(),net?'Stream':'Webcam');
       started=true;rotate();timer=setInterval(tick,200);tick();

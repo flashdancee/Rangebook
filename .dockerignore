@@ -1,6 +1,7 @@
 *
 !server.py
 !monitor.py
+!phone.py
 !review.py
 !owner.py
 !connector/
