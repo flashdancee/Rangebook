@@ -42,6 +42,8 @@ def listing(db, owner, coach):
     if not row:
         return None
     rev, raw = row
+    import training
+    picks = training.settings(db, owner)[2]
     items = dict(links(owner, json.loads(raw)))
     count = Counter(s["clip"]["id"] for _, _, _, s in items.values())
     totals = Counter(cid for ids, in db.execute(
@@ -75,7 +77,7 @@ def listing(db, owner, coach):
                          shot.get("side") is not None or not group.get("videoOnly")),
             size=size, fps=clip.get("fps") or summary.get("fps") or 0, marks=marks, impact=hit,
             phases=phases, added=clip.get("added") or 0, monitor=shot.get("monitor"),
-            reference=bool((clip.get("review") or {}).get("reference")),
+            reference=picks.get(cid, bool((clip.get("review") or {}).get("reference"))),
             analysis=status or "idle", historyCount=totals[cid]))
     result.sort(key=lambda x: x["added"], reverse=True)
     return dict(rev=rev, swings=result, coach=coach)
@@ -125,6 +127,8 @@ def mutate(db, owner, body):
             del state["tests"][num]
         remaining = {s["clip"]["id"] for _, (_, _, _, s) in links(owner, state)}
         cleanup(db, owner, candidates - remaining)
+        import training
+        training.sync(db,owner,json.loads(raw),state)
         db.execute("UPDATE library SET rev=?,content=? WHERE id=?",
                    (rev+1, json.dumps(state, allow_nan=False), owner))
     return True

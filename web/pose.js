@@ -103,6 +103,7 @@ const PoseUI=(()=>{
     if(!data?.summary.usable)return;
     const v=measured(),view=$('reviewView').value;
     const hist=Insights.history([...tests,rounds],club(),view,shot.clip.id);
+    hist.references=Training.references(shot.clip,view)??hist.references;
     const {baseline,score,losses}=Insights.compare(v||{},hist.references);
     const n=hist.references.length,ready=!!Lab.tempo(marks());
     const knownClub=!!Insights.canonical(club())&&Insights.canonical(club())!=='unspecified';
@@ -175,7 +176,7 @@ const PoseUI=(()=>{
     const r=shot.clip.review;
     const group=tests.find(t=>t.videoOnly&&t.shots.some(s=>s.clip?.id===shot.clip.id));
     $('reviewView').value=r?.view||(views.includes(group?.cue)?group.cue:'');
-    $('reference').checked=!!r?.reference;
+    $('reference').checked=Training.pick(shot.clip);
     profileVisible(true);personal();animate();
   }
   function dashboard(d){

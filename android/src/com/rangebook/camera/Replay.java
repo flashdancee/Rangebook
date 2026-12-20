@@ -18,7 +18,7 @@ final class Replay {
     private final Player[] tracks;
     private final LinearLayout body,videos,controls;
     private final ScrollView tools;
-    private final TextView clock,hint;
+    private final TextView clock,hint,autoLabel;
     private final SeekBar seek;
     private final Button play,expand;
     private Button speed;
@@ -28,6 +28,34 @@ final class Replay {
     private boolean closed,playing,ready,failed,dragging,full;
     private int position,speedIndex=2;
     private long correction;
+    private boolean automatic;
+    private int autoLead,autoEnd;
+    private final Runnable returnToCamera=this::returnAfterReplay;
+    private void returnAfterReplay(){if(!closed&&automatic)hub.returnFromAuto(this);}
+    boolean isAutomatic(){return automatic;}
+    void takeOver(){
+        if(!automatic)return;
+        automatic=false;
+        autoLabel.setVisibility(View.GONE);
+        handler.removeCallbacks(returnToCamera);
+    }
+    void autoPlay(int lead){
+        automatic=true;
+        autoLabel.setVisibility(View.VISIBLE);
+        autoLead=lead;
+        handler.postDelayed(returnToCamera,12000);
+        if(ready)startAuto();
+    }
+    private void startAuto(){
+        if(!automatic||closed||failed)return;
+        int hit=tracks[0].phase[2];
+        int centre=hit>=0?hit:Math.max(0,autoLead-1200);
+        autoEnd=Math.min(range.end,centre+1650);
+        jump(centre-(hit>=0?2000:3000));
+        handler.removeCallbacks(returnToCamera);
+        handler.postDelayed(returnToCamera,14000);
+        toggle();
+    }
     private static final String[] RATES={"⅛×","¼×","½×","1×"};
     private static final float[] SPEEDS={.125f,.25f,.5f,1f};
 
@@ -57,6 +85,11 @@ final class Replay {
             tracks[i]=track;
             videos.addView(track.stage,new LinearLayout.LayoutParams(0,-1,1));
         }
+        autoLabel=a.text("Auto replay   ·   Tap to stay",12,GREEN);
+        autoLabel.setBackgroundColor(0xc8103a29);
+        autoLabel.setGravity(Gravity.CENTER);
+        autoLabel.setVisibility(View.GONE);
+        tracks[0].stage.addView(autoLabel,new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
         controls=hub.panel();
         tools=hub.scroll(controls);
         body.addView(tools);
@@ -150,6 +183,8 @@ final class Replay {
             }),0,48);
         }
         controls.addView(a.text("Impact changes apply to this replay and its coach preview only. Frame steps use average fps.",12,MUTED));
+        if(shots.length==1&&!shots[0].optBoolean("course"))
+            a.add(controls,a.button("Video consistency",Color.WHITE,()->hub.training.focusClip(shots[0].optString("id"))),0,48);
         if(hub.enabled)a.add(controls,a.button("Coach history",PAPER,hub::history),0,48);
         resize();
         for(Player t:tracks)t.loadPose();
@@ -222,7 +257,7 @@ final class Replay {
         seek.setEnabled(true);
         align();
         int hit=tracks[0].phase[2];
-        jump(hit>=0?hit-2000:0);
+        if(automatic)startAuto();else jump(hit>=0?hit-2000:0);
     }
     private void display(int t){
         position=range.clamp(t);
@@ -262,13 +297,17 @@ final class Replay {
                         t.seek(current+range.offset);
                     }
                 }
-                if(current>=range.end-1){end();return;}
+                if(current>=range.end-1||automatic&&current>=autoEnd){end();return;}
                 handler.postDelayed(this,25);
             }catch(RuntimeException e){fail();}
         }
     };
     private void end(){
-        if(playing){pause();display(range.end-1);}
+        if(playing){
+            pause();
+            if(automatic)handler.postDelayed(returnToCamera,400);
+            else display(range.end-1);
+        }
     }
     void pause(){
         handler.removeCallbacks(clockTick);
@@ -280,6 +319,7 @@ final class Replay {
     private void fail(){
         if(closed||failed)return;
         failed=true;pause();ready=false;seek.setEnabled(false);
+        if(automatic)handler.postDelayed(returnToCamera,600);
         clock.setText("Unavailable");
         hint.setText("Couldn’t play this clip. Check Wi-Fi, try one swing, or use the web player.");
         hub.note(hint.getText().toString());

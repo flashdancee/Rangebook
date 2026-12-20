@@ -6,6 +6,7 @@ import sqlite3
 from statistics import median
 import phone
 import swings
+import training
 from fractions import Fraction
 import json
 import math
@@ -198,6 +199,8 @@ def inputs(db, owner, choices):
 def valid(db, owner, item):
     choices, old, previous, sheets, _ = item
     rows = inputs(db, owner, choices)
+    if "training" in sheets[0] and sheets[0]["training"] != training.coach_context(db, owner):
+        raise ValueError()
     if rows != old or previous_text(db, owner, previous) != sheets[0].get("previous", ""):
         raise ValueError()
 
@@ -262,6 +265,7 @@ def handle(db, owner, data, connect=None):
         raise ValueError()
     previous = data.get("previous")
     context = previous_text(db, owner, previous)
+    details = training.coach_context(db, owner) if data.get("useProfile") is True else ""
     choices = data["clips"]
     rows = inputs(db, owner, choices)
     if not SLOT.acquire(False):
@@ -273,6 +277,8 @@ def handle(db, owner, data, connect=None):
             return {"error":f"Check {account['destination']} sign-in or key file on the server. No frames were sent."}
         sheets = [dict(samples(db, rowid, hit), launch=launch) for rowid, hit, launch, _ in rows.values()]
         sheets[0]["focus"] = focus
+        if details:
+            sheets[0]["training"] = details
         if context:
             sheets[0]["previous"] = context
         ticket = uuid.uuid4().hex
@@ -287,6 +293,6 @@ def handle(db, owner, data, connect=None):
         timer = threading.Timer(180, expire)
         timer.daemon = True
         timer.start()
-        return {"ticket":ticket, "sheets":sheets, "focus":focus, "context":context, **account}
+        return {"ticket":ticket, "sheets":sheets, "focus":focus, "context":context, "training":details, **account}
     finally:
         SLOT.release()

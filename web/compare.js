@@ -9,7 +9,7 @@
     if(!s)return 'Local reference';
     if(s.course)return `${s.club} · ${s.course} #${s.hole} · ${s.time.slice(0,8)}`;
     const t=[...tests,sample].find(t=>t.shots.includes(s));
-    return `${s.clip?.review?.reference?'★ Reference · ':''}${t.club} · ${t.date} · ${s.savedAt||s.group} #${t.shots.indexOf(s)+1}${t.phoneSession?(s.monitor?' · Square':' · Manual'):''}`;
+    return `${s.clip&&Training.pick(s.clip)?'★ Reference · ':''}${t.club} · ${t.date} · ${s.savedAt||s.group} #${t.shots.indexOf(s)+1}${t.phoneSession?(s.monitor?' · Square':' · Manual'):''}`;
   }
   function stop(){
     playing=false;
@@ -85,7 +85,7 @@
     video.pause();
     choices=[...clipStore.keys()].filter(s=>s!==selected&&(!s.clip||s.clip.id!==selected.clip?.id))
       .sort((a,b)=>Number(b===reference)-Number(a===reference)||
-        Number(!!b.clip?.review?.reference)-Number(!!a.clip?.review?.reference)||
+        Number(Training.pick(b.clip))-Number(Training.pick(a.clip))||
         (selected?.monitor?Number(!!b.monitor)-Number(!!a.monitor):0)||
         (b.clip?.added||0)-(a.clip?.added||0));
     $('other').innerHTML=choices.map((s,i)=>option(i,name(s))).join('')+option(-1,'Temporary reference');

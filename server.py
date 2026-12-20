@@ -21,6 +21,7 @@ from engine import store
 import monitor
 import review
 import swings
+import training
 import owner
 import phone
 
@@ -105,10 +106,13 @@ def initialize():
         db.execute("INSERT OR IGNORE INTO golfers VALUES(1,'Golfer 1','RH')")
         if 'owner' not in {row[1] for row in db.execute("PRAGMA table_info(clips)")}:
             db.execute("ALTER TABLE clips ADD COLUMN owner INTEGER NOT NULL DEFAULT 1")
+        # Cover high-frequency training polls without traversing SQLite's video BLOB pages.
+        db.execute("CREATE INDEX IF NOT EXISTS clips_by_golfer ON clips(owner,id)")
         store.initialize(db)
         monitor.initialize(db)
         swings.initialize(db)
         review.initialize(db)
+        training.initialize(db)
         # Pending uploads can outlive an interrupted save. Only discard unlinked originals after a day.
         linked = set()
         for raw, in db.execute("SELECT content FROM library"):
@@ -275,6 +279,15 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(store.retrieve(db,cid))
                 else:
                     self.send_error(404)
+        elif re.fullmatch(r"/api/training(?:/pulse|\?club=[0-9A-Za-z]+)?",self.path):
+            with closing(connect()) as db:
+                try:
+                    if self.path.endswith("/pulse"):
+                        self.reply(training.pulse(db,self.owner))
+                    else:
+                        self.reply(training.snapshot(db,self.owner,self.path.partition("?club=")[2]))
+                except ValueError as e:
+                    self.reply({"error":str(e)},status=400)
         elif self.path in ("/api/swings","/api/coach/history"):
             secure = not HTTPS_HOST or self.headers.get("Host")==HTTPS_HOST
             with closing(connect()) as db:
@@ -432,6 +445,16 @@ class Handler(BaseHTTPRequestHandler):
                     if not 0<size<=2048:
                         raise ValueError("Invalid profile")
                     self.profile(db,json.loads(self.rfile.read(size)))
+                elif self.path=="/api/training":
+                    if not 0<size<=4096:
+                        raise ValueError()
+                    try:
+                        training.mutate(db,self.owner,json.loads(self.rfile.read(size)))
+                        self.reply(training.snapshot(db,self.owner))
+                    except training.Conflict as e:
+                        self.reply({"error":str(e)},status=409)
+                    except ValueError as e:
+                        self.reply({"error":str(e)},status=400)
                 elif self.path=="/api/swings":
                     if not 0<size<=MAX_STATE:
                         raise ValueError()
@@ -485,6 +508,7 @@ class Handler(BaseHTTPRequestHandler):
                             for cid in sorted(new_ids-previous):
                                 store.enqueue(db,cid)
                         monitor.acknowledge(db,state,self.owner)
+                        training.sync(db,self.owner,json.loads(raw),state)
                         db.execute("UPDATE library SET rev=?,content=? WHERE id=?",(rev+1,json.dumps(state,allow_nan=False),self.owner))
                     self.reply({"rev":rev+1})
                 elif self.path=="/api/clips":

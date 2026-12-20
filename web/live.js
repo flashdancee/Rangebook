@@ -34,6 +34,7 @@
   }
   function practice(group){
     if(!started||docked)return;
+    const previousMode=mode;
     docked=true;previous=current;
     session=group;
     $('golferBtn').disabled=true;
@@ -43,7 +44,7 @@
     show('reviewLive',true);show('sessionBar',true);
     refreshBar();barTimer=setInterval(refreshBar,250);
     box.close();
-    switchMode('test',group);
+    if(previousMode!=='train')switchMode('test',group);
     $('sessionBar').focus({preventScroll:true});
     window.scrollTo(0,0);
   }

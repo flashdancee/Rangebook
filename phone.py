@@ -9,6 +9,7 @@ import uuid
 
 from engine import store
 import monitor
+import training
 
 
 def release(data):
@@ -116,6 +117,7 @@ def receive(db, owner, meta, reader, size, analysis, limit):
                 while chunk := movie.read(131072):
                     blob.write(chunk)
             db.execute("UPDATE library SET rev=?,content=? WHERE id=?", (rev+1, content, owner))
+            training.sync(db,owner,json.loads(raw),state)
             if analysis:
                 store.enqueue(db, cid)
     return cid

@@ -506,3 +506,96 @@ button.danger{background:#92361f;border-color:#92361f;color:#fffbee}
 .coachFields select{width:100%;text-overflow:ellipsis}
 #coachOptions>.coachFields label{flex-basis:180px}
 #coachConsent .actions,.reviewActions{flex-wrap:wrap}
+
+/* Training pages use a compact course card beside the full range. */
+#training{padding:24px 0 36px}
+.trainHeading,.planRow,.trainShot,.blockRow,.trainNumbers,.shapeRow{display:flex;align-items:center;gap:12px}
+.trainHeading,.trainShot{justify-content:space-between;flex-wrap:wrap}
+.trainHeading h1{font-size:42px;margin:2px 0 12px}
+.trainTabs{display:flex;overflow-x:auto;gap:16px;border-block:1px solid var(--ink);margin-bottom:20px}
+.trainTabs button{background:transparent;white-space:nowrap;border:0;border-radius:0;padding:13px 6px;border-bottom:3px solid transparent}
+.trainTabs button[aria-pressed=true]{color:var(--teal);border-color:var(--rust)}
+#trainingLive{width:100%;margin-top:14px;color:var(--paper);background:var(--teal)}
+.trainGrid,.drillGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
+.drillGrid{grid-template-columns:repeat(auto-fit,minmax(min(265px,100%),1fr));gap:14px;margin-top:14px;align-items:stretch}
+.trainStack,.drillGrid .panel{display:flex;flex-direction:column;gap:14px;min-width:0}
+.trainShelf+.trainShelf{margin-top:28px}
+#training .panel{padding:21px;min-width:0;overflow-wrap:anywhere}
+#training .panel p{margin:6px 0 12px}
+#training .line{margin-bottom:10px;flex-wrap:wrap}
+#training h3{font-size:17px}
+#training .drillGrid .panel p{margin:0}
+.drillGrid .panel>button{margin-top:auto;align-self:start}
+.trainHero{position:relative;background:#123d2d;color:var(--paper);padding:28px;border-radius:12px;overflow-wrap:anywhere}
+.trainHero.scenic{isolation:isolate;min-height:266px;display:flex;flex-direction:column;align-items:start;justify-content:center}
+.trainHero.scenic:before{content:"";z-index:-1;position:absolute;inset:0;border-radius:inherit;background:linear-gradient(100deg,#0d3527 6%,#103728eb 47%,#143a2c44),url(links.png) center/cover}
+.trainHero .label,#station .label{color:var(--lime)}
+.trainHero h2,#stationStats>b{font:600 clamp(31px,3.2vw,50px)/1.08 Georgia,serif;margin:15px 0;letter-spacing:-.035em}
+.trainHero p,#station p,#station small{color:#f2f1de}
+.trainHero p{max-width:40ch;margin:10px 0;font-size:16px}
+.trainHero .actions{margin-top:15px}
+.trainHero .primary{background:var(--lime);border-color:var(--lime);color:var(--ink)}
+.trainHero .link{color:var(--paper)}
+.trainHero button:not(.primary,.link){color:var(--ink)}
+.trainHero progress,#station progress{width:100%;height:9px;accent-color:#ede882}
+#training .actions,#station .actions{flex-wrap:wrap;gap:8px}
+.swingCue{border-left:3px solid var(--rust);padding-left:10px}
+.planRow,.blockRow,.trainShot{padding:13px 0;border-top:1px solid var(--line)}
+.planRow>span{color:var(--teal);font:600 17px Georgia,serif;width:51px;flex-shrink:0}
+.planRow>div,.blockRow>progress{flex:1;min-width:0}
+.blockRow progress{accent-color:var(--teal);height:8px}
+#training .planRow p,#training .trainShot p{font-size:13px;margin:4px 0}
+.trainShot b{font:600 25px Georgia,serif}
+.trainNumbers{padding:12px 0;justify-content:space-between}
+.trainNumbers b{font:600 21px Georgia,serif}
+.landing{display:block;width:100%;max-height:457px;margin:12px auto;color:var(--paper);border-radius:8px;background:#184a37}
+.landing text{fill:#faf6df;font:500 14px system-ui}
+.landing [data-shot]{cursor:pointer}
+.landing [data-shot]:hover{stroke:#ffb260;stroke-width:4}
+#training .trainingTable{max-height:520px;overflow:auto}
+#training table{min-width:0;width:100%;white-space:normal}
+#training :is(td,th){padding:8px 5px;font-size:13px}
+#training td button{font-size:13px;padding:7px;max-width:100%;overflow-wrap:anywhere}
+#training td .link{text-align:left}
+.shapeRow{flex-wrap:wrap;gap:5px;margin-bottom:10px}
+.shapeRow span{background:#e8edd9;color:var(--teal);padding:5px 7px;font-size:12px;border-radius:5px}
+.trainEmpty{padding:20px 0}
+#trainingError,#trainMessage{color:#96391c}
+#trainMessage:not(:empty){margin:10px 0}
+#trainingBox{width:490px}
+#trainingFields{margin:12px 0}
+#trainingFields input,#trainingFields select{width:100%}
+#trainingFields label{display:block;margin:10px 0}
+#trainingFields .pair{flex-wrap:wrap}
+#station{background:#0f3025;color:var(--paper);width:min(96vw,1540px);max-width:none;max-height:96dvh;padding:18px 24px}
+#station .line{margin-bottom:12px}
+#station .close{color:var(--paper)}
+#station :is(button:not(.close),select){color:var(--ink)}
+#station .actions{margin-top:12px}
+#station label{margin:0;display:flex;align-items:center;gap:8px;color:var(--paper)}
+#bayGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,27%);gap:18px}
+#stationStage{position:relative;display:grid;place-items:center;background:#0a1e16;border-radius:9px;height:min(71dvh,820px)}
+#stationStage :is(video,canvas){position:absolute;width:100%;height:100%;object-fit:contain;inset:0;max-height:none}
+#stationPose{pointer-events:none}
+#stationReady{position:relative;width:100%;height:100%;padding:8%;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;background:linear-gradient(#102d25ce,#102d25de),url(links.png) center/cover;border-radius:8px}
+#stationReady b{font:600 clamp(22px,3vw,42px) Georgia,serif}
+#stationReady p{max-width:44ch;margin-top:12px}
+#stationStats{max-height:71dvh;overflow:auto}
+#stationStats h3{margin-bottom:4px;color:var(--lime)}
+#stationStats p{margin:8px 0}
+#stationStats .landing{height:32dvh}
+#stationStatus{font-size:13px}
+@media(max-width:850px){
+  .trainGrid,#bayGrid{grid-template-columns:minmax(0,1fr)}
+  #stationStage{height:50dvh}
+  .trainHeading,.trainTabs{gap:6px}
+  .trainTabs{margin:10px 0}
+  .trainHero,#training .panel{padding:16px}
+  .planRow{gap:7px}
+  .planRow>span{width:40px;font-size:15px}
+  .header nav{overflow-x:auto;justify-content:flex-start;gap:17px}
+  .header nav button{flex-shrink:0}
+  #stationStats .landing{display:none}
+  #station .actions{margin-bottom:10px}
+  .trainNumbers b{font-size:17px}
+}

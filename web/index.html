@@ -11,7 +11,7 @@
 <body>
 <header><div class="wrap header">
   <div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#d6f879"/><path d="M15 25V7l13 5-13 5M11 21c-10 7 11 11 16 4 2-3-1-5-6-5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/></svg>Rangebook</div>
-  <nav><button id="homeTab" hidden>Dashboard</button><button id="roundTab">Course</button><button id="testTab">Practice</button><button id="swingsTab">Swings</button><button id="logTab">Journal</button></nav>
+  <nav><button id="homeTab" hidden>Dashboard</button><button id="roundTab">Course</button><button id="testTab">Practice</button><button id="trainTab" hidden>Training</button><button id="swingsTab">Swings</button><button id="logTab">Journal</button></nav>
   <div class="actions"><button id="golferBtn" hidden></button><button id="liveBtn" class="dark"><span class="rec"></span>Live</button></div>
 </div></header>
 <section id="sessionBar" hidden tabindex="-1" aria-label="Live practice controls">
@@ -29,6 +29,16 @@
   <div id="warning" role="status" hidden></div>
   <div id="saveState" role="status"></div>
   <div class="lanHelp" id="lanHelp" hidden><span id="lanIntro">Practice with Square on Windows. Extract the ZIP and open <b>Start Rangebook.cmd</b>. No Python install or GSPro needed.</span> <a id="securePage" hidden>Open HTTPS ↗</a> <a href="/Rangebook-Windows.zip" download>Download for Windows x64 ↓</a></div>
+  <button id="trainingLive" hidden></button>
+  <section id="training" hidden>
+    <div class="trainHeading">
+      <div><div class="label" id="trainingName"></div><h1>Training</h1></div>
+      <div class="actions"><button data-do="profile">Training profile</button><button class="dark" id="openStation" data-do="station">▷ Replay station</button></div>
+    </div>
+    <div class="trainTabs" id="trainTabs"></div>
+    <p id="trainMessage" role="status"></p>
+    <div id="trainBody"></div>
+  </section>
   <section id="home" hidden>
     <div class="line homeHead"><span class="label" id="homeInfo"></span>
       <div class="actions"><select id="homePick" aria-label="Choose a shot or swing"></select>
@@ -386,6 +396,27 @@
   <div class="line"><h2>Coaching history</h2><button class="close" aria-label="Close history">×</button></div>
   <p id="historyStatus" role="status"></p><div id="pastReviews"></div>
 </dialog>
+<dialog id="trainingBox">
+  <form id="trainingForm">
+    <div class="line"><h2 id="trainingTitle"></h2><button type="button" class="close" aria-label="Close">×</button></div>
+    <div id="trainingFields"></div><p id="trainingError" role="status"></p>
+    <div class="actions"><button class="primary" id="trainingSave">Save</button><button type="button" id="trainingCancel">Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="station">
+  <div class="line"><div><span class="label" id="stationPlayer"></span><h2 id="stationTitle">Replay station</h2></div>
+    <button class="close" aria-label="Close replay station">×</button></div>
+  <div id="bayGrid">
+    <div id="stationStage"><video id="stationFilm" controls playsinline muted controlslist="nofullscreen"></video><canvas id="stationPose"></canvas>
+      <div id="stationReady"><b>Ready for your next swing</b><p>Capture a video on the phone or this laptop using the same golfer. Keep this screen open.</p></div>
+    </div>
+    <div id="stationStats"></div>
+  </div>
+  <div class="actions"><label>Replay<select id="stationEvery"><option value="1">Every swing</option><option value="5">Every fifth</option><option value="miss">Outside target</option><option value="off">Manual</option></select></label>
+  <label>Speed<select id="stationRate"><option value=".5">½×</option><option value=".25">¼×</option><option value="1">1×</option></select></label>
+  <label class="check"><input id="stationTwice" type="checkbox"> Repeat twice</label>
+  <button id="stationLast">Replay latest</button><span id="stationStatus" role="status"></span></div>
+</dialog>
 <dialog id="coachBox">
   <div class="line"><h2 id="coachTitle">AI swing review</h2><button class="close" aria-label="Close review">×</button></div>
   <div id="coachOptions">
@@ -393,13 +424,14 @@
       <label>Practice focus<select id="coachFocus"></select></label>
       <label>Previous advice<select id="coachPrevious"></select></label>
     </div>
+    <label class="check"><input type="checkbox" id="useTraining"> Include my training profile and recent drill results</label>
     <div id="coachMeta"></div>
     <button id="refreshCoach" hidden>Update preview</button>
   </div>
   <p id="coachStatus" role="status"></p>
   <div id="coachSheets"></div><p id="coachContext"></p>
   <div id="coachConsent" hidden>
-    <p><b id="coachDestination"></b> Your focus, these stills, readings and any previous advice shown above will be sent. Confirm you have permission from everyone shown. The full recording, audio, profile name and notes stay in your library.</p>
+    <p><b id="coachDestination"></b> Your focus, these stills, readings and any training details or previous advice shown above will be sent. Confirm you have permission from everyone shown. The full recording, audio, profile name and notes stay in your library.</p>
     <div class="actions"><button class="primary" id="sendReview">Send review</button><button id="cancelReview">Cancel</button></div>
   </div>
   <div id="coachResult"></div>
@@ -421,4 +453,6 @@
 <script src="pose.js"></script>
 <script src="dashboard.js"></script>
 <script src="player.js"></script>
+<script src="range.js"></script>
+<script src="training.js"></script>
 </body></html>

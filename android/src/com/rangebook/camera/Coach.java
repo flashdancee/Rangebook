@@ -193,6 +193,13 @@ final class Coach {
         form.addView(a.text("Choose what to work on. No frames go to an AI provider until you confirm the preview.",14,MUTED));
         int[] goal={0};
         a.add(form,pick("Focus",GOALS,goal,0),0,52);
+        CheckBox training=new CheckBox(a);
+        training.setText("Include training goals, cues and progress");
+        training.setTextColor(INK);
+        training.setTextSize(14);
+        training.setMinHeight(a.dp(48));
+        form.addView(training);
+        form.addView(a.text("Optional for this review only. Check the exact details with the frames before sending.",13,MUTED));
         String[] previous={""};
         Button context=a.button("Previous review  ·  None   ▾",Color.WHITE,()->{});
         TextView quote=a.text("",13,MUTED);
@@ -249,6 +256,7 @@ final class Coach {
                             .put("hand",f[1]==0?"":hands[f[1]]));
                     }
                     JSONObject body=new JSONObject().put("op","preview").put("focus",GOALS[goal[0]]).put("clips",clips);
+                    if(training.isChecked())body.put("useProfile",true);
                     if(!previous[0].isEmpty())body.put("previous",previous[0]);
                     preview(body,shots.length);
                 }catch(JSONException e){hub.note("Refresh Swings first.");}
@@ -313,6 +321,11 @@ final class Coach {
             form.addView(a.text(readings(sheet.getJSONObject("launch")),14,INK));
             JSONArray offsets=sheet.optJSONArray("offsets");
             form.addView(a.text(offsets==null?"Even spacing across the clip":"Seconds from impact   "+offsets.join(", "),13,MUTED));
+        }
+        String training=data.optString("training","");
+        if(!training.isEmpty()){
+            form.addView(hub.caption("INCLUDED TRAINING DETAILS"));
+            form.addView(a.text(training,14,INK));
         }
         String context=data.optString("context","");
         if(!context.isEmpty()){

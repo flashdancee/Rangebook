@@ -29,6 +29,9 @@ final class ReviewHub {
     private final ArrayList<JSONObject> swings=new ArrayList<>();
     private final LinkedHashMap<String,JSONObject> chosen=new LinkedHashMap<>();
     private final Coach coach;
+    final Training training;
+    private static final int TRAIN=4;
+    private final AutoReplay pending=new AutoReplay();
     private Replay replay;
     private ListView list;
     private LinearLayout actions;
@@ -40,6 +43,7 @@ final class ReviewHub {
         this.header=header;
         this.body=body;
         coach=new Coach(this);
+        training=new Training(this);
         nav=a.line(true);
         nav.setPadding(a.dp(10),0,a.dp(10),a.dp(2));
         last=a.line(false);
@@ -62,16 +66,22 @@ final class ReviewHub {
     }
     private void tabs(){
         nav.removeAllViews();
-        String[] labels={"Practice","Swings","Coach"};
+        String[] labels={"Practice","Train","Swings","Coach"};
+        int[] pages={0,TRAIN,1,2};
         for(int i=0;i<labels.length;i++){
-            int target=i;
-            boolean current=screen==i||screen==3&&i==1;
+            int target=pages[i];
+            boolean current=screen==target||screen==3&&target==1;
             Button b=a.button(labels[i],current?INK:PAPER,()->show(target));
             b.setSelected(current);
+            b.setPadding(a.dp(2),0,a.dp(2),0);
+            b.setTextSize(13);
             a.add(nav,b,1,44);
         }
     }
-    void capture(String state,String mode){status.setText(state);saving.setText(mode);}
+    void capture(String state,String mode){
+        status.setText(state);saving.setText(mode);
+        training.cameraChanged();
+    }
     void identity(String server,int id,String name){
         golfer=name;
         if(owner==id&&host.equals(server))return;
@@ -83,6 +93,7 @@ final class ReviewHub {
         swings.clear();
         chosen.clear();
         coach.reset();
+        training.reset();
         show(0);
         notice="";
         last.removeAllViews();
@@ -145,6 +156,15 @@ final class ReviewHub {
         card();
         if(screen==1)library();
         if(screen==2){coach.render();if(updated)coach.resume();}
+        training.libraryChanged(next);
+        if(pending.id()!=null){
+            JSONObject shot=byId(pending.id());
+            if(shot!=null){
+                int lead=pending.consume(shot.optString("id"),SystemClock.elapsedRealtime(),
+                    screen==0&&a.autoReplayReady()&&!changing);
+                if(lead>=0){play(shot);if(replay!=null)replay.autoPlay(lead);}
+            }
+        }
     }
     private void show(int target){
         if(target!=0&&owner==0){a.configure();return;}
@@ -153,7 +173,9 @@ final class ReviewHub {
             replay=null;
             expand(false);
         }
+        pending.clear();
         screen=target;
+        fitHeader();
         choosing=false;chosen.clear();
         page.setVisibility(target==0?View.GONE:View.VISIBLE);
         body.setImportantForAccessibility(target==0?View.IMPORTANT_FOR_ACCESSIBILITY_AUTO:
@@ -164,7 +186,30 @@ final class ReviewHub {
         tabs();
         if(target==1){library();refresh();}
         if(target==2){coach.show(content);refresh();}
+        if(target==TRAIN)training.show(content);
+        training.visibility();
     }
+    boolean trainingVisible(){return screen==TRAIN;}
+    boolean practiceVisible(){return screen==0;}
+    void practice(){show(0);}
+    void train(){show(TRAIN);}
+    void trainingReplay(String clip){
+        JSONObject shot=byId(clip);
+        if(shot==null){refresh();note("Refreshing swings. Try the replay again.");}
+        else play(shot);
+    }
+    void cancelPendingReplay(){pending.clear();}
+    void captured(String id,double lead){
+        if(screen==0&&foreground&&a.hasWindowFocus())pending.arm(id,lead,SystemClock.elapsedRealtime());
+    }
+    void touch(int action){
+        if(action==MotionEvent.ACTION_DOWN){
+            pending.touch(true,SystemClock.elapsedRealtime());
+            if(replay!=null)replay.takeOver();
+        }else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)
+            pending.touch(false,SystemClock.elapsedRealtime());
+    }
+    void returnFromAuto(Replay from){if(replay==from&&screen==3)show(0);}
     boolean historyVisible(){return screen==2;}
     void history(){show(2);}
     boolean back(){
@@ -174,15 +219,31 @@ final class ReviewHub {
         else show(screen==3?previous:0);
         return true;
     }
-    void pause(){foreground=false;if(replay!=null)replay.pause();}
-    void resume(){foreground=true;coach.resume();}
+    void pause(){
+        foreground=false;
+        training.visibility();
+        pending.touch(false,SystemClock.elapsedRealtime());
+        pending.clear();
+        if(replay!=null){
+            if(replay.isAutomatic())show(0);else replay.pause();
+        }
+    }
+    void resume(){foreground=true;coach.resume();training.resume();}
     void close(){
         ++epoch;
         if(replay!=null)replay.close();
         main.removeCallbacksAndMessages(null);
         requests.shutdownNow();
     }
-    void resize(){if(replay!=null)replay.resize();}
+    private void fitHeader(){
+        boolean wide=a.getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        header.setVisibility(expanded||trainingVisible()&&wide?View.GONE:View.VISIBLE);
+    }
+    void resize(){
+        fitHeader();
+        if(replay!=null)replay.resize();
+        if(trainingVisible())training.render(false);
+    }
     void expand(boolean on){
         expanded=on;
         for(View v:new View[]{header,nav,page.getChildAt(0)})v.setVisibility(on?View.GONE:View.VISIBLE);

@@ -186,13 +186,15 @@ final class Capture {
 
     private void append(Frame frame){
         if(!buffer.append(frame))return;
-        for(int i=recordings.size()-1;i>=0;i--){
+        int pending=recordings.size();
+        for(int i=pending-1;i>=0;i--){
             Recording clip=recordings.get(i);
             boolean overflow=queuedBytes.get()>16L*1024*1024;
             if(!overflow)clip.enqueue(frame);
             if(overflow || frame.time>=clip.until)finish(clip);
         }
-        if(frame.time-lastReport>=300_000 && buffer.duration()>0){
+        // An upload on a fast LAN can finish before the next ordinary countdown tick.
+        if((recordings.size()!=pending||frame.time-lastReport>=300_000)&&buffer.duration()>0){
             lastReport=frame.time;
             report();
         }

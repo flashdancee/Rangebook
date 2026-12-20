@@ -68,7 +68,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         }));
     }
     private Button start,save,connect,profile,format,view,club,settings,update;
-    private CheckBox share;
+    private CheckBox share,autoReplay;
     private TextView rate,info,sync,ble,empty;
     private int golferIndex,clubIndex,viewIndex;
     private final String[] views={"Down the line","Face on","Other"};
@@ -165,11 +165,10 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         LinearLayout panel=line(false);
         panel.setPadding(dp(12),dp(6),dp(12),dp(6));
         tools.addView(panel);
+        panel.addView(hub.training.prompt);
         panel.addView(hub.last);
         profile=button("Choose golfer",Color.WHITE,this::selectGolfer);
-        club=button(clubs[clubIndex]+"  ▾",Color.WHITE,()->choose("Club",clubs,clubIndex,i->{
-            clubIndex=i;club.setText(clubs[i]+"  ▾");prefs.edit().putInt("club",i).apply();
-        }));
+        club=button(clubs[clubIndex]+"  ▾",Color.WHITE,()->chooseClub(()->{}));
         view=button(views[viewIndex]+"  ▾",Color.WHITE,()->choose("Camera angle",views,viewIndex,i->{
             viewIndex=i;view.setText(views[i]+"  ▾");prefs.edit().putInt("angle",i).apply();
         }));
@@ -184,6 +183,16 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         save=button("Save manually",GREEN,()->shot(null,clubIndex,left()));
         save.setTextSize(17);
         add(panel,save,0,50);
+        autoReplay=new CheckBox(this);
+        autoReplay.setText("Auto replay after upload");
+        autoReplay.setTextSize(14);
+        autoReplay.setTextColor(INK);
+        autoReplay.setChecked(prefs.getBoolean("autoReplay",false));
+        autoReplay.setOnCheckedChangeListener((b,on)->{
+            prefs.edit().putBoolean("autoReplay",on).apply();
+            hub.cancelPendingReplay();
+        });
+        panel.addView(autoReplay,-1,dp(48));
         share=new CheckBox(this);
         share.setText("Share preview on this Rangebook network");
         share.setTextSize(13);
@@ -366,6 +375,23 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     private int owner(){return golfers.isEmpty()?0:golfers.get(golferIndex).optInt("id");}
     public boolean left(){return !golfers.isEmpty()&&"LH".equals(golfers.get(golferIndex).optString("hand"));}
     public int club(){return clubIndex;}
+    boolean recording(){return active!=null;}
+    boolean squareConnected(){return square!=null;}
+    boolean autoReplayReady(){
+        return foreground&&active!=null&&remaining==0&&!finishThenStop&&autoReplay.isChecked()&&hasWindowFocus();
+    }
+    void chooseClub(Runnable done){
+        choose("Club in hand",clubs,clubIndex,i->{
+            clubIndex=i;
+            club.setText(clubs[i]+"  ▾");
+            prefs.edit().putInt("club",i).apply();
+            done.run();
+        });
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        if(hub!=null)hub.touch(event.getActionMasked());
+        return super.dispatchTouchEvent(event);
+    }
     private void refresh(){
         String origin=host;
         if(origin.isEmpty()){configure();return;}
@@ -504,6 +530,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         camera.post(()->c.open(getSystemService(CameraManager.class),surface));
     }
     private void stop(){
+        hub.cancelPendingReplay();
         finishThenStop=false;
         remaining=0;
         if(square!=null)square.stop("Square disconnected");
@@ -576,6 +603,8 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             main.post(()->{
                 double before=meta.optDouble("lead"),after=meta.optDouble("tail");
                 if(!host.equals(meta.optString("host"))||owner()!=meta.optInt("owner")){retry();return;}
+                if(session!=null&&session.equals(meta.optString("session"))&&active!=null&&autoReplay.isChecked())
+                    hub.captured(meta.optString("id"),before);
                 int goal=meta.optInt("window",10);
                 info.setText((meta.has("reading")?"Square":"Manual")+" #"+(++clipCount)+" saved  ·  "+
                      String.format(Locale.US,"%.1fs before / %.1fs after",before,after)+

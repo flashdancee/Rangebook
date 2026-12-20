@@ -84,6 +84,7 @@ const Coach=(()=>{
     $('coachTitle').textContent=shots.length===2?'Compare with AI':'Analyse swing with AI';
     $('coachResult').textContent='';$('coachContext').textContent='';sheets.replaceChildren();
     $('coachMeta').replaceChildren();focus.value=goals[0];
+    $('useTraining').checked=false;
     previous.innerHTML=option('','None');
     show('coachConsent',false);show('coachOptions',true);show('refreshCoach',false);
     box.showModal();
@@ -103,7 +104,7 @@ const Coach=(()=>{
             (s.clip.squareTail&&s.clip.triggerAt>.75?s.clip.triggerAt-.45:null);
         }
         if(!active())return;
-        const data=await request({op:'preview',clips,focus:focus.value,previous:previous.value||undefined});
+        const data=await request({op:'preview',clips,useProfile:$('useTraining').checked,focus:focus.value,previous:previous.value||undefined});
         if(!active())return;
         metadata(data.sheets);
         sheets.replaceChildren();
@@ -118,7 +119,7 @@ const Coach=(()=>{
             s.offsets?'Seconds from impact '+s.offsets.join(', '):'Even spacing across clip'].filter(Boolean).join(' · ');
           sheets.append(image,caption);
         }
-        $('coachContext').textContent=data.context?'Previous feedback included\n'+data.context:'';
+        $('coachContext').textContent=[data.training?'Training context included\n'+data.training:'',data.context?'Previous feedback included\n'+data.context:''].filter(Boolean).join('\n\n');
         status.textContent='Check the frames before sending. Adjust impact if needed. Preview expires in three minutes.';
         $('coachDestination').textContent=data.destination+' · '+data.model+'. '+(data.subscription?'Uses the server’s subscription.':'Uses the server’s paid API account.');
         $('sendReview').textContent='Send to '+data.destination;

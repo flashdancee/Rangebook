@@ -38,8 +38,10 @@ async function boot(){
   if(library.local){if(!rounds)switchMode('test');}
   else {
     Dashboard.setup();
+    Training.setup();
     switchMode(sessionStorage.getItem('open-phone-swings')?'swings':'home');
     sessionStorage.removeItem('open-phone-swings');
+    Training.resume();
   }
 }
 function showRounds(){
@@ -54,6 +56,9 @@ function switchMode(next,session){
   if(next==='course'&&!rounds)return;
   mode=next;
   show('home',mode==='home');
+  show('training',mode==='train');
+  Training.modeChanged();
+  $('trainTab').setAttribute('aria-pressed',mode==='train');
   $('homeTab').setAttribute('aria-pressed',mode==='home');
   Dashboard.stop();
   const course=mode==='course', test=mode==='test';
@@ -64,6 +69,7 @@ function switchMode(next,session){
   if(mode==='swings'){$('clip').pause();renderGallery();return;}
   $('gallery').replaceChildren();
   if(mode==='home'){video.pause();Dashboard.render();return;}
+  if(mode==='train'){video.pause();Training.open();return;}
   if(mode==='log'){renderTrends();renderJournal();$('clip').pause();return;}
   if(test){
     current=session??current??tests[0]??sample;
@@ -331,7 +337,7 @@ async function attach(file){
   }else{
     release(shot);clipStore.set(shot,{file,url:URL.createObjectURL(file),marks:[null,null,null],note:''});
   }
-  if(mode==='log'||mode==='swings'||mode==='home')return;
+  if(mode==='log'||mode==='swings'||mode==='home'||mode==='train')return;
   renderLog();selectShot(selected,true);
 }
 function showPlayer(c){

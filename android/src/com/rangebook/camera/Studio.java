@@ -56,6 +56,20 @@ final class Studio {
                 c.setRequestProperty("Content-Type","application/json");
                 try(OutputStream out=c.getOutputStream()){out.write(bytes);}
             }
+            if(path.equals("training")&&body!=null){
+                int status=c.getResponseCode();
+                if(status==400||status==409){
+                    String message="";
+                    try(InputStream in=c.getErrorStream()){
+                        byte[] bytes=new byte[4096];
+                        int n=0,read;
+                        while(in!=null&&n<bytes.length&&(read=in.read(bytes,n,bytes.length-n))>0)n+=read;
+                        if(n>0)message=new JSONObject(new String(bytes,0,n,"UTF-8")).optString("error");
+                    }catch(JSONException ignored){}
+                    throw new RejectedMessage(!message.isEmpty()?message:status==409?
+                        "Session changed. Check the current shot.":"Check the training details.");
+                }
+            }
             JSONObject data=response(c,coach?3*1024*1024:8*1024*1024);
             if(data.has("error")&&!data.isNull("error"))throw new RejectedMessage(data.getString("error"));
             return data;
