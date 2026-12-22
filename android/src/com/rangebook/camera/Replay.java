@@ -10,7 +10,7 @@ import org.json.*;
 import static com.rangebook.camera.MainActivity.*;
 import static com.rangebook.camera.ReviewHub.*;
 
-/** One clock, an impact-relative overlap, and independent video/pose surfaces. */
+/** One clock, an impact-relative overlap, and independent video surfaces. */
 final class Replay {
     private final ReviewHub hub;
     private final MainActivity a;
@@ -22,7 +22,7 @@ final class Replay {
     private final SeekBar seek;
     private final Button play,expand;
     private Button speed;
-    private final Button[] phases=new Button[4];
+    private final Button impactButton;
     private final ReplayMath range=new ReplayMath();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private boolean closed,playing,ready,failed,dragging,full;
@@ -48,7 +48,7 @@ final class Replay {
     }
     private void startAuto(){
         if(!automatic||closed||failed)return;
-        int hit=tracks[0].phase[2];
+        int hit=tracks[0].hit;
         int centre=hit>=0?hit:Math.max(0,autoLead-1200);
         autoEnd=Math.min(range.end,centre+1650);
         jump(centre-(hit>=0?2000:3000));
@@ -121,34 +121,17 @@ final class Replay {
         speed.setContentDescription("Replay speed");
         for(Button b:new Button[]{play,step(-1),step(1),speed})a.add(transport,b,1,44);
         controls.addView(transport);
-        LinearLayout jumps=a.line(true);
-        String[] names={"Takeaway","Top","Impact","Finish"};
-        for(int i=0;i<4;i++){
-            int n=i;
-            phases[i]=a.button(names[i],PAPER,()->jump(tracks[0].phase[n]));
-            phases[i].setTextSize(12);
-            phases[i].setPadding(0,0,0,0);
-            phases[i].setEnabled(false);
-            a.add(jumps,phases[i],i==0?1.35f:1,42);
+        impactButton=a.button("Jump to impact",PAPER,()->jump(tracks[0].hit));
+        impactButton.setVisibility(View.GONE);
+        if(tracks.length==1){
+            Button mark=a.button("Mark impact here",Color.WHITE,()->mark(tracks[0]));
+            a.pair(controls,mark,impactButton);
+        }else{
+            LinearLayout row=a.line(true);
+            for(Player t:tracks)a.add(row,a.button("Mark "+t.letter()+" impact",Color.WHITE,()->mark(t)),1,46);
+            controls.addView(row);
+            a.add(controls,impactButton,0,44);
         }
-        controls.addView(jumps);
-        LinearLayout layers=a.line(true);
-        for(String name:new String[]{"Skeleton","Head trail"}){
-            boolean bones=name.equals("Skeleton");
-            CheckBox toggle=new CheckBox(a);
-            toggle.setText(name);
-            toggle.setTextColor(INK);
-            toggle.setTextSize(13);
-            toggle.setChecked(bones);
-            toggle.setOnCheckedChangeListener((v,on)->{
-                for(Player t:tracks){
-                    if(bones)t.pose.bones=on;else t.pose.trail=on;
-                    t.pose.invalidate();
-                }
-            });
-            a.add(layers,toggle,1,40);
-        }
-        controls.addView(layers);
         hint=a.text("",12,MUTED);
         controls.addView(hint);
         if(hub.enabled)a.add(controls,a.button(shots.length==1?"Analyse swing with AI":"Compare with AI",INK,this::analyse),0,48);
@@ -172,22 +155,12 @@ final class Replay {
             controls.addView(a.text(date(s)+(s.optDouble("fps",0)>0?"  ·  "+fmt(s.optDouble("fps"))+" fps":""),13,MUTED));
             t.detail=a.text("",13,INK);
             controls.addView(t.detail);
-            a.add(controls,a.button("Use current frame as "+(shots.length==1?"":t.letter()+" ")+"impact",Color.WHITE,()->{
-                if(!ready)return;
-                pause();
-                int current=position+(t.index==1?range.offset:0);
-                t.phase[2]=current;
-                t.marked=true;
-                align();
-                jump(tracks[0].phase[2]>=0?tracks[0].phase[2]:position);
-            }),0,48);
         }
         controls.addView(a.text("Impact changes apply to this replay and its coach preview only. Frame steps use average fps.",12,MUTED));
-        if(shots.length==1&&!shots[0].optBoolean("course"))
-            a.add(controls,a.button("Video consistency",Color.WHITE,()->hub.training.focusClip(shots[0].optString("id"))),0,48);
+        if(shots.length==1&&shots[0].has("monitor")&&!shots[0].optBoolean("course"))
+            a.add(controls,a.button("Shot consistency",Color.WHITE,()->hub.training.focusClip(shots[0].optString("id"))),0,48);
         if(hub.enabled)a.add(controls,a.button("Coach history",PAPER,hub::history),0,48);
         resize();
-        for(Player t:tracks)t.loadPose();
     }
     private void metric(LinearLayout row,String name,String value){
         LinearLayout col=a.line(false);
@@ -218,37 +191,41 @@ final class Replay {
         tools.setLayoutParams(new LinearLayout.LayoutParams(wide?a.dp(Math.min(328,cfg.screenWidthDp*43/100)):-1,wide?-1:a.dp(height)));
     }
     double impact(JSONObject shot){
-        for(Player t:tracks)if(shots[t.index]==shot)return t.phase[2]/1000.;
+        for(Player t:tracks)if(shots[t.index]==shot)return t.hit/1000.;
         return -1;
     }
     private void analyse(){
         pause();
         double[] hits=new double[tracks.length];
-        for(Player t:tracks)hits[t.index]=t.phase[2]/1000.;
+        for(Player t:tracks)hits[t.index]=t.hit/1000.;
         hub.analyse(shots,hits);
     }
     private void align(){
         Player first=tracks[0],second=tracks.length==2?tracks[1]:null;
-        range.align(first.duration,second==null?0:second.duration,first.phase[2],second==null?-1:second.phase[2]);
+        range.align(first.duration,second==null?0:second.duration,first.hit,second==null?-1:second.hit);
         seek.setMax(Math.max(0,range.end-range.start-1));
         describe();
+    }
+    private void mark(Player t){
+        if(!ready)return;
+        pause();
+        t.hit=position+(t.index==1?range.offset:0);
+        t.marked=true;
+        align();
+        jump(tracks[0].hit>=0?tracks[0].hit:position);
     }
     private void describe(){
         boolean both=true;
         for(Player t:tracks){
-            int[] p=t.phase;
-            String hit=p[2]<0?"Impact unavailable":(t.marked?"Marked":"Approx.")+" impact "+fmt(p[2]/1000.)+" s";
-            if(p[2]<0)both=false;
-            String tempo=p[0]>=0&&p[1]>p[0]&&p[2]>p[1]?"  ·  Tempo "+fmt((p[1]-p[0])/(double)(p[2]-p[1]))+"∶1":"";
-            t.detail.setText(hit+tempo+"\n"+t.tracking);
+            if(t.hit<0)both=false;
+            t.detail.setText(t.hit<0?"Impact not marked":(t.marked?"Marked":"Approx.")+
+                String.format(Locale.US," impact %.3f s",t.hit/1000.));
         }
-        for(int j=0;j<4;j++){
-            int time=tracks[0].phase[j];
-            boolean available=ready&&time>=range.start&&time<range.end;
-            phases[j].setEnabled(available);
-            phases[j].setAlpha(available?1:.38f);
-        }
-        hint.setText(tracks.length==2?(both?"Synced at impact  ·  Jumps follow A":"Synced at start  ·  Set both impacts below"):tracks[0].tracking);
+        int hit=tracks[0].hit;
+        impactButton.setVisibility(hit>=range.start&&hit<range.end?View.VISIBLE:View.GONE);
+        if(tracks.length==2)hint.setText(both?"Synced at impact   ·   Jumps follow A":"Synced at start   ·   Mark both impacts to align");
+        else hint.setText(hit<0?"Pause at ball contact to center the coaching frames.":
+            String.format(Locale.US,"%s impact   ·   %.3f s",tracks[0].marked?"Marked":"Approximate",hit/1000.));
     }
     private void prepared(){
         if(closed||failed)return;
@@ -256,7 +233,7 @@ final class Replay {
         ready=true;
         seek.setEnabled(true);
         align();
-        int hit=tracks[0].phase[2];
+        int hit=tracks[0].hit;
         if(automatic)startAuto();else jump(hit>=0?hit-2000:0);
     }
     private void display(int t){
@@ -291,7 +268,6 @@ final class Replay {
                 if(!dragging)display(current);
                 for(Player t:tracks){
                     int now=t.index==0?current:t.media.getCurrentPosition();
-                    t.draw(now);
                     if(t.index==1&&Math.abs(now-current-range.offset)>85&&SystemClock.uptimeMillis()>correction){
                         correction=SystemClock.uptimeMillis()+650;
                         t.seek(current+range.offset);
@@ -321,14 +297,14 @@ final class Replay {
         failed=true;pause();ready=false;seek.setEnabled(false);
         if(automatic)handler.postDelayed(returnToCamera,600);
         clock.setText("Unavailable");
-        hint.setText("Couldn’t play this clip. Check Wi-Fi, try one swing, or use the web player.");
+        hint.setText(a.local()?"This video is no longer available. Refresh Swings.":"Couldn’t play this clip. Check Wi-Fi, try one swing, or use the web player.");
         hub.note(hint.getText().toString());
     }
     void close(){
         closed=true;pause();
         handler.removeCallbacksAndMessages(null);
         for(Player t:tracks){
-            t.source.close();
+            if(t.source!=null)t.source.close();
             t.media.release();
             if(t.surface!=null)t.surface.release();
         }
@@ -337,33 +313,28 @@ final class Replay {
         final int index;
         final MediaPlayer media=new MediaPlayer();
         final FrameLayout stage=new FrameLayout(a),picture=new FrameLayout(a);
-        final PoseLayer pose=new PoseLayer(a);
         final TextureView texture=new TextureView(a);
-        final int[] phase={-1,-1,-1,-1};
+        int hit=-1;
         final StudioVideo source;
         Surface surface;
         TextView detail;
-        double aspect=16./9,poseAspect;
+        double aspect=16./9;
         int duration;
         boolean loaded,marked;
-        String tracking="Checking tracking…";
         Player(int index){
             this.index=index;
             JSONObject s=shots[index];
-            source=new StudioVideo(hub.host,hub.owner,s.optString("id"),s.optLong("size"));
+            source=a.local()?null:new StudioVideo(hub.host,hub.owner,s.optString("id"),s.optLong("size"));
             texture.setSurfaceTextureListener(this);
             picture.addView(texture);
-            picture.addView(pose);
             picture.setOnClickListener(v->toggle());
             stage.addView(picture);
             TextView label=a.text((shots.length==2?letter()+"   ·   ":"")+s.optString("view"),12,PAPER);
             label.setBackgroundColor(0xa3103a29);
             stage.addView(label,new FrameLayout.LayoutParams(-2,-2,Gravity.START|Gravity.TOP));
             stage.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
-            times(s.optJSONArray("phases"),false);
-            times(s.optJSONArray("marks"),true);
             marked=s.optJSONArray("marks")!=null&&!s.optJSONArray("marks").isNull(2);
-            if(!s.isNull("impact"))phase[2]=(int)Math.round(s.optDouble("impact")*1000);
+            if(!s.isNull("impact"))hit=(int)Math.round(s.optDouble("impact")*1000);
             media.setOnErrorListener((m,w,e)->{fail();return true;});
             media.setOnVideoSizeChangedListener((m,w,h)->{
                 if(w<=0||h<=0||closed)return;
@@ -374,56 +345,20 @@ final class Replay {
                 if(closed)return;
                 duration=m.getDuration();
                 if(duration<=0){fail();return;}
-                for(int i=0;i<4;i++)if(phase[i]>=duration)phase[i]=-1;
+                if(hit>=duration)hit=-1;
                 m.setVolume(0,0);
                 prepared();
             });
             media.setOnCompletionListener(m->{if(!closed)end();});
-            media.setOnSeekCompleteListener(m->{if(!closed&&ready)draw(m.getCurrentPosition());});
         }
         String letter(){return index==0?"A":"B";}
-        void times(JSONArray times,boolean overwrite){
-            if(times==null)return;
-            for(int i=0;i<4;i++)if(!times.isNull(i)&&(overwrite||phase[i]<0))
-                phase[i]=(int)Math.round(times.optDouble(i)*1000);
-        }
-        void loadPose(){
-            if(closed)return;
-            hub.call("analysis/"+shots[index].optString("id"),null,data->{
-                if(closed)return;
-                String state=data.optString("status");
-                JSONObject summary=data.optJSONObject("summary");
-                if(summary!=null&&summary.optBoolean("usable")){
-                    pose.frames=data.optJSONArray("frames");
-                    poseAspect=summary.optDouble("aspect",0);
-                    JSONObject events=summary.optJSONObject("events");
-                    if(events!=null)times(events.optJSONArray("times"),false);
-                    tracking="Tracking ready  ·  Phase jumps are estimates";
-                    fit();pose.invalidate();
-                    if(ready){
-                        align();
-                        if(!playing)jump(position);
-                    }
-                }else if(state.equals("queued")||state.equals("running")){
-                    tracking="Tracking "+state+"…";
-                    handler.postDelayed(this::loadPose,3500);
-                }else tracking=state.equals("ready")?"No consistent pose found":"Tracking unavailable";
-                describe();
-            },e->{if(!closed){tracking="Tracking unavailable";describe();}});
-        }
         void fit(){
-            int[] size=ReplayMath.fit(stage.getWidth(),stage.getHeight(),poseAspect>0?poseAspect:aspect);
+            int[] size=ReplayMath.fit(stage.getWidth(),stage.getHeight(),aspect);
             if(size[0]>0&&size[1]>0)picture.setLayoutParams(new FrameLayout.LayoutParams(size[0],size[1],Gravity.CENTER));
-        }
-        void draw(int time){
-            pose.time=time;
-            pose.start=Math.max(phase[0],0);
-            pose.invalidate();
         }
         void seek(int time){
             try{
                 media.seekTo(Math.max(0,Math.min(duration-1,time)),MediaPlayer.SEEK_CLOSEST);
-                draw(time);
             }catch(RuntimeException e){fail();}
         }
         public void onSurfaceTextureAvailable(SurfaceTexture s,int w,int h){
@@ -433,7 +368,8 @@ final class Replay {
                 media.setSurface(surface);
                 if(!loaded){
                     loaded=true;
-                    media.setDataSource(source);
+                    if(source!=null)media.setDataSource(source);
+                    else media.setDataSource(a.phone.file(shots[index].getString("id")).getAbsolutePath());
                     media.prepareAsync();
                 }else if(ready)seek(position+(index==1?range.offset:0));
             }catch(Exception e){fail();}

@@ -2,7 +2,11 @@
 
 A local golf practice app for webcam replay, swing comparison, personal baselines and launch monitor data. It runs without an account or cloud API. The optional analysis worker processes saved videos on your machine. The default app also works on its own without downloading a model.
 
-## Open the app
+## Start on Android
+
+Install the [Android app](android/README.md) and choose **Get started on this phone**. Local profiles, Square Bluetooth, recording, replay, training and statistical coaching run offline. The optional ChatGPT connection runs directly from the phone after sign-in. A rolling video limit defaults to 100 per phone. Export a backup before uninstalling. Choose Studio only if you want to use an existing server library.
+
+## Open the web app
 
 Open [Rangebook on localhost](http://127.0.0.1:8787/) in a current Chromium browser after starting one of these configurations from the project folder.
 
@@ -32,17 +36,17 @@ The dashboard combines the paper and forest palette of [Links Almanac](concepts/
 
 ## Training
 
-Select a golfer and open **Training** on a laptop or **Train** on Android. Set your weekly goal, start a drill, play one of seven games or establish a baseline with the 30-shot Rangebook Combine. The server keeps the active session synchronized. Connect Square on one device. For phone capture with laptop playback, open the laptop’s **Replay station** under the same golfer.
+Select a golfer and open **Training** on a laptop or **Train** on Android. Set your weekly goal, start a drill, play one of seven games or establish a baseline with the 30-shot Rangebook Combine. In Studio mode, the server keeps the active session synchronized. Phone sessions stay on the device. Connect Square on one device. For phone capture with laptop playback, open the laptop’s **Replay station** under the same golfer.
 
-Use the virtual bag and wedge matrix to calibrate distances. Monitor-based landing positions are estimates. Choose three comparable reference swings for consistency scoring with the local analysis worker. See the [training guide and API](docs/training-api.md) for scoring, shared sessions, replay and coaching privacy.
+Use the virtual bag and wedge matrix to calibrate distances. Monitor-based landing positions are estimates. Android compares shot groups using launch data. On the web, choose three comparable reference swings for video consistency scoring with the analysis worker. See the [training guide and API](docs/training-api.md) for scoring, shared sessions, replay and coaching privacy.
 
 ## Android camera
 
-The optional [native Android app](android/README.md) uses Camera2, a rolling video buffer and direct Square Home Bluetooth. Choose a golfer and a lens, then check the measured frame rate on the viewfinder. It offers 120 or 240 fps when the selected camera reports compatible high-speed modes. Use **Live → Android camera** in the HTTPS web app to install a published APK or see a framing preview. In the Android app, Square saves three seconds before and after the trigger, plus reporting delay and keyframe allowance. **Studio → Long Square clips** restores the longer window. Camera-only manual or volume-button saves still use ten seconds each side.
+The optional [native Android app](android/README.md) uses Camera2, a rolling video buffer and direct Square Home Bluetooth. Choose a golfer and a lens, then check the measured frame rate on the viewfinder. It offers 120 or 240 fps when the selected camera reports compatible high-speed modes. Use **Live → Android camera** in the HTTPS web app to install a published APK or see a framing preview. In the Android app, Square saves three seconds before and after the trigger, plus reporting delay and keyframe allowance. **Settings → Long Square clips** restores the longer window. Camera-only manual or volume-button saves still use ten seconds each side.
 
-Keep the app open to maintain live capture while using **Last shot**, **Swings** or **Coach**. Use **Expand** for a larger replay with skeleton and head path, speed controls, frame steps and available phase jumps. On the web, choose **Expand** in Dashboard or Swing review to keep the overlay with your video. Choose two saved swings to compare them.
+Keep the app open to maintain live capture while using **Last shot**, **Swings** or **Coach**. Use **Expand** for a larger replay with speed controls, frame steps and impact marking. On the web, choose **Expand** in Dashboard or Swing review to keep the overlay with your video. Choose two saved swings to compare them.
 
-Use **Swings → •••** for one clip or **Select** for several. **Remove video only** keeps shot readings and scores. **Delete swing** removes a practice shot from the log and statistics. Course shots are protected. The last link removes the studio video, local tracking and associated coaching including comparisons. Check the golfer and shot details before confirming. Files outside the studio are unaffected. If another device updates the library, refresh and select again.
+Use **Swings → •••** for one clip or **Select** for several. **Remove video only** keeps shot readings and scores. **Delete swing** removes a practice shot from the log and statistics. Course shots are protected. In Studio mode, the last link removes the studio video, local tracking and associated coaching including comparisons. Check the golfer and shot details before confirming. Files outside the studio are unaffected. If another device updates the library, refresh and select again.
 
 ## Direct webcam and Square capture over HTTPS
 

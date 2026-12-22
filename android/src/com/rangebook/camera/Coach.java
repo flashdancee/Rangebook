@@ -23,7 +23,7 @@ final class Coach {
     private LinearLayout feed;
     private int generation;
     private boolean loading,loaded;
-    private String error="";
+    private String error="",advice="";
     private final Runnable poll=this::fetch;
 
     Coach(ReviewHub hub){this.hub=hub;a=hub.a;}
@@ -32,7 +32,7 @@ final class Coach {
         ++generation;
         hub.main.removeCallbacks(poll);
         reviews=new JSONArray();jobs=new JSONArray();
-        progress=null;
+        progress=null;advice="";
         loaded=loading=false;
         error="";
     }
@@ -57,6 +57,7 @@ final class Coach {
             loading=false;
             loaded=true;
             error="";
+            advice=data.optString("advice","");
             progress=data.optJSONObject("progress");
             reviews=data.optJSONArray("reviews");
             jobs=data.optJSONArray("jobs");
@@ -131,12 +132,28 @@ final class Coach {
         int y=scroll.getScrollY();
         feed.removeAllViews();
         LinearLayout header=a.line(true);
-        a.add(header,hub.title("Coach history",23),1,-2);
+        a.add(header,hub.title(a.local()?"Your coach":"Coach history",23),1,-2);
         header.addView(a.button("Refresh",Color.WHITE,()->{hub.refresh();fetch();}),a.dp(84),a.dp(46));
         feed.addView(header);
         feed.addView(hub.caption(hub.golfer+"   ·   "+reviews.length()+(reviews.length()==1?" REVIEW":" REVIEWS")));
         if(!error.isEmpty())feed.addView(a.text(error,14,INK));
         else if(!loaded)feed.addView(a.text("Loading history…",14,MUTED));
+        if(a.local()){
+            if(!advice.isEmpty()){
+                LinearLayout card=hub.panel();
+                android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+                bg.setCornerRadius(a.dp(14));bg.setColor(0xffe8efda);card.setBackground(bg);
+                card.addView(hub.caption("SHOT FEEDBACK   ·   ON THIS PHONE"));
+                card.addView(a.text(advice,16,INK));a.add(feed,card,0,-2);
+            }
+            PlanAccount account=a.phone.account;
+            feed.addView(hub.title("Swing reviews",20));
+            feed.addView(a.text(account.ready()?"Using ChatGPT plan   ·   "+account.model():
+                "Review one or two swings with your ChatGPT account. You decide what to share.",14,MUTED));
+            a.add(feed,a.button(account.ready()?"ChatGPT settings":account.active()?"Sign-in in progress":"Continue with ChatGPT",
+                INK,a::accountOptions),0,48);
+            if(account.ready())a.add(feed,a.button("Manage usage",PAPER,()->new PlanMenu(a,()->{}).manage()),0,42);
+        }
         snapshot();
         if(loaded)feed.addView(a.text(hub.enabled?"Open a replay to choose a focus and preview six frames per swing.":
             "New AI reviews are off at this studio. Saved reviews are still available.",14,MUTED));
@@ -189,7 +206,7 @@ final class Coach {
     }
     void setup(JSONObject[] shots,double[] hits){
         LinearLayout form=hub.panel();
-        form.addView(hub.caption(hub.golfer+"   ·   STUDIO PREVIEW"));
+        form.addView(hub.caption(hub.golfer+(a.local()?"   ·   PHONE PREVIEW":"   ·   STUDIO PREVIEW")));
         form.addView(a.text("Choose what to work on. No frames go to an AI provider until you confirm the preview.",14,MUTED));
         int[] goal={0};
         a.add(form,pick("Focus",GOALS,goal,0),0,52);
@@ -265,7 +282,7 @@ final class Coach {
     }
     private void preview(JSONObject body,int count){
         AlertDialog wait=new AlertDialog.Builder(a).setTitle("Preparing frames…")
-            .setMessage("Your studio is preparing a local preview. Nothing has been sent to the provider.")
+            .setMessage(a.local()?"Selecting six frames on this phone. Nothing has been sent.":"Your studio is preparing a local preview. Nothing has been sent to the provider.")
             .setNegativeButton("Cancel",null).show();
         hub.call("coach",body,data->{
             if(!wait.isShowing())return;
@@ -292,7 +309,7 @@ final class Coach {
         LinearLayout form=hub.panel();
         form.addView(hub.title(data.getString("focus"),20));
         form.addView(a.text(provider+"   ·   "+data.getString("model"),14,INK));
-        form.addView(a.text(data.optBoolean("subscription")?"Uses the studio subscription.":"Uses the studio’s paid API account.",14,MUTED));
+        form.addView(a.text(a.local()?(data.optBoolean("connected")?"Using ChatGPT plan":"Connect ChatGPT in Coach to send a review."):data.optBoolean("subscription")?"Uses the studio subscription.":"Uses the studio’s paid API account.",14,MUTED));
         for(int i=0;i<count;i++){
             JSONObject sheet=sheets.getJSONObject(i);
             byte[] jpeg=Base64.decode(sheet.getString("image"),Base64.DEFAULT);
@@ -333,9 +350,14 @@ final class Coach {
             form.addView(a.text(context,14,INK));
         }
         form.addView(a.text("Share these frames, details, focus and any displayed context with "+provider+
-            "? Get permission from everyone pictured. The full video stays at your studio. Preview expires in three minutes.",14,INK));
+            "? Get permission from everyone pictured. The full video stays in your library. Preview expires in three minutes.",14,INK));
         int owner=hub.owner;
         String host=hub.host;
+        if(a.local()&&!data.optBoolean("connected")){
+            new AlertDialog.Builder(a).setTitle("Local preview").setView(hub.scroll(form))
+                .setPositiveButton("ChatGPT settings",(d,i)->a.accountOptions()).setNegativeButton("Close",null).show();
+            return;
+        }
         Button send=a.button("Send to "+provider,INK,()->{});
         a.add(form,send,0,52);
         AlertDialog dialog=new AlertDialog.Builder(a).setTitle("Confirm AI review").setView(hub.scroll(form))

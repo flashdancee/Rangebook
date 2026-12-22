@@ -11,7 +11,7 @@ import java.util.function.IntConsumer;
 import org.json.*;
 import static com.rangebook.camera.MainActivity.*;
 
-/** One studio snapshot per golfer. Only the studio advances a drill or awards points. */
+/** Per-golfer training snapshot from the selected phone or studio library. */
 final class Training {
     static final int SAGE=0xffe7efdb, CLAY=0xffa23d1b, BORDER=0xffd5dfd0;
     private static final int TODAY=0, DRILLS=1, BAG=2, STATS=3, HISTORY=4;
@@ -24,6 +24,9 @@ final class Training {
     private final TrainingStats stats;
     private LinearLayout feed,sections;
     private ScrollView scroll;
+    private AlertDialog details;
+    private LinearLayout detailBody;
+    private String detailId;
     private int section,category,request;
     private long libraryRev=-1;
     private boolean loading,saving,pulsing,rankings,recording,square;
@@ -93,6 +96,7 @@ final class Training {
         filter=loadedFilter=error="";
         stats.reset();
         forms.reset();
+        if(details!=null)details.dismiss();
     }
     void libraryChanged(long rev){
         libraryRev=rev;
@@ -197,6 +201,11 @@ final class Training {
         loadedFilter=selected;
         error="";
         JSONObject now=active();
+        if(details!=null){
+            JSONObject updated=detailId.equals(str(now,"id"))?now:find(rows("history"),"id",detailId);
+            if(updated==null)details.dismiss();
+            else fillDetail(updated);
+        }
         boolean started=now!=null&&(old==null||!str(now,"id").equals(str(old,"id")));
         boolean finished=old!=null&&now==null;
         if(started||finished||op.equals("start"))section=TODAY;
@@ -207,7 +216,6 @@ final class Training {
         }
         if(op.equals("profile"))hub.note("Training profile saved.");
         if(op.equals("bag")||op.equals("removeClub"))hub.note("Bag updated.");
-        if(op.equals("reference"))hub.note("References updated.");
         if(visible()&&data.optLong("rev")>libraryRev)hub.refresh();
         banner();
         render(started||finished);
@@ -404,9 +412,10 @@ final class Training {
         a.add(controls,manual,1,48);
         a.add(controls,a.button("End session",Color.WHITE,()->forms.end(s)),1,48);
         feed.addView(controls);
-        feed.addView(a.text(monitorOnly?"Nine Windows needs full monitor launch and spin axis readings.":a.squareConnected()?"Square advances this session after each upload.":
+        feed.addView(a.text(monitorOnly?"Nine Windows needs full monitor launch and spin axis readings.":a.squareConnected()?
+            (a.local()?"Square advances this session when a matching shot is saved on this phone.":"Square advances this session after each upload."):
             "Monitor readings count automatically. Use Add shot only without a monitor.",13,MUTED));
-        action(feed,a.recording()?"Back to camera":"Set up camera & Square",Color.WHITE,hub::practice);
+        action(feed,a.recording()?"Back to Practice":"Set up camera & Square",Color.WHITE,hub::practice);
         JSONArray points=array(s,"points");
         if(points.length()>0){
             LinearLayout previous=card(feed,SAGE);
@@ -467,6 +476,7 @@ final class Training {
         if(!p.isNull("speed"))values.add(number(p,"speed"," mph"));
         if(!p.isNull("axis"))values.add(number(p,"axis","° axis"));
         if(!p.isNull("launch"))values.add(number(p,"launch","° launch"));
+        if(!p.isNull("start"))values.add(number(p,"start","° start"));
         if(!str(p,"length").isEmpty())values.add(str(p,"length"));
         if(!values.isEmpty())parent.addView(a.text(String.join("   ·   ",values),13,MUTED));
         if(!clip.isEmpty())action(parent,"Replay swing",Color.WHITE,()->{
@@ -485,7 +495,8 @@ final class Training {
             return;
         }
         JSONArray board=rows("leaderboard");
-        if(board.length()==0)feed.addView(a.text("Finish a scored session to get on the board.",15,MUTED));
+        if(a.local())feed.addView(a.text("Best completed game and Combine scores for golfers on this phone.",14,MUTED));
+        if(board.length()==0)feed.addView(a.text("Finish a game or Combine to get on the board.",15,MUTED));
         Map<String,List<JSONObject>> groups=new LinkedHashMap<>();
         for(int i=0;i<board.length();i++){
             JSONObject r=board.optJSONObject(i);
@@ -520,21 +531,32 @@ final class Training {
         action(card,"Session details",SAGE,()->detail(s));
     }
     private void detail(JSONObject s){
-        LinearLayout body=hub.panel();
+        detailId=str(s,"id");
+        detailBody=hub.panel();
+        AlertDialog dialog=new AlertDialog.Builder(a).setTitle(str(s,"name")).setView(hub.scroll(detailBody))
+            .setNegativeButton("Close",null).create();
+        details=dialog;
+        dialog.setOnDismissListener(d->{
+            if(details==dialog){details=null;detailBody=null;detailId=null;}
+        });
+        fillDetail(s);
+        dialog.show();
+    }
+    // An open session sheet can outlive a retained clip or receive another Square reading.
+    private void fillDetail(JSONObject s){
+        LinearLayout body=detailBody;
+        body.removeAllViews();
         body.addView(a.text(date(s)+"   ·   "+progress(s)+" shots",14,MUTED));
         body.addView(hub.title("Score   "+score(s),22));
         body.addView(a.text(str(s,"summary"),14,INK));
         blocks(body,s);
         JSONArray points=array(s,"points");
         body.addView(hub.title("Shots",20));
-        AlertDialog dialog=new AlertDialog.Builder(a).setTitle(str(s,"name")).setView(hub.scroll(body))
-            .setNegativeButton("Close",null).create();
         for(int i=0;i<points.length();i++){
             JSONObject shot=points.optJSONObject(i);
             body.addView(hub.caption("SHOT "+(i+1)));
-            point(body,shot,dialog);
+            point(body,shot,details);
             separator(body);
         }
-        dialog.show();
     }
 }

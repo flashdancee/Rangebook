@@ -111,7 +111,7 @@ final class TrainingStats {
         });
         feed.addView(bar);
         t.action(feed,"Club   ·   "+(t.filter().isEmpty()?"All clubs":t.club(t.filter()))+"  ▾",Color.WHITE,this::chooseClub);
-        if(consistency)consistency(feed);
+        if(pointsReady&&consistency)consistency(feed);
         else if(pointsReady)dispersion(feed);
         else feed.addView(a.text("Waiting for club readings…",14,MUTED));
     }
@@ -135,7 +135,7 @@ final class TrainingStats {
         JSONArray all=t.rows("points");
         if(all.length()==0){
             feed.addView(hub.title("Shot dispersion",21));
-            feed.addView(a.text("No readings yet. Complete a drill or sync measured shots to see carry and direction here.",14,MUTED));return;
+            feed.addView(a.text("No readings yet. Record shots with Square or enter landings in a drill to see carry and direction.",14,MUTED));return;
         }
         Map<String,Integer> counts=new LinkedHashMap<>();
         int estimated=0;
@@ -214,61 +214,66 @@ final class TrainingStats {
         });
     }
     private void consistency(LinearLayout feed){
-        feed.addView(hub.title("Video consistency",22));
-        feed.addView(a.text("Mark at least three other tracked swings with the same club, view and hand. Higher scores mean closer movement to your baseline.",14,MUTED));
-        JSONArray scores=t.rows("scores");
-        JSONObject pinned=find(scores,"clip",clip);
-        if(!clip.isEmpty()&&pinned==null)feed.addView(a.text("This swing has no local score yet. Check its view, club and tracking.",14,CLAY));
-        if(pinned!=null)scoreCard(feed,pinned);
-        int n=0;
-        for(int i=0;i<scores.length();i++){
-            JSONObject s=scores.optJSONObject(i);
-            if(s==pinned||!t.filter().isEmpty()&&!t.filter().equals(str(s,"club")))continue;
-            if(++n<=limit)scoreCard(feed,s);
+        feed.addView(hub.title("Launch & grouping",22));
+        feed.addView(a.text("Compare your latest five with the five before, grouped by club, swing length and source. Based on up to 300 recent shots.",14,MUTED));
+        List<LocalStats.Group> groups=LocalStats.groups(t.rows("points"),clip);
+        if(!clip.isEmpty()&&(groups.isEmpty()||!groups.get(0).pinned))
+            feed.addView(a.text("This swing has no matching reading in the latest 300 shots.",14,CLAY));
+        if(groups.isEmpty()){
+            feed.addView(a.text("Start with five shots using one club. Square adds launch angles and ball speed. Manual entries show landing patterns.",15,INK));
+            if(t.active()==null)t.action(feed,"Start Club gapping",INK,()->t.forms.start("gapping",t.filter(),""));
+            return;
         }
-        if(n>limit)t.action(feed,"Show more swings",INK,()->{limit+=8;t.render(false);});
-        if(n==0&&pinned==null)feed.addView(a.text("Save a practice video with a known club and camera view to start building a baseline.",14,MUTED));
+        for(int i=0;i<Math.min(limit,groups.size());i++)groupCard(feed,groups.get(i));
+        if(groups.size()>limit)t.action(feed,"Show more groups",INK,()->{limit+=8;t.render(false);});
     }
-    private void scoreCard(LinearLayout parent,JSONObject s){
-        String id=str(s,"clip");
-        int n=s.optInt("n");
-        boolean ref=s.optBoolean("reference"),ready=n>=3&&!s.isNull("score");
-        JSONArray metrics=array(s,"metrics");
-        LinearLayout card=t.card(parent,ref?SAGE:Color.WHITE);
-        card.addView(hub.caption((ref?"★  REFERENCE   ·   ":"")+str(s,"view")+"   ·   "+str(s,"hand")));
-        LinearLayout head=a.line(true);
-        a.add(head,hub.title(t.club(str(s,"club")),20),1,-2);
-        if(ready)head.addView(hub.title(score(s)+" / 100",20));
-        card.addView(head);
-        JSONObject swing=hub.byId(id);
-        if(swing!=null)card.addView(a.text(ReviewHub.date(swing),13,MUTED));
-        card.addView(a.text(n+" compatible reference"+(n==1?"":"s")+(ready?"":metrics.length()<2?
-            "   ·   Needs tracking and timing":n<3?"   ·   Need "+(3-n)+" more":"   ·   Need two shared metrics"),13,MUTED));
-        if(metrics.length()>0){
-            metricRow(card,"Metric","Swing","Median",true);
-            for(int i=0;i<metrics.length();i++){
-                JSONObject m=metrics.optJSONObject(i);
-                String unit=str(m,"unit");
-                metricRow(card,str(m,"name"),measure(m,"value",unit),n>=3?measure(m,"baseline",unit):"—",false);
-            }
+    private void groupCard(LinearLayout parent,LocalStats.Group group){
+        LinearLayout card=t.card(parent,group.pinned?SAGE:Color.WHITE);
+        int n=group.recent.size();
+        boolean compare=group.prior.size()==5;
+        card.addView(hub.caption((group.pinned?"SELECTED GROUP   ·   ":"")+(group.monitor?"SQUARE   ·   ESTIMATED LANDINGS":"ENTERED LANDINGS")));
+        card.addView(hub.title(group.label(),19));
+        if(n>=3){
+            LinearLayout size=a.line(true);
+            t.metric(size,"Group radius",TrainingMath.format(group.radius(false))+" yd",false);
+            if(compare)t.metric(size,"Previous 5",TrainingMath.format(group.radius(true))+" yd",false);
+            card.addView(size);
+            card.addView(a.text("Median distance from the group’s centre. Smaller means tighter.",13,MUTED));
         }
-        LinearLayout buttons=a.line(true);
-        a.add(buttons,a.button("Replay",PAPER,()->hub.trainingReplay(id)),1,48);
-        if(ref||metrics.length()>=2)a.add(buttons,a.button(ref?"Unmark reference":"Mark reference",INK,()->
-            t.post(json("op","reference","clip",id,"enabled",!ref))),1.6f,48);
-        card.addView(buttons);
+        t.separator(card);
+        row(card,"Median","Latest "+n,compare?"Prev. 5":"",true);
+        metric(card,group,"Carry","carry"," yd",compare);
+        metric(card,group,"Finish","side","",compare);
+        if(group.monitor){
+            metric(card,group,"Ball speed","speed"," mph",compare);
+            metric(card,group,"Launch","launch","°",compare);
+            metric(card,group,"Start","start","°",compare);
+            metric(card,group,"Spin axis","axis","°",compare);
+            card.addView(a.text("Positive start and spin axis point right. Negative values point left.",12,MUTED));
+        }
+        if(n>=3){
+            t.separator(card);
+            card.addView(a.text("Typical variation from the latest median",13,MUTED));
+            LinearLayout spread=a.line(true);
+            t.metric(spread,"Carry",group.spread("carry"," yd"),false);
+            if(group.monitor){
+                t.metric(spread,"Speed",group.spread("speed"," mph"),false);
+                t.metric(spread,"Launch",group.spread("launch","°"),false);
+            }else t.metric(spread,"Side",group.spread("side"," yd"),false);
+            card.addView(spread);
+        }
+        card.addView(a.text(group.coaching(),14,INK));
     }
-    private String measure(JSONObject metric,String key,String unit){
-        if(metric.isNull(key))return "—";
-        return String.format(Locale.US,"%.2f",metric.optDouble(key))+unit;
+    private void metric(LinearLayout card,LocalStats.Group group,String name,String field,String unit,boolean compare){
+        row(card,name,group.metric(field,unit,false),compare?group.metric(field,unit,true):"",false);
     }
-    private void metricRow(LinearLayout card,String metric,String value,String baseline,boolean heading){
+    private void row(LinearLayout card,String label,String current,String prior,boolean heading){
         LinearLayout row=a.line(true);
-        for(String field:new String[]{metric,value,baseline}){
-            TextView text=a.text(field,heading?12:13,heading?MUTED:INK);
-            boolean label=row.getChildCount()==0;
-            if(!label)text.setGravity(Gravity.END);
-            a.add(row,text,label?1.3f:1,-2);
+        for(String value:new String[]{label,current,prior}){
+            if(value.isEmpty())continue;
+            TextView text=a.text(value,heading?12:14,heading?MUTED:INK);
+            if(row.getChildCount()>0)text.setGravity(Gravity.END);
+            a.add(row,text,1,-2);
         }
         card.addView(row);
     }

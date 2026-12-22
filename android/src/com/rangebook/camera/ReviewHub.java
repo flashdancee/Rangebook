@@ -104,7 +104,8 @@ final class ReviewHub {
         String origin=host;
         requests.execute(()->{
             try{
-                JSONObject response=Studio.request(origin,person,path,body);
+                JSONObject response=PhoneLibrary.LOCAL.equals(origin)?a.phone.request(person,path,body):
+                    Studio.request(origin,person,path,body);
                 main.post(()->{if(epoch==token&&!a.isDestroyed())success.accept(response);});
             }catch(Exception e){
                 main.post(()->{if(epoch==token&&!a.isDestroyed())fail.accept(e);});
@@ -153,7 +154,7 @@ final class ReviewHub {
         }
         // Analysis and coaching can finish without changing the journal revision.
         for(JSONObject swing:swings)chosen.replace(swing.optString("key"),swing);
-        card();
+        card(data.optJSONObject("reading"));
         if(screen==1)library();
         if(screen==2){coach.render();if(updated)coach.resume();}
         training.libraryChanged(next);
@@ -212,6 +213,7 @@ final class ReviewHub {
     void returnFromAuto(Replay from){if(replay==from&&screen==3)show(0);}
     boolean historyVisible(){return screen==2;}
     void history(){show(2);}
+    void accountChanged(){coach.render();coach.resume();}
     boolean back(){
         if(expanded){expand(false);return true;}
         if(screen==0)return false;
@@ -278,16 +280,16 @@ final class ReviewHub {
     static String fmt(double n){return String.format(Locale.US,"%.1f",n);}
     static String stat(JSONObject shot){
         JSONObject m=shot.optJSONObject("monitor");
-        if(m==null||!m.has("speed"))return shot.optString("view")+"  ·  "+shot.optString("source");
+        if(m==null||!m.has("speed"))return shot.optString("view")+"  ·  "+shot.optString("source","Phone camera");
         String summary=fmt(m.optDouble("speed")/.44704)+" mph   ·   "+fmt(m.optDouble("vla"))+"° launch";
         if(m.has("spin"))summary+="   ·   "+m.optInt("spin")+" rpm";
         return summary;
     }
     static String date(JSONObject row){return (row.optString("date")+"  "+row.optString("time")).trim();}
-    private void card(){
+    private void card(JSONObject reading){
         last.removeAllViews();
-        if(swings.isEmpty())return;
-        JSONObject shot=swings.get(0);
+        if(swings.isEmpty()&&reading==null)return;
+        JSONObject shot=reading==null?swings.get(0):reading;
         LinearLayout tile=a.line(true);
         GradientDrawable bg=new GradientDrawable();
         bg.setColor(INK);
@@ -300,6 +302,12 @@ final class ReviewHub {
         summary.addView(label);
         summary.addView(a.text(stat(shot),13,PAPER));
         a.add(tile,summary,1,-2);
+        if(reading!=null){
+            tile.addView(a.button("Stats",GREEN,()->training.focusClip("")),a.dp(80),a.dp(46));
+            tile.setOnClickListener(v->training.focusClip(""));
+            a.add(last,tile,0,-2);
+            return;
+        }
         tile.addView(a.button("▶ Replay",GREEN,()->play(shot)),a.dp(82),a.dp(46));
         Button more=more(shot,revision);
         more.setBackgroundColor(INK);
@@ -320,7 +328,7 @@ final class ReviewHub {
         }),a.dp(76),a.dp(46));
         controls.addView(heading);
         if(!notice.isEmpty())controls.addView(a.text(notice,13,ACCENT));
-        if(swings.isEmpty()&&notice.isEmpty())controls.addView(a.text(revision<0?"Checking saved swings…":"Your saved swings will appear here after syncing.",15,MUTED));
+        if(swings.isEmpty()&&notice.isEmpty())controls.addView(a.text(revision<0?"Checking saved swings…":a.local()?"Your saved videos will appear here.":"Your saved swings will appear here after syncing.",15,MUTED));
         actions=a.line(false);
         controls.addView(actions);
         content.addView(controls);
@@ -435,9 +443,14 @@ final class ReviewHub {
         String action=delete?(rows.length>1?"Delete swings":"Delete swing"):"Remove video only";
         LinearLayout detail=panel();
         detail.addView(title(golfer,22));
+        if(a.local()){
+            detail.addView(a.text(delete?"Permanently remove these swings, their launch readings and related AI reviews from this phone.":
+                "Permanently remove these videos from this phone. Launch readings, training results and reviews stay.",15,INK));
+        }else{
         detail.addView(a.text(delete?"Permanently delete these practice shots and their readings from statistics. Session notes stay.":
             "Unlink only the selected videos. Keep the shots, readings, course scores and holes.",15,INK));
         detail.addView(a.text("Removing the last link erases the studio video, tracking and saved coaching, including comparisons using it. Original files on your device stay.",13,MUTED));
+        }
         Map<String,Integer> counts=new HashMap<>();
         for(JSONObject s:rows)counts.merge(s.optString("id"),1,Integer::sum);
         JSONArray keys=new JSONArray();
@@ -467,6 +480,7 @@ final class ReviewHub {
         call("swings",request,data->{
             changing=false;
             chosen.clear();
+            if(a.local())a.localStatus();
             coach.invalidate();
             coach.resume();
             receive(data);

@@ -1,6 +1,6 @@
 package com.rangebook.camera;
 
-/** Workstation checks for Android-only decisions. The studio owns drill scoring. */
+/** Workstation checks for Android training, including offline flight calculations. */
 public final class TrainingTest {
     private static void invalid(String input,int lo,int hi,boolean whole){
         try{
@@ -30,6 +30,24 @@ public final class TrainingTest {
     }
     private static void near(double result,double expected){
         assert Math.abs(result-expected)<1e-7:result+" != "+expected;
+    }
+    private static void flight(){
+        // Still-air fixtures calculated independently by performance.flight.
+        double[][] fixtures={{65,14,2,2500,-7,227.2,-1.9},{50,16,0,4500,0,157.1,0},
+            {57,18,-2,5000,7,185.6,4.3},{37,26,1,8200,10,100.8,7.6},
+            {81,11,0,2200,-10,288.4,-18.5},{42,12,0,0,0,68.3,0}};
+        for(double[] p:fixtures){
+            double[] point=TrainingMath.flight(p[0],p[1],p[2],p[3],p[4]);
+            near(point[0],p[5]);near(point[1],p[6]);
+            double[] opposite=TrainingMath.flight(p[0],p[1],-p[2],p[3],-p[4]);
+            near(opposite[0],p[5]);near(opposite[1],-p[6]);
+        }
+        assert TrainingMath.flight(0,5,0,3000,0)==null;
+        assert TrainingMath.flight(40,90,0,3000,0)==null;
+        assert TrainingMath.flight(40,5,0,3000,Double.NaN)==null;
+        near(TrainingMath.median(new double[]{150,151,148,149,205}),150);
+        near(TrainingMath.median(new double[]{150,151,148,149}),149.5);
+        assert Double.isNaN(TrainingMath.median(new double[0]));
     }
     private static void fit(double[] x,double[] y){
         for(double[] size:new double[][]{{190,222},{700,155},{330,300},{146,168},{935,645}}){
@@ -99,7 +117,7 @@ public final class TrainingTest {
         assert pending.consume("g",now+5000,true)<0;
     }
     public static void main(String[] args){
-        inputs();plot();replay();
-        System.out.println("Training input bounds, session changes, equal-scale landing zoom, spread ellipse and one-time replay passed.");
+        inputs();flight();plot();replay();
+        System.out.println("Training input bounds, flight, medians, session changes, equal-scale landing zoom, spread ellipse and one-time replay passed.");
     }
 }

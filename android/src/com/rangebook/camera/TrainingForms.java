@@ -122,7 +122,7 @@ final class TrainingForms {
         EditText cue=field(form,"Swing cue",str(p,"cue"),100,InputType.TYPE_CLASS_TEXT);
         EditText current=numeric(form,"Current handicap · optional",str(p,"handicap"),true,true);
         EditText target=numeric(form,"Target handicap · optional",str(p,"target"),true,true);
-        form.addView(a.text("Handicaps range from −10 to 54. Training details stay at this studio unless you include them in a confirmed AI review.",13,MUTED));
+        form.addView(a.text("Handicaps range from −10 to 54. Training details stay "+(a.local()?"on this phone":"at this studio")+" unless you include them in a confirmed AI review.",13,MUTED));
         show("Training profile",form,"Save profile",()->{
             if(!p.toString().equals(t.data.optJSONObject("profile").toString())){
                 reset();hub.note("Profile updated elsewhere. Reopen it before editing.");return null;
@@ -193,7 +193,7 @@ final class TrainingForms {
         if(!adjustable&&!gap&&drill.optInt("target")>0)form.addView(hub.title(number(drill,"target"," yd"),20));
         if(id.equals("nine"))form.addView(a.text("Requires full monitor readings with launch angle and spin axis.",14,CLAY));
         if(gap||wedge)form.addView(a.text("Set the club in hand to match. Only readings from the requested club count.",14,CLAY));
-        form.addView(a.text("New monitor shots for this golfer count automatically across devices. Starting a drill leaves your actual club selection unchanged.",14,MUTED));
+        form.addView(a.text("New monitor shots for this golfer count automatically "+(a.local()?"on this phone":"across devices")+". Starting a drill leaves your actual club selection unchanged.",14,MUTED));
         show(str(drill,"name"),form,"Start session",()->{
             if(t.active()!=null){reset();hub.note("A session already started.");return null;}
             JSONObject body=json("op","start","drill",id);
@@ -256,8 +256,8 @@ final class TrainingForms {
         if(!t.canWrite())return;
         LinearLayout form=hub.panel();
         form.addView(hub.title(str(session,"name"),20));
-        form.addView(a.text("End "+hub.golfer+"’s session across all devices? "+session.optInt("count")+
-            " of "+session.optInt("total")+" shots recorded. Allow pending uploads to finish first.",15,MUTED));
+        form.addView(a.text("End "+hub.golfer+"’s session"+(a.local()?"":" across all devices")+"? "+session.optInt("count")+
+            " of "+session.optInt("total")+" shots recorded."+(a.local()?" Wait for the last shot to save first.":" Allow pending uploads to finish first."),15,MUTED));
         show("End session?",form,"End session",()->{
             if(!str(session,"id").equals(str(t.active(),"id"))){
                 reset();hub.note("This session has already ended.");return null;
