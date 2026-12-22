@@ -1,21 +1,18 @@
-# Swing review improvements
+# Swing review test checklist
 
-Review checklist for Android 2.0, the website and the shared server. Use a temporary studio with synthetic recordings and a mock coaching provider. See the [mobile API](mobile-api.md) for request and response details.
+[Rangebook](../README.md) · [All guides](README.md)
 
-Run `python3 -m unittest discover -s tests`, `node --test tests/*.test.js` and `tests/android/run.sh` from the project root. With Playwright, Chromium and FFmpeg installed, run `node tests/browser-replay.cjs`, `node tests/browser-phone.cjs` and `node tests/browser-square.cjs`. Physical camera rates and Bluetooth timing need a separate device check.
+Use a test profile with synthetic recordings and a mock coaching provider. Start with the [automated checks](development.md#automated-checks). Verify camera frame rates and Bluetooth timing separately on a physical device.
 
-## 1. Keep the skeleton visible in fullscreen
+## Expand and compare
 
-**Web** — Test Swing review and Dashboard replay together. The video and pose canvas are siblings in `#stage` and `#miniStage`. The browser's video-only fullscreen control excludes the canvas. A Chromium check with a synthetic clip confirmed that requesting fullscreen on the containing element includes both.
+- On Android, play a portrait clip and a landscape clip, expand each and try frame stepping. Check that the camera and Square session remain active. Mark each impact and verify that synchronized playback lines up the selected moments.
+- On the web, expand a tracked clip from Dashboard and Swing review. The video and pose canvas should stay together. Pause at impact, rotate the display and toggle the overlay. Check that a clip without tracking plays too.
+- In phone mode, verify playback without an internet connection. In Studio mode, check the [mobile API](mobile-api.md) for range requests and stale library revisions.
 
-- Make **Expand** the obvious control on each player. Expand the video, overlay and playback controls together. Suppress the native video-only shortcut where supported. Provide an expanded in-page view when element fullscreen is unavailable.
-- Redraw the pose using the displayed video rectangle on resize, rotation and fullscreen changes, including while paused. Preserve playback position, speed, play/pause state and layer choices. Keep the skeleton toggle, scrubber and frame steps accessible in expanded review.
-- **Android** — Use a single replay surface for the video and pose overlay. Expand that surface in place. Keep the live camera session and Square connection active.
-- **Check** — Use portrait and landscape clips with side bars or letterboxing. Pause at impact, expand, rotate, step one frame, toggle the overlay and exit. Joints should stay on the golfer. Clips without tracking still play.
+## Remove an unwanted swing from Swings
 
-## 2. Remove an unwanted swing from Swings
-
-**Web and Android** — Add a separate **⋯** menu per swing in the gallery. Opening it must not start playback. Give the menu an accessible label with the shot time. Keep the same actions in review.
+Open the **•••** menu on a gallery entry. Verify that opening it leaves playback paused. Repeat from the replay screen.
 
 | Selection | Expected behavior |
 | --- | --- |
@@ -29,9 +26,9 @@ For deletion, show the golfer, club, time and exact consequence before confirmin
 
 **Check** — Test cancellation, two golfers, the last swing, one clip linked twice, a new shot arriving during confirmation, loss of Wi-Fi, duplicate requests and a pending AI preview. A removed swing must not be sent using an old preview ticket.
 
-## 3. Coach for the next five shots and the next few sessions
+## Coach for the next five shots and the next few sessions
 
-**Shared coach** — Revise the existing training instructions in `coach/service.py`. Reuse the same instructions for web and Android. Keep the existing image safety, uncertainty, comparison and data handling rules. Preserve the preview and explicit confirmation before any external request.
+Review [Studio coaching](../coach/service.py) and the [phone coach](../android/src/com/rangebook/camera/PhoneCoach.java). Keep the existing image safety, uncertainty, comparison and data handling rules. Preserve the preview and explicit confirmation before any external request.
 
 ### Coaching guidelines
 
