@@ -31,10 +31,13 @@ from pathlib import Path
 host=os.environ.get('RANGEBOOK_URL','').rstrip('/')
 if host and not re.fullmatch(r'https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?',host):
     sys.exit('Expected an HTTPS origin')
-code=int(ET.parse('android/AndroidManifest.xml').getroot().get('{http://schemas.android.com/apk/res/android}versionCode'))
+manifest=ET.parse('android/AndroidManifest.xml').getroot()
+code=int(manifest.get('{http://schemas.android.com/apk/res/android}versionCode'))
+name=manifest.get('{http://schemas.android.com/apk/res/android}versionName')
 assert 0 < code < 1_000_000_000
 (Path(sys.argv[1])/'generated'/'Defaults.java').write_text(
-    'package com.rangebook.camera; final class Defaults { static final String URL='+json.dumps(host)+'; static final int BUILD='+str(code)+'; }')
+    'package com.rangebook.camera; final class Defaults { static final String URL='+json.dumps(host)+
+    '; static final String VERSION='+json.dumps(name)+'; static final int BUILD='+str(code)+'; }')
 print(code)
 PY
 )

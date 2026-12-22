@@ -1,0 +1,61 @@
+name: Publish signed Android release
+
+on:
+  push:
+    branches: ['codex/publish-android-b*']
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.repository == 'flashdancee/Rangebook' && github.event.created
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify staging commit and load release checks from main
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          source=$(gh api "$repo/git/ref/heads/main" --jq .object.sha)
+          gh api "$repo/commits/$GITHUB_SHA" | jq -e --arg base "$source" '
+            [.parents[].sha] == [$base] and
+            [.files[].filename] == ["dist/Rangebook.apk"] and .files[0].status == "added"'
+          download() {
+            gh api -H 'Accept: application/vnd.github.raw+json' "$repo/contents/$1?ref=$2" > "$3"
+          }
+          mkdir -p android
+          download dist/Rangebook.apk "$GITHUB_SHA" Rangebook.apk
+          for file in check_release.py AndroidManifest.xml RELEASE.md; do
+            download "android/$file" "$source" "android/$file"
+          done
+          echo "SOURCE=$source" >> "$GITHUB_ENV"
+      - name: Check signing identity, version, contents and embedded hosts
+        shell: bash
+        run: |
+          set -euo pipefail
+          export BUILD_TOOLS
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          tag=$(python3 android/check_release.py Rangebook.apk)
+          [[ $GITHUB_REF_NAME == "codex/publish-android-b${tag##*-b}" ]]
+          [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha) == "$SOURCE" ]]
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Publish the signed asset with a tag on the tested main commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=${TAG#android-v}
+          sha=$(sha256sum Rangebook.apk | cut -d' ' -f1)
+          printf '\n\nSHA-256 `%s`\n' "$sha" >> android/RELEASE.md
+          gh release create "$TAG" Rangebook.apk --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --latest --title "Rangebook ${name%-b*} for Android" --notes-file android/RELEASE.md
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/Rangebook.apk"
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" | jq -e --arg tag "$TAG" --arg digest "sha256:$sha" --arg url "$url" '
+            .tag_name == $tag and .draft == false and .prerelease == false and
+            [.assets[] | select(.name == "Rangebook.apk" and .state == "uploaded" and .browser_download_url == $url) | .digest] == [$digest]'
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern Rangebook.apk --dir verify
+          cmp Rangebook.apk verify/Rangebook.apk

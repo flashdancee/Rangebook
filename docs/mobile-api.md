@@ -1,6 +1,6 @@
 # Rangebook mobile API
 
-Android and the website use the same library. Paths below are relative to `/api/p/{golferId}/`. Use the trusted HTTPS origin, disable redirects, and include `X-Rangebook: local` on JSON POSTs. Golfer selection separates records within a trusted household. It does not authenticate a person.
+In Studio mode, Android and the website use the same library. Phone mode stores practice data locally. GitHub update checks are independent of the Studio API. Paths below are relative to `/api/p/{golferId}/`. Use the trusted HTTPS origin, disable redirects, and include `X-Rangebook: local` on JSON POSTs. Golfer selection separates records within a trusted household. It does not authenticate a person.
 
 ## Saved swings
 

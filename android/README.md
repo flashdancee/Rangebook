@@ -1,10 +1,10 @@
-# Rangebook 4.0 for Android
+# Rangebook 4.1 for Android
 
 Use an Android 12 or newer phone. Practice, Square Home Bluetooth, replay, comparison, scoring, weekly plans and statistical coaching work offline. Camera capture uses Android Camera2, a rolling H.264 buffer and MP4 files. No Docker installation or account is required.
 
 ## Start on your phone
 
-Install the signed APK over your existing app. Keep the same signing key when building updates. Choose one of the following on first launch.
+Open [Rangebook.apk](https://github.com/flashdancee/Rangebook/releases/latest/download/Rangebook.apk) on your phone. If you have an earlier official build, install over it and choose **Update**. Uninstalling erases the phone library. Choose one of the following on first launch.
 
 - **Get started on this phone** creates your first local golfer. Set a name and playing hand. Use the golfer selector or **Settings** to add household golfers. Use **Settings** to rename a golfer or change hands.
 - **Copy Studio golfers** appears when the previous version cached a roster. It copies names and playing hands. Videos, results and coach history remain in Studio.
@@ -47,7 +47,15 @@ The [OpenAI local-client sign-in flow](https://developers.openai.com/siwc/token-
 
 Use **Settings → Switch to Studio** with a trusted HTTPS server. This mode saves new clips to the selected server and retains its provider, web replay and shared training features. Unsent recordings remain in a private upload queue tied to that server. Tap status to retry. Use **Settings → Switch to phone library** to go back. Switching requires stopped capture. Existing web analysis can continue independently.
 
-## Build and update
+## Update from GitHub
+
+1. Open **Settings → App updates → Check GitHub for updates**. You can also enable **Check daily when I open Rangebook**. This is off by default. It checks at most once per day while the app is in use. A newer build adds an **Update** button in the header. Tap it to check again before downloading.
+2. Stop camera capture, disconnect Square and select **Download**. Rangebook checks the SHA-256 digest, package name, version and signing certificate before requesting installation. If prompted by Android, open settings for Rangebook, allow installs from this source and return to the app. You can revoke this permission later. Some managed phones restrict installation.
+3. Confirm **Update** in the Android installer. If a certificate differs, keep your installed copy and contact the person who built it.
+
+The first upgrade from 4.0 requires downloading the APK once from the release page or Studio. After that, the phone can check [GitHub Releases](https://github.com/flashdancee/Rangebook/releases) directly. Checks use the [latest stable release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release). GitHub receives normal network information such as the IP address. Requests include no account credentials, profiles, media or shot records. Private repositories are unavailable to anonymous checks. No background service runs. Studio also reports builds on the connected server.
+
+## Build your own APK
 
 Use JDK 17 or newer, Python 3, Bash and the Android SDK with `platforms;android-36` and `build-tools;36.0.0`. Set `ANDROID_HOME` to the SDK root. Run the following commands from the repository root.
 
@@ -56,12 +64,20 @@ Use JDK 17 or newer, Python 3, Bash and the Android SDK with `platforms;android-
 android/build.sh --init-key
 # Standalone APK
 android/build.sh
-# Optional Studio URL and manual update source
+# Optional private build with a preset Studio URL
 RANGEBOOK_URL=https://rangebook.example.org android/build.sh
 ```
 
-Back up both files in `private/android-signing/` together outside the repository. Never distribute them. A configured URL is visible in the APK. To host an update, transfer only `private/android-release/Rangebook-5.apk` to the same relative path on the Compose host. Run `android/publish.sh 5` there. The highest published build is served at `/Rangebook.apk`. **Check for app update** in phone settings contacts the configured Studio only on request. Studio mode also checks automatically. Open the download to confirm installation. Increment the manifest version code for every new release.
+Back up both files in `private/android-signing/` together outside the repository. Never distribute them. Keep the same signing key for updates. Independently signed builds need their own updates and cannot install an official release in place. A configured Studio URL is visible in the APK. For a private Studio download, transfer only `private/android-release/Rangebook-6.apk` to the same relative path on the Compose host. Run `android/publish.sh 6` there. The highest published build is served at `/Rangebook.apk`.
+
+## Publish an official release
+
+1. Increment the manifest version code and version name, update [release notes](RELEASE.md), then build with `RANGEBOOK_URL` unset. Test the signed file and run `android/release.sh 6` with its build number. The local checks verify the public certificate fingerprint, manifest, APK contents and embedded hosts.
+2. Push the tested source to `main`. From that clean checkout, run `android/release.sh 6 --publish`. The command creates an Android tag on main and a temporary publishing branch with just the signed APK added. No signing key or GitHub token is needed by the phone.
+3. The [release workflow](../.github/workflows/android-release.yml) verifies the APK against the tagged source, publishes `Rangebook.apk` on the latest stable release, then checks the API digest and downloads the file to compare it. After success, use the exact branch cleanup command printed by the script. The tag and main branch contain source only.
+
+Use the tag format `android-v4.1-b6` for version 4.1, build 6. Keep the release asset name and capitalization unchanged. Mark previews as prereleases. The phone expects the repository’s latest stable release to contain an Android build.
 
 ## Checks
 
-Run `tests/android/run.sh` for the JVM checks. With an isolated Android emulator selected by `ANDROID_SERIAL`, adb on PATH, FFmpeg and a configured SDK, run `bash tests/android/phone.sh`. The script builds a separate QA package with a temporary signing key and synthetic video. It checks 101-shot retention, local scoring, profiles, replay links, backup, restore and a mock ChatGPT lifecycle. The emulator cannot validate real Square timing or sustained high-speed recording on physical hardware.
+Run `tests/android/run.sh` for the JVM checks. With an isolated Android emulator selected by `ANDROID_SERIAL`, adb on PATH, FFmpeg and a configured SDK, run `bash tests/android/phone.sh`. The script builds a separate QA package with a temporary signing key and synthetic video. It checks 101-shot retention, local scoring, profiles, replay links, backup, restore a mock ChatGPT lifecycle and simulated GitHub release responses including failed redirects, mismatched downloads and older builds. The emulator cannot validate real Square timing or sustained high-speed recording on physical hardware.

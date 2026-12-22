@@ -31,8 +31,13 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     private SharedPreferences prefs;
     private volatile String host;
     PhoneLibrary phone;
+    AppUpdates updates;
     private PhoneSettings phoneSettings;
     boolean local(){return PhoneLibrary.LOCAL.equals(host);}
+    boolean activeScreen(){return foreground&&!isFinishing()&&!isDestroyed();}
+    void updateBadge(){
+        update.setVisibility(updates.available()||(!local()&&version>Defaults.BUILD)?View.VISIBLE:View.GONE);
+    }
     void localProfile(int id){
         if(recording())stop();
         prefs.edit().putInt("phoneProfile",id).apply();
@@ -150,8 +155,10 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         brand.setTypeface(Typeface.SERIF,Typeface.BOLD);
         brand.setLetterSpacing(-.04f);
         add(header,brand,1,-2);
-        update=button("Update",GREEN,()->browse("/Rangebook.apk"));
-        update.setVisibility(View.GONE);
+        update=button("Update",GREEN,()->{
+            if(updates.available())updates.check();else browse("/Rangebook.apk");
+        });
+        updateBadge();
         header.addView(update,dp(72),dp(40));
         settings=button("Settings",PAPER,this::configure);
         header.addView(settings,dp(84),dp(44));
@@ -266,6 +273,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         prefs=getSharedPreferences("studio",MODE_PRIVATE);
+        updates=new AppUpdates(this,prefs);
         phone=PhoneLibrary.get(this);
         phoneSettings=new PhoneSettings(this,prefs);
         host=prefs.getBoolean("useStudio",false)?prefs.getString("host",Defaults.URL):PhoneLibrary.LOCAL;
@@ -298,6 +306,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         orientation.enable();
         hub.resume();
         if(!host.isEmpty()&&prefs.contains("useStudio"))refresh();
+        updates.resume();
     }
     public void onPause(){
         foreground=false;
@@ -356,7 +365,8 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         form.addView(text("Default Square clips include 3 s before and after. Manual saves always use 10 s.",13,MUTED));
         form.addView(spoken);
         form.addView(text("Build "+Defaults.BUILD+"   ·   "+Studio.pending(folder).length+" queued\nClips go to the selected golfer. Starting another app stops the camera.",13,MUTED));
-        if(version>Defaults.BUILD)add(form,button("Download update · "+version,GREEN,()->browse("/Rangebook.apk")),0,48);
+        if(version>Defaults.BUILD)add(form,button("Studio update · "+version,GREEN,()->browse("/Rangebook.apk")),0,48);
+        updates.settings(form);
         ScrollView scroll=new ScrollView(this);
         scroll.addView(form);
         new AlertDialog.Builder(this).setTitle("Your studio").setView(scroll)
@@ -373,7 +383,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
                         golfers.clear();
                         prefs.edit().putString("host",host).remove("roster").remove("profile").apply();
                         version=0;
-                        update.setVisibility(View.GONE);
+                        updateBadge();
                         controls();
                     }
                     refresh();
@@ -441,7 +451,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
                     if(token!=lookup||isDestroyed())return;
                     prefs.edit().putString("roster",roster).apply();
                     version=reply.optInt("versionCode");
-                    update.setVisibility(version>Defaults.BUILD?View.VISIBLE:View.GONE);
+                    updateBadge();
                     if(active==null)restore();
                     hub.refresh();
                     sync.setText("Studio connected   ·   Tap to refresh");

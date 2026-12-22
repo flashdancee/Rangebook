@@ -2,7 +2,7 @@
 
 Run on the simulator PC with Python 3.11+ and bleak==2.0.0 installed.
 This standalone file talks only to loopback and the selected BLE device.
-Wire fields follow the owner's GolfSim_Software/bridge/square_bridge.py.
+The connector decodes Square HE Bluetooth shot notifications.
 """
 import argparse
 import asyncio

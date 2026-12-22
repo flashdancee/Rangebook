@@ -30,6 +30,7 @@ public final class PhoneTest extends Instrumentation {
             check(context.getPackageName().equals("com.rangebook.phoneqa"),"Must run in test sandbox");
             LocalTrainingTest.main(new String[0]);
             auth();
+            UpdateTest.run(context);
             library(context);
             results.putString("result","PHONE_TESTS_PASSED");
             finish(Activity.RESULT_OK,results);

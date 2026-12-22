@@ -5,6 +5,32 @@ private/
 *.keystore
 *.p12
 *.idsig
+*.pfx
+*.cer
+*.crt
+*.der
+*.csr
+*.kdbx
+*.ovpn
+*.zip
+*.tar
+*.tgz
+*.tar.gz
+*.7z
+*.log
+*.bak
+*.dump
+*.db-*
+*.sql
+*.har
+local.properties
+.idea/
+.gradle/
+*.iml
+server.txt
+PlayerShots*
+Rangebook-*.json
+rangebook-*.json
 # Local agent sign-ins, secrets, and personal Compose settings
 .codex/
 .claude/
@@ -25,7 +51,7 @@ compose.local.yml
 *.mov
 *.webm
 *.csv
-!examples/*.csv
+!examples/range.csv
 node_modules/
 
 .env

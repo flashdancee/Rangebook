@@ -1,10 +1,14 @@
 # Rangebook
 
-A local golf practice app for webcam replay, swing comparison, personal baselines and launch monitor data. It runs without an account or cloud API. The optional analysis worker processes saved videos on your machine. The default app also works on its own without downloading a model.
+Practice with a Square launch monitor, replay high-speed swing video and track your progress. Rangebook runs on Android without a server, account or subscription. The optional self-hosted Studio adds a web dashboard, shared storage and webcam capture.
 
 ## Start on Android
 
-Install the [Android app](android/README.md) and choose **Get started on this phone**. Local profiles, Square Bluetooth, recording, replay, training and statistical coaching run offline. The optional ChatGPT connection runs directly from the phone after sign-in. A rolling video limit defaults to 100 per phone. Export a backup before uninstalling. Choose Studio only if you want to use an existing server library.
+**[Download Rangebook.apk](https://github.com/flashdancee/Rangebook/releases/latest/download/Rangebook.apk)** · [Release notes](https://github.com/flashdancee/Rangebook/releases/latest) · [Android guide](android/README.md)
+
+Install the signed APK on Android 12 or newer and choose **Get started on this phone**. Local profiles, Square Bluetooth, recording, replay, training and statistical coaching run offline. The optional ChatGPT connection runs directly from the phone after sign-in. A rolling video limit defaults to 100 per phone. Export a backup before uninstalling. Choose Studio only if you want to use an existing server library.
+
+For updates, go to **Settings → App updates → Check GitHub for updates**. Optional daily checks show an **Update** button when a newer release is available. Downloads and installs require your approval.
 
 ## Open the web app
 
@@ -92,9 +96,9 @@ Configure Caddy with the resulting files. Replace the sample name, subnet and ba
 https://rangebook.example.duckdns.org {
     bind 0.0.0.0
     tls /etc/caddy/rangebook-tls/fullchain.pem /etc/caddy/rangebook-tls/privkey.pem
-    @home remote_ip 192.168.1.0/24
+    @home remote_ip 192.168.50.0/24
     handle @home {
-        reverse_proxy 10.0.0.50:8787 {
+        reverse_proxy 10.1.2.3:8787 {
             header_up X-Forwarded-For {remote_host}
             header_up Host rangebook.example.duckdns.org
         }
@@ -165,7 +169,7 @@ python rangebook_connector.py
 
 ### Data and validation
 
-The adapter decodes Square HE ball speed in metres per second, vertical and horizontal launch, spin, spin axis, backspin and sidespin using the owner's earlier simulator protocol notes. The dashboard converts speed to mph. Square putts keep missing spin in the journal. The [GSPro Open Connect v1](https://gsprogolf.com/GSProConnectV1.html) message carries numeric zeros for missing putt spin. The connection does not return actual carry or offline results. Practice displays an estimate of airborne distance only. Reviewed live shots use ball speed and launch angle in correlations, grouped by source, club, handedness and camera view.
+The adapter decodes Square HE ball speed in metres per second, vertical and horizontal launch, spin, spin axis, backspin and sidespin from Bluetooth notifications. The dashboard converts speed to mph. Square putts keep missing spin in the journal. The [GSPro Open Connect v1](https://gsprogolf.com/GSProConnectV1.html) message carries numeric zeros for missing putt spin. The connection does not return actual carry or offline results. Practice displays an estimate of airborne distance only. Reviewed live shots use ball speed and launch angle in correlations, grouped by source, club, handedness and camera view.
 
 **Sent to GSPro** means written to the socket. It does not confirm the game accepted a stroke. Connectivity and errors appear separately. If GSPro is offline, the connector keeps logging for Rangebook and retries the connection. It never resends a previously hit ball to the simulator. During a short web outage the connector holds unsaved shots in memory. Keep the terminal running until it reconnects. The server holds received shots in SQLite until the corresponding journal save succeeds. Use **Recover unsaved shots** in Live to pick up interrupted saves. Older readings skip automatic camera matching.
 

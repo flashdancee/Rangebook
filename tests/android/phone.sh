@@ -7,7 +7,7 @@ export ANDROID_HOME=${ANDROID_HOME:-$PWD/private/android/sdk}
 out=$(mktemp -d "$PWD/private/phone-test.XXXXXXXX")
 trap 'python3 -c "import sys,shutil;shutil.rmtree(sys.argv[1])" "$out"' EXIT
 cp -r android "$out/"
-cp tests/android/{PhoneTest,LocalTrainingTest,TestPlan}.java "$out/android/src/com/rangebook/camera/"
+cp tests/android/{PhoneTest,LocalTrainingTest,TestPlan,UpdateTest}.java "$out/android/src/com/rangebook/camera/"
 cd "$out"
 sed -i 's/package="com.rangebook.camera"/package="com.rangebook.phoneqa"/;s/android:name=".MainActivity"/android:name="com.rangebook.camera.MainActivity"/;s|</manifest>|<instrumentation android:name="com.rangebook.camera.PhoneTest" android:targetPackage="com.rangebook.phoneqa"/></manifest>|' android/AndroidManifest.xml
 sed -i 's/link -I/link --custom-package com.rangebook.camera -I/' android/build.sh

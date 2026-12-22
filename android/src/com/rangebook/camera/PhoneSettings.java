@@ -3,7 +3,6 @@ package com.rangebook.camera;
 import android.app.*;
 import android.content.*;
 import android.graphics.*;
-import android.net.Uri;
 import android.text.InputType;
 import android.widget.*;
 import java.util.concurrent.*;
@@ -147,24 +146,9 @@ final class PhoneSettings {
         a.add(v,a.button("Manage ChatGPT",Color.WHITE,()->{d.dismiss();a.accountOptions();}),0,46);
         section(v,"Backups","Uninstalling erases the phone library. Export a private copy before moving devices.");
         a.add(v,a.button("Export phone library",Color.WHITE,()->{d.dismiss();document(true);}),0,46);
-        section(v,"Optional Studio","Version 4.0   ·   Build "+Defaults.BUILD+"   ·   No automatic uploads in phone mode.");
+        a.updates.settings(v);
+        section(v,"Optional Studio","No automatic uploads in phone mode.");
         a.add(v,a.button("Switch to Studio",Color.WHITE,()->{d.dismiss();studio();}),0,46);
-        String host=prefs.getString("host",Defaults.URL);
-        if(!host.isEmpty())a.add(v,a.button("Check for app update",Color.WHITE,()->{
-            d.dismiss();note("Checking Studio for updates…");
-            io.execute(()->{
-                try{
-                    int version=Studio.status(host).getInt("versionCode");
-                    a.runOnUiThread(()->{
-                        if(a.isDestroyed())return;
-                        if(version<=Defaults.BUILD)note("You have the latest build.");
-                        else new AlertDialog.Builder(a).setTitle("Update to build "+version+"?").setMessage(host)
-                            .setPositiveButton("Download",(dlg,i)->a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(host+"/Rangebook.apk"))))
-                            .setNegativeButton("Cancel",null).show();
-                    });
-                }catch(Exception e){a.runOnUiThread(()->note("Studio unavailable. Your local library still works."));}
-            });
-        }),0,46);
         d.setButton(AlertDialog.BUTTON_NEGATIVE,"Done",(DialogInterface.OnClickListener)null);d.show();
     }
     private void rolling(){
