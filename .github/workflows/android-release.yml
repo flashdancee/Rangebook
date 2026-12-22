@@ -26,7 +26,10 @@ jobs:
             [.parents[].sha] == [$base] and
             [.files[].filename] == ["dist/Rangebook.apk"] and .files[0].status == "added"'
           download() {
-            gh api -H 'Accept: application/vnd.github.raw+json' "$repo/contents/$1?ref=$2" > "$3"
+            # Write binary content directly. The CLI's API output filter can transform APK bytes.
+            curl --fail --silent --show-error --retry 2 --output "$3" \
+              -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github.raw+json' \
+              "$GITHUB_API_URL/$repo/contents/$1?ref=$2"
           }
           mkdir -p android
           download dist/Rangebook.apk "$GITHUB_SHA" Rangebook.apk
@@ -42,7 +45,12 @@ jobs:
           BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           tag=$(python3 android/check_release.py Rangebook.apk)
           [[ $GITHUB_REF_NAME == "codex/publish-android-b${tag##*-b}" ]]
-          [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha) == "$SOURCE" ]]
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)
+          if [[ $tagged != "$SOURCE" ]]; then
+            # A publishing workflow fix can be retried without moving a tag or changing app code.
+            gh api "repos/$GITHUB_REPOSITORY/compare/$tagged...$SOURCE" | jq -e '
+              .status == "ahead" and [.files[].filename] == [".github/workflows/android-release.yml"]'
+          fi
           echo "TAG=$tag" >> "$GITHUB_ENV"
       - name: Publish the signed asset with a tag on the tested main commit
         shell: bash
