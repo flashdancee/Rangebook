@@ -185,7 +185,7 @@ final class Training {
     private void failed(Exception e,boolean write){
         error=ReviewHub.problem(e);
         if(write){
-            boolean rejected=e instanceof Studio.RejectedMessage;
+            boolean rejected=e instanceof PhoneLibrary.RejectedMessage;
             hub.note(rejected?error:"Couldn’t verify that change. Refresh and check before retrying.");
         }
         banner();
@@ -413,7 +413,7 @@ final class Training {
         a.add(controls,a.button("End session",Color.WHITE,()->forms.end(s)),1,48);
         feed.addView(controls);
         feed.addView(a.text(monitorOnly?"Nine Windows needs full monitor launch and spin axis readings.":a.squareConnected()?
-            (a.local()?"Square advances this session when a matching shot is saved on this phone.":"Square advances this session after each upload."):
+            "Square advances this session when a matching shot is saved on this phone.":
             "Monitor readings count automatically. Use Add shot only without a monitor.",13,MUTED));
         action(feed,a.recording()?"Back to Practice":"Set up camera & Square",Color.WHITE,hub::practice);
         JSONArray points=array(s,"points");
@@ -495,7 +495,7 @@ final class Training {
             return;
         }
         JSONArray board=rows("leaderboard");
-        if(a.local())feed.addView(a.text("Best completed game and Combine scores for golfers on this phone.",14,MUTED));
+        feed.addView(a.text("Best completed game and Combine scores for golfers on this phone.",14,MUTED));
         if(board.length()==0)feed.addView(a.text("Finish a game or Combine to get on the board.",15,MUTED));
         Map<String,List<JSONObject>> groups=new LinkedHashMap<>();
         for(int i=0;i<board.length();i++){

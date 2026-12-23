@@ -10,9 +10,27 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import org.json.*;
 
-/** One private SQLite store and a separate recording spool. Never upload from this folder. */
+/** One private SQLite store and local recording spool, with optional GCS cloud archive metadata. */
 final class PhoneLibrary extends SQLiteOpenHelper {
     static final String LOCAL="device";
+    static final class Rejected extends IOException {
+        final int status;
+        Rejected(int status){this.status=status;}
+    }
+    static final class RejectedMessage extends IOException {
+        RejectedMessage(String message){super(message);}
+    }
+    static void queue(File file,JSONObject envelope)throws Exception{
+        Path tmp=new File(file.getPath()+".tmp").toPath();
+        Files.write(tmp,envelope.toString().getBytes("UTF-8"));
+        Files.move(tmp,new File(file.getPath()+".json").toPath(),StandardCopyOption.ATOMIC_MOVE);
+    }
+    static File[] pending(File dir){
+        File[] files=dir.listFiles(f->f.getName().endsWith(".mp4.json"));
+        if(files==null)return new File[0];
+        Arrays.sort(files,Comparator.comparingLong(File::lastModified));
+        return files;
+    }
     private static PhoneLibrary instance;
     static synchronized PhoneLibrary get(Context c){
         if(instance==null)instance=new PhoneLibrary(c.getApplicationContext());
@@ -21,16 +39,18 @@ final class PhoneLibrary extends SQLiteOpenHelper {
     final File folder;
     final PlanAccount account;
     final PhoneCoach coach;
+    final GcsArchive cloud;
     PhoneLibrary(Context c){
-        super(c,"phone.db",null,1);
+        super(c,"phone.db",null,2);
         folder=new File(c.getFilesDir(),"recordings");
         folder.mkdirs();
         account=new PlanAccount(c);
         coach=new PhoneCoach(this);
+        cloud=new GcsArchive(c);
     }
     @Override public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE local_profiles(id INTEGER PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE,hand TEXT,rev INTEGER DEFAULT 0)");
-        db.execSQL("CREATE TABLE local_swings(id TEXT PRIMARY KEY,owner INTEGER,added INTEGER,video TEXT,data TEXT)");
+        db.execSQL("CREATE TABLE local_swings(id TEXT PRIMARY KEY,owner INTEGER,added INTEGER,video TEXT,data TEXT,pinned INTEGER NOT NULL DEFAULT 0,cloud_object TEXT)");
         db.execSQL("CREATE INDEX local_by_owner ON local_swings(owner,added)");
         db.execSQL("CREATE TABLE local_reviews(id TEXT PRIMARY KEY,owner INTEGER,data TEXT)");
         db.execSQL("CREATE TABLE local_retired(id TEXT PRIMARY KEY)");
@@ -39,20 +59,31 @@ final class PhoneLibrary extends SQLiteOpenHelper {
         db.execSQL("INSERT INTO local_config VALUES(100)");
         LocalTraining.initialize(db);
     }
-    @Override public void onUpgrade(SQLiteDatabase db,int from,int to){throw new IllegalStateException("Unsupported backup");}
+    @Override public void onUpgrade(SQLiteDatabase db,int from,int to){
+        if(from<2){
+            db.execSQL("ALTER TABLE local_swings ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE local_swings ADD COLUMN cloud_object TEXT");
+        }
+    }
 
-    static Studio.RejectedMessage invalid(String message){return new Studio.RejectedMessage(message);}
+    static RejectedMessage invalid(String message){return new RejectedMessage(message);}
     static int number(SQLiteDatabase db,String sql,String... args){
         try(Cursor c=db.rawQuery(sql,args)){return c.moveToFirst()?c.getInt(0):0;}
     }
     synchronized int limit(){return number(getReadableDatabase(),"SELECT keep FROM local_config");}
     synchronized int count(){return number(getReadableDatabase(),"SELECT count(*) FROM local_swings WHERE video IS NOT NULL");}
+    synchronized int unpinnedCount(){return number(getReadableDatabase(),"SELECT count(*) FROM local_swings WHERE video IS NOT NULL AND pinned=0");}
+    synchronized int pinnedCount(){return number(getReadableDatabase(),"SELECT count(*) FROM local_swings WHERE video IS NOT NULL AND pinned=1");}
+    synchronized int archivedCount(){return number(getReadableDatabase(),"SELECT count(*) FROM local_swings WHERE cloud_object IS NOT NULL");}
+    synchronized int pendingArchiveCount(){return number(getReadableDatabase(),"SELECT count(*) FROM local_swings WHERE video IS NOT NULL AND cloud_object IS NULL");}
     synchronized String space(){
         long bytes=0;
         try(Cursor c=getReadableDatabase().rawQuery("SELECT video FROM local_swings WHERE video IS NOT NULL",null)){
             while(c.moveToNext())bytes+=new File(folder,c.getString(0)).length();
         }
-        return String.format(Locale.US,"%d / %d videos   ·   %.1f MB\n%.1f GB free on phone",count(),limit(),bytes/1e6,folder.getUsableSpace()/1e9);
+        int pinned=pinnedCount(),archived=archivedCount();
+        String extra=(pinned>0?" · "+pinned+" pinned":"")+(archived>0?" · "+archived+" in cloud":"");
+        return String.format(Locale.US,"%d / %d on phone%s   ·   %.1f MB\n%.1f GB free on phone",count(),limit(),extra,bytes/1e6,folder.getUsableSpace()/1e9);
     }
     synchronized JSONArray profiles()throws JSONException{
         JSONArray rows=new JSONArray();
@@ -92,12 +123,17 @@ final class PhoneLibrary extends SQLiteOpenHelper {
     private void retire(SQLiteDatabase db,String id){
         db.execSQL("INSERT OR IGNORE INTO local_files VALUES(?)",new Object[]{id});
         db.execSQL("UPDATE local_profiles SET rev=rev+1 WHERE id=(SELECT owner FROM local_swings WHERE id=?)",new Object[]{id});
-        db.execSQL("UPDATE local_swings SET video=NULL WHERE id=?",new Object[]{id});
+        db.execSQL("UPDATE local_swings SET video=NULL,pinned=0 WHERE id=?",new Object[]{id});
     }
-    private void trim(SQLiteDatabase db){
-        // Keep the newest successful saves. A same-millisecond burst uses insertion order.
+    private void trim(SQLiteDatabase db){trim(db,null);}
+    private void trim(SQLiteDatabase db,String protectId){
+        // Pinned swings never roll off. Among unpinned swings, roll off already-archived videos first, oldest first.
         ArrayList<String> ids=new ArrayList<>();
-        try(Cursor c=db.rawQuery("SELECT id FROM local_swings WHERE video IS NOT NULL ORDER BY rowid DESC LIMIT -1 OFFSET (SELECT keep FROM local_config)",null)){
+        String sql=protectId==null
+            ?"SELECT id FROM local_swings WHERE video IS NOT NULL AND pinned=0 ORDER BY CASE WHEN cloud_object IS NOT NULL THEN 1 ELSE 0 END, rowid DESC LIMIT -1 OFFSET (SELECT keep FROM local_config)"
+            :"SELECT id FROM local_swings WHERE video IS NOT NULL AND pinned=0 AND id!=? ORDER BY CASE WHEN cloud_object IS NOT NULL THEN 1 ELSE 0 END, rowid DESC LIMIT -1 OFFSET max(0,(SELECT keep FROM local_config)-1)";
+        String[] args=protectId==null?null:new String[]{protectId};
+        try(Cursor c=db.rawQuery(sql,args)){
             while(c.moveToNext())ids.add(c.getString(0));
         }
         for(String id:ids)retire(db,id);
@@ -127,16 +163,48 @@ final class PhoneLibrary extends SQLiteOpenHelper {
     }
     synchronized void saved(File movie,JSONObject meta)throws Exception{
         if(!LOCAL.equals(meta.getString("host"))||!movie.equals(file(meta.getString("id"))))throw invalid("Wrong library.");
-        Studio.queue(movie,meta);
+        queue(movie,meta);
         index(meta);
     }
     synchronized void recover()throws Exception{
         sweep();
-        for(File entry:Studio.pending(folder)){
+        for(File entry:pending(folder)){
             JSONObject meta=new JSONObject(new String(Files.readAllBytes(entry.toPath()),"UTF-8"));
             if(!entry.getName().equals(meta.getString("id")+".mp4.json")||!LOCAL.equals(meta.optString("host")))throw invalid("Invalid recording.");
             index(meta);
         }
+    }
+    synchronized List<String[]> unarchived(){
+        ArrayList<String[]> items=new ArrayList<>();
+        try(Cursor c=getReadableDatabase().rawQuery(
+            "SELECT id,owner FROM local_swings WHERE video IS NOT NULL AND cloud_object IS NULL ORDER BY rowid ASC",null)){
+            while(c.moveToNext())items.add(new String[]{c.getString(0),String.valueOf(c.getInt(1))});
+        }
+        return items;
+    }
+    synchronized void markArchived(String id,String objectName){
+        SQLiteDatabase db=getWritableDatabase();
+        db.beginTransaction();
+        try{
+            db.execSQL("UPDATE local_swings SET cloud_object=? WHERE id=?",new Object[]{objectName,id});
+            db.execSQL("UPDATE local_profiles SET rev=rev+1 WHERE id=(SELECT owner FROM local_swings WHERE id=?)",new Object[]{id});
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
+    synchronized void restoreVideo(String id,File tempFile)throws Exception{
+        File dest=file(id);
+        SQLiteDatabase db=getWritableDatabase();
+        db.beginTransaction();
+        try{
+            if(number(db,"SELECT 1 FROM local_swings WHERE id=?",id)==0)throw invalid("Swing no longer exists.");
+            Files.move(tempFile.toPath(),dest.toPath(),StandardCopyOption.REPLACE_EXISTING);
+            db.delete("local_files","id=?",new String[]{id});
+            db.execSQL("UPDATE local_swings SET video=? WHERE id=?",new Object[]{dest.getName(),id});
+            db.execSQL("UPDATE local_profiles SET rev=rev+1 WHERE id=(SELECT owner FROM local_swings WHERE id=?)",new Object[]{id});
+            trim(db,id);
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+        sweep();
     }
     synchronized void reading(JSONObject m)throws Exception{
         if(!LOCAL.equals(m.optString("host"))||!m.has("reading"))throw invalid("Missing launch data.");
@@ -167,7 +235,8 @@ final class PhoneLibrary extends SQLiteOpenHelper {
                     entry.put("monitor",r).put("hasData",true);
                     if(m.optDouble("lead",0)>.75)entry.put("impact",m.getDouble("lead")-.45);
                 }
-                db.execSQL("INSERT INTO local_swings VALUES(?,?,?,?,?)",new Object[]{id,owner,added,numbersOnly?null:movie.getName(),entry.toString()});
+                db.execSQL("INSERT INTO local_swings(id,owner,added,video,data,pinned,cloud_object) VALUES(?,?,?,?,?,0,NULL)",
+                    new Object[]{id,owner,added,numbersOnly?null:movie.getName(),entry.toString()});
                 db.execSQL("UPDATE local_profiles SET rev=rev+1 WHERE id=?",new Object[]{owner});
                 LocalTraining.shot(db,owner,entry);
                 trim(db);
@@ -180,21 +249,35 @@ final class PhoneLibrary extends SQLiteOpenHelper {
 
     synchronized JSONObject shot(int owner,String id)throws Exception{
         try(Cursor c=getReadableDatabase().rawQuery("SELECT data FROM local_swings WHERE owner=? AND id=? AND video IS NOT NULL",new String[]{""+owner,id})){
-            if(!c.moveToFirst())throw invalid("Recording no longer available. Refresh Swings.");
+            if(!c.moveToFirst())throw invalid("Recording not on this phone. Download from cloud first.");
+            return new JSONObject(c.getString(0));
+        }
+    }
+    private JSONObject anyShot(int owner,String id)throws Exception{
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT data FROM local_swings WHERE owner=? AND id=? AND (video IS NOT NULL OR cloud_object IS NOT NULL)",new String[]{""+owner,id})){
+            if(!c.moveToFirst())throw invalid("Swing no longer available. Refresh Swings.");
             return new JSONObject(c.getString(0));
         }
     }
     private void remove(int owner,JSONObject action)throws Exception{
         SQLiteDatabase db=getWritableDatabase();
-        boolean delete="delete".equals(action.getString("action"));
-        if(!delete&&!"detach".equals(action.getString("action")))throw invalid("Choose an action.");
+        String kind=action.getString("action");
+        boolean delete="delete".equals(kind),detach="detach".equals(kind),pin="pin".equals(kind),unpin="unpin".equals(kind);
+        if(!delete&&!detach&&!pin&&!unpin)throw invalid("Choose an action.");
         db.beginTransaction();
         try{
-            if(action.getLong("rev")!=number(db,"SELECT rev FROM local_profiles WHERE id=?",""+owner))throw new Studio.Rejected(409);
+            if(action.getLong("rev")!=number(db,"SELECT rev FROM local_profiles WHERE id=?",""+owner))throw new Rejected(409);
             JSONArray keys=action.getJSONArray("keys");
             for(int i=0;i<keys.length();i++){
                 String id=keys.getString(i);
-                shot(owner,id);
+                if(pin||unpin){
+                    shot(owner,id);
+                    db.execSQL("UPDATE local_swings SET pinned=? WHERE id=? AND owner=?",new Object[]{pin?1:0,id,owner});
+                    db.execSQL("UPDATE local_profiles SET rev=rev+1 WHERE id=?",new Object[]{owner});
+                    if(unpin)trim(db);
+                    continue;
+                }
+                anyShot(owner,id);
                 retire(db,id);
                 if(delete){
                     db.execSQL("INSERT INTO local_retired VALUES(?)",new Object[]{id});
@@ -231,8 +314,16 @@ final class PhoneLibrary extends SQLiteOpenHelper {
         if(!path.equals("swings"))throw invalid("Unavailable on this phone.");
         if(body!=null)remove(owner,body);
         JSONArray list=new JSONArray();
-        try(Cursor c=db.rawQuery("SELECT s.data,(SELECT count(*) FROM local_reviews r WHERE r.owner=s.owner AND instr(r.data,s.id)>0) FROM local_swings s WHERE s.owner=? AND s.video IS NOT NULL ORDER BY s.rowid DESC",new String[]{""+owner})){
-            while(c.moveToNext())list.put(new JSONObject(c.getString(0)).put("historyCount",c.getInt(1)));
+        try(Cursor c=db.rawQuery("SELECT s.data,s.video,s.pinned,s.cloud_object,(SELECT count(*) FROM local_reviews r WHERE r.owner=s.owner AND instr(r.data,s.id)>0) FROM local_swings s WHERE s.owner=? AND (s.video IS NOT NULL OR s.cloud_object IS NOT NULL) ORDER BY s.rowid DESC",new String[]{""+owner})){
+            while(c.moveToNext()){
+                JSONObject item=new JSONObject(c.getString(0))
+                    .put("onDevice",!c.isNull(1))
+                    .put("pinned",c.getInt(2)!=0)
+                    .put("archived",!c.isNull(3))
+                    .put("historyCount",c.getInt(4));
+                if(!c.isNull(3))item.put("cloudObject",c.getString(3));
+                list.put(item);
+            }
         }
         JSONObject latest=null;
         try(Cursor c=db.rawQuery("SELECT data FROM local_swings WHERE owner=? ORDER BY rowid DESC LIMIT 1",new String[]{""+owner})){
@@ -248,7 +339,7 @@ final class PhoneLibrary extends SQLiteOpenHelper {
         try{
             if(path.equals("coach"))return coach.request(owner,body);
             return localRequest(owner,path,body);
-        }catch(Studio.Rejected|Studio.RejectedMessage e){throw e;}
+        }catch(Rejected|RejectedMessage e){throw e;}
         catch(IllegalArgumentException e){throw invalid(e.getMessage()==null?"Check your selections.":e.getMessage());}
         catch(Exception e){throw invalid("Couldn’t complete this phone action. Refresh and try again.");}
     }

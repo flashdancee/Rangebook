@@ -153,7 +153,7 @@ final class PhoneCoach {
                 String text=account.infer(bound,p.getString("model"),payload(p));
                 result.put("status","ready").put("review",text);
             }catch(Exception e){
-                try{result.put("status","failed").put("error",e instanceof Studio.RejectedMessage?e.getMessage():
+                try{result.put("status","failed").put("error",e instanceof PhoneLibrary.RejectedMessage?e.getMessage():
                     "Review interrupted. Check your connection and usage before retrying.");}catch(JSONException ignored){}
             }finally{
                 synchronized(library){

@@ -1,50 +1,35 @@
 # Development and testing
 
-[Rangebook](../README.md) · [All guides](README.md)
+[Rangebook](../README.md) · [Android setup](../android/README.md) · [Build and release](../android/BUILD.md)
 
-Run commands from the project root. Use synthetic recordings and disposable profiles. Keep local builds, keys, backups and real shot logs under the ignored `private/` directory. Check the staged diff before pushing.
+Rangebook is a standalone, zero-Gradle Android application written in Java 11 against Android SDK 36. Keep local builds, signing keys, backups and real shot logs under the ignored `private/` directory.
 
 ## Project map
 
 | Area | Start here |
 | --- | --- |
-| Android | [Build and test](../android/BUILD.md) · [Java sources](../android/src/com/rangebook/camera/) |
-| Browser | [Web client](../web/) · [Studio server](../server.py) |
-| Training | [Scoring](training.md) · [Training API](training-api.md) |
-| Replay and coaching | [Mobile API](mobile-api.md) · [Replay checks](replay-checks.md) |
-| Hardware | [Square connector](../connector/) · [Studio analysis worker](../engine/) |
+| Android app | [Build and test](../android/BUILD.md) · [Java sources](../android/src/com/rangebook/camera/) |
+| Training | [Scoring](training.md) |
+| Replay | [Replay checks](replay-checks.md) |
+| Hardware | [Square Home Edition](square.md) |
 | Visual design | [Links Almanac](concepts/links-almanac.png) · [Night Range](concepts/night-range.png) |
 
 ## Automated checks
 
-Use Python 3, Node.js and Docker Compose. The browser integration checks also require Playwright, Chromium and FFmpeg.
+Run fast pure-JVM checks for the capture ring buffer, replay math, drawing overlays, GCS URL/bucket config, and training math:
 
 ```sh
-node tests/lab.test.js
-node tests/insights.test.js
-node tests/square.test.js
-python3 -m unittest discover -s tests
-docker compose config -q
-docker compose -f compose.yaml -f compose.ai.yaml config -q
+bash tests/android/run.sh
 ```
 
-Run the Android-only checks in the [build guide](../android/BUILD.md#checks). For browser integration tests, use an isolated local machine with free loopback ports.
+Build and sign the Android APK:
 
 ```sh
-node tests/browser-training.cjs
-node tests/browser-replay.cjs
-node tests/browser-phone.cjs
-node tests/browser-square.cjs
+bash android/build.sh
 ```
 
-## Portable reports
-
-For a local, standalone report from a GSPro export, pass the CSV path as an argument.
+With an isolated Android emulator selected by `ANDROID_SERIAL`, `adb` on PATH, FFmpeg, and a configured SDK, run the end-to-end instrumentation suite:
 
 ```sh
-node report.js /path/to/PlayerShots.csv
+bash tests/android/phone.sh
 ```
-
-The report command writes to `private/` and replaces the previous report with the same basename. Treat the generated HTML as personal data.
-
-The portable HTML version keeps clips and marks in memory. Practice records use browser storage and can be lost if site data is cleared. A self-contained report embeds selected shot fields, omitting shot identifiers. It is separate from the live Docker library. Use Docker for persistent webcam clips and network feeds.

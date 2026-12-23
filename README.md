@@ -29,14 +29,14 @@
 - **Find your usual miss.** Filter the dispersion chart by club. Compare your last five shots with the previous five to see whether the group tightened. Use Square estimates or enter known landing distances.
 - **Choose a wedge.** Hit five shots with one backswing length. The wedge matrix remembers your typical carry, and the bag shows gaps between clubs.
 
-## What stays on your phone
+## What stays on your phone (and optional cloud archive)
 
-Practice needs no account or server. By default, Rangebook keeps the newest **100 videos** across all golfers. Older recordings roll off while the numbers and saved reviews stay. [Change the limit or export a backup](android/README.md#storage-and-backups) before switching phones.
+Practice needs no account or server. By default, Rangebook keeps the newest **100 unpinned videos** across all golfers. **Pin** favorite reference swings to keep them permanently on-device. For long-term storage, connect your own **Google Cloud Storage** bucket in **Settings → Cloud archive (GCS)** to automatically back up swing videos, let older archived videos roll off phone storage first, and download any archived swing back on demand. [Change the limit or export a backup](android/README.md#storage-and-backups) before switching phones.
 
 **Coach** uses your shot history for offline feedback. For an optional [ChatGPT review](android/README.md#optional-chatgpt-review), preview six frames per swing and the selected data before sending. The full video stays on the phone.
 
-## Updates and Studio
+## Updates and development
 
 Open **Settings → App updates** to [check for updates](android/README.md#update-from-github) or enable the optional daily check. Install updates over your existing copy to keep your library.
 
-Want a laptop dashboard or webcam capture? [Rangebook Studio](docs/studio.md) runs in Docker and keeps a separate library. For code and build instructions, see [Development](docs/development.md).
+For code and build instructions, see [Development](docs/development.md).

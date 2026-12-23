@@ -22,11 +22,14 @@ final class Replay {
     private final SeekBar seek;
     private final Button play,expand;
     private Button speed;
-    private final Button impactButton;
+    private final Button impactButton,lineTool,circleTool,undoTool,clearTool;
+    private final OverlayModel overlays=new OverlayModel();
+    private final StringBuilder clockBuf=new StringBuilder(10);
     private final ReplayMath range=new ReplayMath();
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private boolean closed,playing,ready,failed,dragging,full;
-    private int position,speedIndex=2;
+    private boolean closed,playing,ready,failed,dragging,full,clockShown;
+    private int position,speedIndex=2,lastWidthDp=-1,lastHeightDp=-1,lastVideoOrientation=-1;
+    private boolean lastFull;
     private long correction;
     private boolean automatic;
     private int autoLead,autoEnd;
@@ -121,6 +124,20 @@ final class Replay {
         speed.setContentDescription("Replay speed");
         for(Button b:new Button[]{play,step(-1),step(1),speed})a.add(transport,b,1,44);
         controls.addView(transport);
+        LinearLayout drawRow=a.line(true);
+        lineTool=a.button("Line",Color.WHITE,()->toggleTool(OverlayModel.Tool.LINE));
+        lineTool.setContentDescription("Draw swing plane line");
+        circleTool=a.button("Circle",Color.WHITE,()->toggleTool(OverlayModel.Tool.CIRCLE));
+        circleTool.setContentDescription("Draw head reference circle");
+        undoTool=a.button("Undo",Color.WHITE,()->{
+            if(overlays.undo())refreshOverlays();
+        });
+        clearTool=a.button("Clear",PAPER,()->{
+            if(overlays.clear())refreshOverlays();
+        });
+        for(Button b:new Button[]{lineTool,circleTool,undoTool,clearTool})a.add(drawRow,b,1,42);
+        controls.addView(drawRow);
+        syncOverlayButtons();
         impactButton=a.button("Jump to impact",PAPER,()->jump(tracks[0].hit));
         impactButton.setVisibility(View.GONE);
         if(tracks.length==1){
@@ -174,16 +191,62 @@ final class Replay {
         b.setContentDescription(direction<0?"Previous frame":"Next frame");
         return b;
     }
+    private void toggleTool(OverlayModel.Tool choice){
+        takeOver();
+        overlays.toggle(choice);
+        syncOverlayButtons();
+    }
+    private void refreshOverlays(){
+        for(Player t:tracks)t.overlay.invalidate();
+        syncOverlayButtons();
+    }
+    private void styleTool(Button b,boolean active){
+        b.setSelected(active);
+        b.setTextColor(active?PAPER:INK);
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(active?INK:Color.WHITE);
+        bg.setCornerRadius(a.dp(12));
+        if(!active)bg.setStroke(a.dp(1),0xffdae1d6);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x30729c65),bg,null));
+    }
+    private void syncOverlayButtons(){
+        OverlayModel.Tool tool=overlays.tool();
+        styleTool(lineTool,tool==OverlayModel.Tool.LINE);
+        styleTool(circleTool,tool==OverlayModel.Tool.CIRCLE);
+        boolean hasShapes=!overlays.isEmpty();
+        undoTool.setEnabled(hasShapes);
+        clearTool.setEnabled(hasShapes);
+        undoTool.setAlpha(hasShapes?1f:.42f);
+        clearTool.setAlpha(hasShapes?1f:.42f);
+    }
+    private String formatClock(int ms){
+        int clamped=Math.max(0,ms);
+        int secs=clamped/1000,rem=clamped%1000;
+        clockBuf.setLength(0);
+        clockBuf.append(secs).append('.');
+        if(rem<100)clockBuf.append('0');
+        if(rem<10)clockBuf.append('0');
+        clockBuf.append(rem).append(" s");
+        return clockBuf.toString();
+    }
     void expanded(boolean on){
         full=on;expand.setText(on?"Shrink":"Expand");resize();
     }
     void resize(){
         android.content.res.Configuration cfg=a.getResources().getConfiguration();
         boolean wide=cfg.screenWidthDp>cfg.screenHeightDp;
+        int videoOrientation=!wide&&shots.length==2&&tracks[0].aspect>=1?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL;
+        if(cfg.screenWidthDp==lastWidthDp&&cfg.screenHeightDp==lastHeightDp&&
+            full==lastFull&&videoOrientation==lastVideoOrientation)return;
+        lastWidthDp=cfg.screenWidthDp;
+        lastHeightDp=cfg.screenHeightDp;
+        lastFull=full;
+        lastVideoOrientation=videoOrientation;
         body.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
-        videos.setOrientation(!wide&&shots.length==2&&tracks[0].aspect>=1?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+        videos.setOrientation(videoOrientation);
+        boolean vertical=videoOrientation==LinearLayout.VERTICAL;
         for(Player t:tracks){
-            boolean vertical=videos.getOrientation()==LinearLayout.VERTICAL;
             t.stage.setLayoutParams(new LinearLayout.LayoutParams(vertical?-1:0,vertical?0:-1,1));
         }
         videos.setLayoutParams(new LinearLayout.LayoutParams(wide?0:-1,wide?-1:0,1));
@@ -204,6 +267,7 @@ final class Replay {
         Player first=tracks[0],second=tracks.length==2?tracks[1]:null;
         range.align(first.duration,second==null?0:second.duration,first.hit,second==null?-1:second.hit);
         seek.setMax(Math.max(0,range.end-range.start-1));
+        clockShown=false;
         describe();
     }
     private void mark(Player t){
@@ -237,9 +301,12 @@ final class Replay {
         if(automatic)startAuto();else jump(hit>=0?hit-2000:0);
     }
     private void display(int t){
-        position=range.clamp(t);
+        int clamped=range.clamp(t);
+        if(clockShown&&clamped==position)return;
+        position=clamped;
+        clockShown=true;
         seek.setProgress(position-range.start);
-        clock.setText(String.format(Locale.US,"%.3f s",position/1000.));
+        clock.setText(formatClock(position));
     }
     private void jump(int millis){
         if(!ready)return;
@@ -294,17 +361,16 @@ final class Replay {
     }
     private void fail(){
         if(closed||failed)return;
-        failed=true;pause();ready=false;seek.setEnabled(false);
+        failed=true;pause();ready=false;clockShown=false;seek.setEnabled(false);
         if(automatic)handler.postDelayed(returnToCamera,600);
         clock.setText("Unavailable");
-        hint.setText(a.local()?"This video is no longer available. Refresh Swings.":"Couldn’t play this clip. Check Wi-Fi, try one swing, or use the web player.");
+        hint.setText("This video is no longer available on this phone. Refresh Swings.");
         hub.note(hint.getText().toString());
     }
     void close(){
         closed=true;pause();
         handler.removeCallbacksAndMessages(null);
         for(Player t:tracks){
-            if(t.source!=null)t.source.close();
             t.media.release();
             if(t.surface!=null)t.surface.release();
         }
@@ -314,8 +380,8 @@ final class Replay {
         final MediaPlayer media=new MediaPlayer();
         final FrameLayout stage=new FrameLayout(a),picture=new FrameLayout(a);
         final TextureView texture=new TextureView(a);
+        final ReplayOverlay overlay;
         int hit=-1;
-        final StudioVideo source;
         Surface surface;
         TextView detail;
         double aspect=16./9;
@@ -324,9 +390,10 @@ final class Replay {
         Player(int index){
             this.index=index;
             JSONObject s=shots[index];
-            source=a.local()?null:new StudioVideo(hub.host,hub.owner,s.optString("id"),s.optLong("size"));
             texture.setSurfaceTextureListener(this);
             picture.addView(texture);
+            overlay=new ReplayOverlay(a,overlays,index,Replay.this::syncOverlayButtons);
+            picture.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
             picture.setOnClickListener(v->toggle());
             stage.addView(picture);
             TextView label=a.text((shots.length==2?letter()+"   ·   ":"")+s.optString("view"),12,PAPER);
@@ -354,7 +421,11 @@ final class Replay {
         String letter(){return index==0?"A":"B";}
         void fit(){
             int[] size=ReplayMath.fit(stage.getWidth(),stage.getHeight(),aspect);
-            if(size[0]>0&&size[1]>0)picture.setLayoutParams(new FrameLayout.LayoutParams(size[0],size[1],Gravity.CENTER));
+            if(size[0]>0&&size[1]>0){
+                ViewGroup.LayoutParams cur=picture.getLayoutParams();
+                if(cur==null||cur.width!=size[0]||cur.height!=size[1])
+                    picture.setLayoutParams(new FrameLayout.LayoutParams(size[0],size[1],Gravity.CENTER));
+            }
         }
         void seek(int time){
             try{
@@ -368,8 +439,7 @@ final class Replay {
                 media.setSurface(surface);
                 if(!loaded){
                     loaded=true;
-                    if(source!=null)media.setDataSource(source);
-                    else media.setDataSource(a.phone.file(shots[index].getString("id")).getAbsolutePath());
+                    media.setDataSource(a.phone.file(shots[index].getString("id")).getAbsolutePath());
                     media.prepareAsync();
                 }else if(ready)seek(position+(index==1?range.offset:0));
             }catch(Exception e){fail();}

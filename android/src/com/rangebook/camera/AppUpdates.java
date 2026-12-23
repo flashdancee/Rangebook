@@ -48,7 +48,7 @@ final class AppUpdates {
         }else dailyCheck();
     }
     private void dailyCheck(){
-        if(prefs.contains("useStudio")&&prefs.getBoolean(AUTO,false)&&!busy&&!a.recording()
+        if(prefs.getBoolean(AUTO,false)&&!busy&&!a.recording()
             &&due(System.currentTimeMillis(),prefs.getLong(LAST,0)))check(false);
     }
     private void note(String text){Toast.makeText(a,text,Toast.LENGTH_LONG).show();}

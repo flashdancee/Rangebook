@@ -2,7 +2,7 @@
 
 [Download the APK](https://github.com/flashdancee/Rangebook/releases/latest/download/Rangebook.apk) · [All guides](../docs/README.md) · [Build from source](BUILD.md)
 
-Use Android 12 or newer. You can practice with just a phone. A Square Home Edition launch monitor adds automatic saving and shot measurements. Studio and ChatGPT are optional.
+Use Android 12 or newer. You can practice with just a phone. A Square Home Edition launch monitor adds automatic saving and shot measurements. Google Cloud Storage archive and ChatGPT are optional.
 
 ## Set up your library
 
@@ -11,9 +11,7 @@ Open the downloaded APK and approve installation. If Android asks, allow install
 | First launch option | What happens |
 | --- | --- |
 | **Get started on this phone** | Create your first golfer and choose a playing hand. |
-| **Copy Studio golfers** | Copy names and playing hands if the previous app cached the roster. Results, recordings and reviews stay in Studio. |
 | **Restore a phone backup** | Import a Rangebook ZIP into an empty phone library. |
-| **Connect to Studio** | Work in an existing server library over HTTPS. |
 
 Add and edit household golfers in **Settings**. Each golfer has separate shots and goals. Anyone who can open the app can switch golfers. Stop recording before switching.
 
@@ -61,13 +59,15 @@ Square reports a shot slightly after impact. Check the estimated frame, pause an
 
 All golfers on this installation share one connection. Manage the model, usage and sign-out under **Settings → Manage ChatGPT**. The phone sign-in is independent of Studio. See the [technical notes](BUILD.md#chatgpt-connection) for provider details.
 
-## Storage and backups
+## Storage, pinning and cloud archive
 
-**Settings → Keep newest 100 videos** sets the limit across all golfers on this phone. Choose between 1 and 10,000. At the default limit, saving video 101 removes the oldest video and keeps the reading, score and saved coaching. Lowering the limit below the current count asks for confirmation.
+**Settings → Keep newest 100 unpinned videos** sets the local device limit across all golfers. Choose between 1 and 10,000. **Pin** favorite or reference swings from the **•••** menu in **Swings** so they never roll off local storage. When the unpinned limit is reached, already-archived videos roll off first while shot readings, scores, coaching and cloud links stay.
 
-In **Swings**, open **•••** on a shot or **Select** several. **Remove video only** keeps the numbers. **Delete swing** also removes the reading and related reviews. Check the golfer and shots before confirming.
+**Google Cloud Storage archive.** Open **Settings → Cloud archive (GCS)** to connect your own GCS bucket (via Google OAuth PKCE sign-in or a Bearer access token, encrypted with Android Keystore). New clips archive automatically in the background (Wi-Fi only by default). In **Swings**, cloud-only recordings show a `☁` icon—tap one to download it back onto your phone for replay, side-by-side comparison, drawing overlays, or AI coaching.
 
-**To move phones**, use **Settings → Export phone library**. Store the unencrypted ZIP somewhere private. It includes every phone golfer, retained video, training record and saved review. Credentials are excluded. Restore into an empty library and sign in again. Verify the restored library before clearing the old phone.
+In **Swings**, open **•••** on a shot or **Select** several. **Pin on phone** / **Unpin** locks or unlocks local retention. **Remove local video** frees phone space while keeping readings and any cloud backup. **Delete swing** removes the swing, reading and related reviews from the phone.
+
+**To move phones**, use **Settings → Export phone library**. Store the unencrypted ZIP somewhere private. It includes every phone golfer, retained video, training record, cloud references and saved reviews. Credentials are excluded. Restore into an empty library and sign in again. Verify the restored library before clearing the old phone.
 
 ## Update from GitHub
 
@@ -76,9 +76,3 @@ In **Swings**, open **•••** on a shot or **Select** several. **Remove vide
 3. If prompted, allow Rangebook to install apps from this source in Android settings. Return to Rangebook and confirm **Update** in the Android installer. You can revoke the permission afterward.
 
 **Check daily when I open Rangebook** is off by default. When enabled, a newer release adds an **Update** button to the header. The app checks the [latest stable release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) while in use. GitHub receives normal network information such as your IP address. Checks send no credentials, profiles, video or shot data.
-
-## Connect to Studio
-
-Choose **Settings → Switch to Studio** and enter your [Studio](../docs/studio.md) HTTPS address. Studio mode saves new clips to the selected server. Tap the upload status to retry pending files. If an earlier version has queued uploads, use the original address to finish them.
-
-Stop capture and choose **Settings → Switch to phone library** to return. Switching leaves each library intact. There is no automatic sync. Phone backups and rolling video limits exclude Studio files and pending Studio uploads.

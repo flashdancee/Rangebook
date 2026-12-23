@@ -1,3 +1,0 @@
-mediapipe==0.10.32
-openvino==2025.4.1
-numpy==2.2.6

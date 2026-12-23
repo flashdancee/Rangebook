@@ -1,6 +1,0 @@
-# Add after compose.lan.yaml for a single trusted internal HTTPS proxy.
-services:
-  rangebook:
-    environment:
-      RANGEBOOK_PROXY_IP: ${RANGEBOOK_PROXY_IP:?Set the private proxy IPv4 address}
-      RANGEBOOK_HTTPS_HOST: ${RANGEBOOK_HTTPS_HOST:?Set the internal DNS name}

@@ -113,7 +113,7 @@ final class TestPlan extends URLStreamHandler {
         lib.account.worker.submit(()->{}).get();
         check(inferences.get()==1);
         check(lib.request(owner,"coach/history",null).getJSONArray("reviews").getJSONObject(0).getString("review").equals("Fixture feedback"));
-        try{lib.request(owner,"coach",confirm);throw new AssertionError("Duplicate confirmation");}catch(Studio.RejectedMessage expected){}
+        try{lib.request(owner,"coach",confirm);throw new AssertionError("Duplicate confirmation");}catch(PhoneLibrary.RejectedMessage expected){}
         check(inferences.get()==1);
         lib.account.logout();
         check(!new PlanAccount(c).ready()&&revoked);

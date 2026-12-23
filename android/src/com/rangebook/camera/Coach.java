@@ -132,13 +132,13 @@ final class Coach {
         int y=scroll.getScrollY();
         feed.removeAllViews();
         LinearLayout header=a.line(true);
-        a.add(header,hub.title(a.local()?"Your coach":"Coach history",23),1,-2);
+        a.add(header,hub.title("Your coach",23),1,-2);
         header.addView(a.button("Refresh",Color.WHITE,()->{hub.refresh();fetch();}),a.dp(84),a.dp(46));
         feed.addView(header);
         feed.addView(hub.caption(hub.golfer+"   ·   "+reviews.length()+(reviews.length()==1?" REVIEW":" REVIEWS")));
         if(!error.isEmpty())feed.addView(a.text(error,14,INK));
         else if(!loaded)feed.addView(a.text("Loading history…",14,MUTED));
-        if(a.local()){
+        {
             if(!advice.isEmpty()){
                 LinearLayout card=hub.panel();
                 android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
@@ -206,7 +206,7 @@ final class Coach {
     }
     void setup(JSONObject[] shots,double[] hits){
         LinearLayout form=hub.panel();
-        form.addView(hub.caption(hub.golfer+(a.local()?"   ·   PHONE PREVIEW":"   ·   STUDIO PREVIEW")));
+        form.addView(hub.caption(hub.golfer+"   ·   PHONE PREVIEW"));
         form.addView(a.text("Choose what to work on. No frames go to an AI provider until you confirm the preview.",14,MUTED));
         int[] goal={0};
         a.add(form,pick("Focus",GOALS,goal,0),0,52);
@@ -259,10 +259,9 @@ final class Coach {
             form.addView(a.text(hits[i]<0?"Even spacing across the clip":String.format(Locale.US,"Impact cue   ·   %.3f s",hits[i]),13,MUTED));
         }
         int owner=hub.owner;
-        String host=hub.host;
         new AlertDialog.Builder(a).setTitle("Swing review").setView(hub.scroll(form))
             .setNegativeButton("Cancel",null).setPositiveButton("Preview frames",(d,which)->{
-                if(owner!=hub.owner||!host.equals(hub.host))return;
+                if(owner!=hub.owner)return;
                 try{
                     JSONArray clips=new JSONArray();
                     for(int i=0;i<shots.length;i++){
@@ -282,7 +281,7 @@ final class Coach {
     }
     private void preview(JSONObject body,int count){
         AlertDialog wait=new AlertDialog.Builder(a).setTitle("Preparing frames…")
-            .setMessage(a.local()?"Selecting six frames on this phone. Nothing has been sent.":"Your studio is preparing a local preview. Nothing has been sent to the provider.")
+            .setMessage("Selecting six frames on this phone. Nothing has been sent.")
             .setNegativeButton("Cancel",null).show();
         hub.call("coach",body,data->{
             if(!wait.isShowing())return;
@@ -309,7 +308,7 @@ final class Coach {
         LinearLayout form=hub.panel();
         form.addView(hub.title(data.getString("focus"),20));
         form.addView(a.text(provider+"   ·   "+data.getString("model"),14,INK));
-        form.addView(a.text(a.local()?(data.optBoolean("connected")?"Using ChatGPT plan":"Connect ChatGPT in Coach to send a review."):data.optBoolean("subscription")?"Uses the studio subscription.":"Uses the studio’s paid API account.",14,MUTED));
+        form.addView(a.text(data.optBoolean("connected")?"Using ChatGPT plan":"Connect ChatGPT in Coach to send a review.",14,MUTED));
         for(int i=0;i<count;i++){
             JSONObject sheet=sheets.getJSONObject(i);
             byte[] jpeg=Base64.decode(sheet.getString("image"),Base64.DEFAULT);
@@ -352,8 +351,7 @@ final class Coach {
         form.addView(a.text("Share these frames, details, focus and any displayed context with "+provider+
             "? Get permission from everyone pictured. The full video stays in your library. Preview expires in three minutes.",14,INK));
         int owner=hub.owner;
-        String host=hub.host;
-        if(a.local()&&!data.optBoolean("connected")){
+        if(!data.optBoolean("connected")){
             new AlertDialog.Builder(a).setTitle("Local preview").setView(hub.scroll(form))
                 .setPositiveButton("ChatGPT settings",(d,i)->a.accountOptions()).setNegativeButton("Close",null).show();
             return;
@@ -365,7 +363,7 @@ final class Coach {
         send.setOnClickListener(v->{
             send.setEnabled(false);
             dialog.dismiss();
-            if(owner!=hub.owner||!host.equals(hub.host))return;
+            if(owner!=hub.owner)return;
             try{
                 JSONObject confirmation=new JSONObject().put("op","confirm").put("confirmed",true)
                     .put("ticket",ticket).put("background",true);

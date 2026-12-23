@@ -13,7 +13,7 @@ import org.json.*;
 
 /** Data-only export. Never accept SQL, file paths, server addresses or sign-in state. */
 final class PhoneBackup {
-    private static final int VERSION=1;
+    private static final int VERSION=2;
     private static final int MAX_DATA=64*1024*1024;
     private static void require(boolean ok)throws IOException{if(!ok)throw new IOException("Invalid backup");}
     private static Map<String,List<String>> schema(SQLiteDatabase db){
@@ -54,7 +54,8 @@ final class PhoneBackup {
         return data;
     }
     private static void rows(SQLiteDatabase db,JSONObject data)throws Exception{
-        require(data.getInt("version")==VERSION);
+        int version=data.getInt("version");
+        require(version==1||version==VERSION);
         require(data.getJSONArray("local_profiles").length()>0&&data.getJSONArray("local_config").length()==1);
         db.delete("local_config",null,null);
         for(Map.Entry<String,List<String>> table:schema(db).entrySet()){
@@ -63,6 +64,12 @@ final class PhoneBackup {
                 JSONObject item=list.getJSONObject(i);
                 ContentValues v=new ContentValues();
                 for(String k:table.getValue()){
+                    if(!item.has(k)){
+                        if("pinned".equals(k))v.put(k,0);
+                        else if("cloud_object".equals(k))v.putNull(k);
+                        else throw new IOException();
+                        continue;
+                    }
                     Object value=item.get(k);
                     if(value instanceof String)v.put(k,(String)value);
                     else if(value instanceof Double)v.put(k,(Double)value);
@@ -114,7 +121,7 @@ final class PhoneBackup {
     static void read(PhoneLibrary lib,InputStream in)throws Exception{
         SQLiteDatabase db=lib.getWritableDatabase();
         ArrayList<File> created=new ArrayList<>();
-        require(lib.profiles().length()==0&&Studio.pending(lib.folder).length==0);
+        require(lib.profiles().length()==0&&PhoneLibrary.pending(lib.folder).length==0);
         boolean success=false;
         try{
             db.beginTransaction();
@@ -124,7 +131,7 @@ final class PhoneBackup {
                 copy(zip,json,MAX_DATA);
                 JSONObject data=new JSONObject(json.toString("UTF-8"));
                 rows(db,data);
-                require(lib.limit()>0&&lib.limit()<=10000&&lib.count()<=lib.limit());
+                require(lib.limit()>0&&lib.limit()<=10000&&lib.unpinnedCount()<=lib.limit());
                 JSONArray profiles=lib.profiles();
                 for(int i=0;i<profiles.length();i++){
                     int owner=profiles.getJSONObject(i).getInt("id");

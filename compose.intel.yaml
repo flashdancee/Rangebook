@@ -1,6 +1,0 @@
-services:
-  analysis:
-    devices:
-      - /dev/dri/renderD128:/dev/dri/renderD128
-    group_add:
-      - "${RANGEBOOK_RENDER_GID:?Set RANGEBOOK_RENDER_GID to the render device group ID inside your Docker host}"

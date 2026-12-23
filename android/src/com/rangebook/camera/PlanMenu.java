@@ -22,7 +22,7 @@ final class PlanMenu {
     void manage(){browser(Uri.parse("https://chatgpt.com/settings/usage"));}
     private void error(Exception e){
         if(a.isDestroyed())return;
-        String message=e instanceof Studio.RejectedMessage?e.getMessage():"Couldn’t complete the ChatGPT request. Check the connection and retry.";
+        String message=e instanceof PhoneLibrary.RejectedMessage?e.getMessage():"Couldn’t complete the ChatGPT request. Check the connection and retry.";
         new AlertDialog.Builder(a).setTitle("ChatGPT").setMessage(message).setPositiveButton("OK",null).show();
         changed.run();
     }
@@ -79,7 +79,7 @@ final class PlanMenu {
         if(linked)v.addView(a.text(account.email(),16,INK));
         v.addView(a.text(account.ready()?"Using ChatGPT plan   ·   "+account.model():
             "Eligible ChatGPT plans can review one or two swings. You’ll see exactly what is shared and confirm every request.",15,INK));
-        v.addView(a.text("This sign-in is shared by golfers on this phone. Local coaching needs no account. Studio sign-in stays separate.",14,MUTED));
+        v.addView(a.text("This sign-in is shared by golfers on this phone. Local coaching needs no account.",14,MUTED));
         if(account.active())a.add(v,a.button("Cancel pending sign-in",PAPER,()->{d.dismiss();account.cancel();}),0,48);
         else if(account.broken())v.addView(a.text("This phone can no longer unlock the saved session. Sign out and reconnect.",14,INK));
         else if(!account.ready()){

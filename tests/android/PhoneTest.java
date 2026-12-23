@@ -88,7 +88,7 @@ public final class PhoneTest extends Instrumentation {
             JSONObject meta=obj("owner",i==0?two:one,"host",PhoneLibrary.LOCAL,"id",id,"at",OffsetDateTime.now().toString(),
                 "fps",120,"lead",1.7,"hand",i==0?"RH":"LH","club","7I","view","Face on",
                 "reading",obj("kind","full","speed",52,"spin",4200,"axis",3,"hla",2,"vla",15));
-            if(i==55){Studio.queue(video,meta);lib.recover();}
+            if(i==55){PhoneLibrary.queue(video,meta);lib.recover();}
             else lib.saved(video,meta);
             if(i==97)lib.saved(video,meta);
         }

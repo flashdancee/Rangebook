@@ -22,7 +22,7 @@ final class ReviewHub {
     private final ExecutorService requests=Executors.newFixedThreadPool(3);
     private int screen,previous,epoch,listing;
     private long revision=-1;
-    String host="",golfer="";
+    String golfer="";
     int owner;
     boolean enabled,foreground;
     private boolean changing,choosing,expanded;
@@ -82,11 +82,10 @@ final class ReviewHub {
         status.setText(state);saving.setText(mode);
         training.cameraChanged();
     }
-    void identity(String server,int id,String name){
+    void identity(int id,String name){
         golfer=name;
-        if(owner==id&&host.equals(server))return;
+        if(owner==id)return;
         ++epoch;
-        host=server;
         owner=id;
         revision=-1;
         enabled=changing=false;
@@ -99,13 +98,11 @@ final class ReviewHub {
         last.removeAllViews();
     }
     void call(String path,JSONObject body,Consumer<JSONObject> success,Consumer<Exception> fail){
-        if(owner<=0||host.isEmpty()||requests.isShutdown())return;
+        if(owner<=0||requests.isShutdown())return;
         int token=epoch,person=owner;
-        String origin=host;
         requests.execute(()->{
             try{
-                JSONObject response=PhoneLibrary.LOCAL.equals(origin)?a.phone.request(person,path,body):
-                    Studio.request(origin,person,path,body);
+                JSONObject response=a.phone.request(person,path,body);
                 main.post(()->{if(epoch==token&&!a.isDestroyed())success.accept(response);});
             }catch(Exception e){
                 main.post(()->{if(epoch==token&&!a.isDestroyed())fail.accept(e);});
@@ -113,14 +110,14 @@ final class ReviewHub {
         });
     }
     static String problem(Exception e){
-        if(e instanceof Studio.RejectedMessage)return e.getMessage();
-        if(e instanceof Studio.Rejected){
-            int code=((Studio.Rejected)e).status;
+        if(e instanceof PhoneLibrary.RejectedMessage)return e.getMessage();
+        if(e instanceof PhoneLibrary.Rejected){
+            int code=((PhoneLibrary.Rejected)e).status;
             if(code==409)return "Swings changed. Select them again from the refreshed list.";
-            if(code==404)return "Unavailable. Refresh Swings or check the studio version.";
+            if(code==404)return "Swing unavailable. Refresh Swings.";
             if(code==400)return "Check the selected swings and their timing, then try again.";
         }
-        return "Couldn’t reach the studio. Check Wi-Fi and refresh.";
+        return "Couldn’t complete that action. Refresh and try again.";
     }
     void note(String text){Toast.makeText(a,text,Toast.LENGTH_LONG).show();}
     void refresh(){
@@ -328,7 +325,7 @@ final class ReviewHub {
         }),a.dp(76),a.dp(46));
         controls.addView(heading);
         if(!notice.isEmpty())controls.addView(a.text(notice,13,ACCENT));
-        if(swings.isEmpty()&&notice.isEmpty())controls.addView(a.text(revision<0?"Checking saved swings…":a.local()?"Your saved videos will appear here.":"Your saved swings will appear here after syncing.",15,MUTED));
+        if(swings.isEmpty()&&notice.isEmpty())controls.addView(a.text(revision<0?"Checking saved swings…":"Your saved videos and cloud archive will appear here.",15,MUTED));
         actions=a.line(false);
         controls.addView(actions);
         content.addView(controls);
@@ -359,27 +356,36 @@ final class ReviewHub {
     }
     private View row(JSONObject shot){
         String key=shot.optString("key");
+        boolean onDevice=shot.optBoolean("onDevice",true);
+        boolean pinned=shot.optBoolean("pinned");
+        boolean archived=shot.optBoolean("archived");
         LinearLayout row=a.line(true);
         row.setPadding(a.dp(12),a.dp(8),a.dp(8),a.dp(8));
         boolean selected=chosen.containsKey(key);
         row.setBackgroundColor(selected?0xffe3f2c9:PAPER);
-        TextView play=a.text(choosing?(selected?"☑":"☐"):"▶",choosing?26:17,INK);
+        TextView play=a.text(choosing?(selected?"☑":"☐"):(onDevice?"▶":"☁"),choosing?26:17,onDevice?INK:MUTED);
         play.setGravity(Gravity.CENTER);
         row.addView(play,a.dp(36),a.dp(48));
         LinearLayout details=a.line(false);
-        details.addView(title(shot.optString("club")+(shot.optBoolean("reference")?"   ★":""),19));
-        details.addView(a.text(date(shot)+(shot.optBoolean("course")?"  ·  Course":""),13,MUTED));
+        String titleSuffix=(pinned?"   ★":"")+(shot.optBoolean("reference")&&!pinned?"   ★":"");
+        details.addView(title(shot.optString("club")+titleSuffix,19));
+        String storageNote=!onDevice?"  ·  Cloud archive":(pinned?"  ·  Pinned":"")+(archived?"  ·  Backed up":"");
+        details.addView(a.text(date(shot)+storageNote,13,MUTED));
         details.addView(a.text(stat(shot),13,INK));
         if(shot.optInt("historyCount")>0)details.addView(caption("COACH   ·   "+shot.optInt("historyCount")));
         a.add(row,details,1,-2);
         if(!choosing)row.addView(more(shot,revision),a.dp(48),a.dp(48));
         row.setOnClickListener(v->{
-            if(!choosing){play(shot);return;}
+            if(!choosing){
+                if(onDevice)play(shot);
+                else restoreFromCloud(shot,true);
+                return;
+            }
             if(selected)chosen.remove(key);else chosen.put(key,shot);
             toolbar();
             list.invalidateViews();
         });
-        row.setContentDescription((choosing?(selected?"Deselect ":"Select "):"Replay ")+shot.optString("club")+"  "+date(shot)+"  "+stat(shot));
+        row.setContentDescription((choosing?(selected?"Deselect ":"Select "):(onDevice?"Replay ":"Download from cloud "))+shot.optString("club")+"  "+date(shot)+"  "+stat(shot));
         return row;
     }
     Button more(JSONObject shot,long rev){
@@ -402,34 +408,67 @@ final class ReviewHub {
             play(first,options.get(i));
         });
     }
+    private void restoreFromCloud(JSONObject shot,boolean openAfter){
+        String id=shot.optString("id"),obj=shot.optString("cloudObject");
+        if(obj.isEmpty()){note("No cloud backup found for this swing.");return;}
+        AlertDialog wait=new AlertDialog.Builder(a).setTitle("Downloading from Google Cloud Storage…")
+            .setMessage(shot.optString("club")+"  ·  "+date(shot)).setCancelable(false).show();
+        a.phone.cloud.download(a.phone,id,obj,err->main.post(()->{
+            if(a.isDestroyed())return;
+            wait.dismiss();
+            if(err!=null){note(err);return;}
+            a.localStatus();
+            int token=++listing;
+            call("swings",null,data->{
+                if(token!=listing)return;
+                receive(data);
+                JSONObject restored=byId(id);
+                if(openAfter&&restored!=null&&restored.optBoolean("onDevice"))play(restored);
+                else note("Video downloaded to phone.");
+            },e->note(problem(e)));
+        }));
+    }
     private void menu(View anchor,JSONObject[] selected,long rev){
         if(changing){note("Updating swings…");return;}
         if(replay!=null)replay.pause();
-        boolean course=false,detach=true;
+        boolean allOnDevice=true,allPinned=true,anyOnDevice=false,detach=true;
         for(JSONObject shot:selected){
-            course|=shot.optBoolean("course");
-            detach&=shot.optBoolean("course")||shot.optBoolean("hasData");
+            boolean onDevice=shot.optBoolean("onDevice",true);
+            allOnDevice&=onDevice;
+            anyOnDevice|=onDevice;
+            allPinned&=shot.optBoolean("pinned");
+            detach&=onDevice&&(shot.optBoolean("hasData")||shot.optBoolean("archived"));
         }
         PopupMenu popup=new PopupMenu(a,anchor);
         if(selected.length==1){
             JSONObject shot=selected[0];
-            if(screen!=3)popup.getMenu().add("Replay").setOnMenuItemClickListener(i->{play(shot);return true;});
-            if(enabled)popup.getMenu().add("Analyse swing with AI").setOnMenuItemClickListener(i->{
-                double hit=replay!=null?replay.impact(shot):shot.optDouble("impact",-1);
-                analyse(selected,new double[]{hit});return true;
-            });
-            if(swings.size()>1)popup.getMenu().add("Compare").setOnMenuItemClickListener(i->{
-                if(rev==revision)compareWith(shot);else stale();
+            boolean onDevice=shot.optBoolean("onDevice",true);
+            if(!onDevice&&shot.optBoolean("archived")){
+                popup.getMenu().add("Download from cloud").setOnMenuItemClickListener(i->{restoreFromCloud(shot,true);return true;});
+            }else{
+                if(screen!=3)popup.getMenu().add("Replay").setOnMenuItemClickListener(i->{play(shot);return true;});
+                if(enabled)popup.getMenu().add("Analyse swing with AI").setOnMenuItemClickListener(i->{
+                    double hit=replay!=null?replay.impact(shot):shot.optDouble("impact",-1);
+                    analyse(selected,new double[]{hit});return true;
+                });
+                if(swings.size()>1)popup.getMenu().add("Compare").setOnMenuItemClickListener(i->{
+                    if(rev==revision)compareWith(shot);else stale();
+                    return true;
+                });
+            }
+        }
+        if(allOnDevice){
+            String pinAction=allPinned?"unpin":"pin";
+            popup.getMenu().add(allPinned?"Unpin from phone":"Pin on phone").setOnMenuItemClickListener(i->{
+                JSONArray keys=new JSONArray();
+                for(JSONObject s:selected)keys.put(s.optString("key"));
+                mutate(rev,pinAction,keys);
                 return true;
             });
         }
-        if(detach)popup.getMenu().add("Remove video only").setOnMenuItemClickListener(i->{confirm(selected,rev,false);return true;});
-        if(!course)popup.getMenu().add(selected.length==1?"Delete swing":"Delete swings")
+        if(detach)popup.getMenu().add("Remove local video").setOnMenuItemClickListener(i->{confirm(selected,rev,false);return true;});
+        popup.getMenu().add(selected.length==1?"Delete swing":"Delete swings")
             .setOnMenuItemClickListener(i->{confirm(selected,rev,true);return true;});
-        if(course&&!detach){
-            note("Select course shots separately from standalone videos.");
-            return;
-        }
         popup.show();
     }
     private void stale(){
@@ -443,14 +482,8 @@ final class ReviewHub {
         String action=delete?(rows.length>1?"Delete swings":"Delete swing"):"Remove video only";
         LinearLayout detail=panel();
         detail.addView(title(golfer,22));
-        if(a.local()){
-            detail.addView(a.text(delete?"Permanently remove these swings, their launch readings and related AI reviews from this phone.":
-                "Permanently remove these videos from this phone. Launch readings, training results and reviews stay.",15,INK));
-        }else{
-        detail.addView(a.text(delete?"Permanently delete these practice shots and their readings from statistics. Session notes stay.":
-            "Unlink only the selected videos. Keep the shots, readings, course scores and holes.",15,INK));
-        detail.addView(a.text("Removing the last link erases the studio video, tracking and saved coaching, including comparisons using it. Original files on your device stay.",13,MUTED));
-        }
+        detail.addView(a.text(delete?"Permanently remove these swings, their launch readings and related AI reviews from this phone.":
+            "Remove these videos from phone storage. Launch readings, training results, reviews and any Google Cloud Storage backups stay.",15,INK));
         Map<String,Integer> counts=new HashMap<>();
         for(JSONObject s:rows)counts.merge(s.optString("id"),1,Integer::sum);
         JSONArray keys=new JSONArray();
@@ -465,27 +498,28 @@ final class ReviewHub {
         int token=epoch;
         AlertDialog dialog=new AlertDialog.Builder(a).setTitle(action+"?").setView(scroll(detail))
             .setNegativeButton("Cancel",null).setPositiveButton(action,(d,i)->{
-                if(token==epoch&&!changing)mutate(rev,delete,keys);
+                if(token==epoch&&!changing)mutate(rev,delete?"delete":"detach",keys);
             }).show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ACCENT);
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
     }
-    private void mutate(long rev,boolean delete,JSONArray keys){
+    private void mutate(long rev,String action,JSONArray keys){
         if(rev!=revision){stale();return;}
         JSONObject request=new JSONObject();
-        try{request.put("rev",rev).put("keys",keys).put("action",delete?"delete":"detach");}
+        try{request.put("rev",rev).put("keys",keys).put("action",action);}
         catch(JSONException e){return;}
         ++listing;
         changing=true;
         call("swings",request,data->{
             changing=false;
             chosen.clear();
-            if(a.local())a.localStatus();
+            a.localStatus();
             coach.invalidate();
             coach.resume();
             receive(data);
             show(1);
-            note(delete?"Deleted from Swings.":"Video removed.");
+            String msg="delete".equals(action)?"Deleted from Swings.":"pin".equals(action)?"Pinned on phone.":"unpin".equals(action)?"Unpinned.":"Local video removed.";
+            note(msg);
         },e->{
             changing=false;
             chosen.clear();
@@ -495,13 +529,19 @@ final class ReviewHub {
     }
     void play(JSONObject... shots){
         // Never promote an old row's key into a newer revision, even while a menu is open.
-        for(JSONObject shot:shots)if(!swings.contains(shot)){stale();return;}
+        for(JSONObject shot:shots){
+            if(!swings.contains(shot)){stale();return;}
+            if(!shot.optBoolean("onDevice",true)){
+                note("Download archived swings from cloud before comparing.");
+                return;
+            }
+        }
         previous=screen==3?previous:screen;
         show(3);
         replay=new Replay(this,content,shots,revision);
     }
     void analyse(JSONObject[] shots,double[] impacts){
-        if(!enabled){note("AI review is off at this studio.");return;}
+        if(!enabled){note("AI review is unavailable.");return;}
         coach.setup(shots,impacts);
     }
     private String clubCode(String club){

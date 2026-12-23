@@ -9,7 +9,7 @@ import java.util.concurrent.*;
 import org.json.*;
 import static com.rangebook.camera.MainActivity.*;
 
-/** Local setup never contacts a server. Switching libraries always takes an explicit choice. */
+/** Phone settings, golfer management, rolling retention, and optional Google Cloud Storage archive. */
 final class PhoneSettings {
     private final MainActivity a;
     private final PhoneLibrary store;
@@ -44,21 +44,9 @@ final class PhoneSettings {
         ImageView flag=new ImageView(a);
         flag.setImageResource(R.drawable.flag);
         a.add(v,flag,0,75);
-        section(v,"Your range, in your pocket","Record, replay and train here, even without Wi-Fi. This phone keeps the latest 100 videos across golfers. Results and coaching stay after a video rolls off.");
+        section(v,"Your range, in your pocket","Record, replay and train on this phone, even without Wi-Fi. Keep your favorite swings pinned on-device and optionally archive everything to Google Cloud Storage.");
         a.add(v,a.button("Get started on this phone",INK,()->golfer(null)),0,52);
-        try{
-            JSONArray old=new JSONArray(prefs.getString("roster","[]"));
-            if(old.length()>0){
-                a.add(v,a.button("Copy "+old.length()+" Studio golfers",GREEN,()->{
-                    try{store.copyNames(old);openPhone(store.profiles().getJSONObject(0).getInt("id"));}
-                    catch(Exception ex){note("Couldn’t copy profiles. Create a golfer instead.");}
-                }),0,50);
-                v.addView(a.text("Copy names and playing hands only. Your Studio library stays separate.",13,MUTED));
-            }
-        }catch(JSONException ignored){}
         a.add(v,a.button("Restore a phone backup",Color.WHITE,()->document(false)),0,48);
-        section(v,"Already use Studio?","Open your existing website library and any queued uploads. You can switch libraries in Settings.");
-        a.add(v,a.button("Connect to Studio",Color.WHITE,this::studio),0,48);
         welcome=dialog("Rangebook",v);
         welcome.setCanceledOnTouchOutside(false);
         welcome.setOnCancelListener(d->a.finish());
@@ -66,31 +54,8 @@ final class PhoneSettings {
     }
     private void openPhone(int id){
         if(welcome!=null)welcome.dismiss();
-        prefs.edit().putBoolean("useStudio",false).putInt("phoneProfile",id).apply();
-        if(a.local())a.localProfile(id);else a.recreate();
-    }
-    void choosePhone(){
-        if(a.recording()){note("Stop capture before switching libraries.");return;}
-        prefs.edit().putBoolean("useStudio",false).apply();
-        a.recreate();
-    }
-    private void studio(){
-        if(a.recording()){note("Stop capture before switching libraries.");return;}
-        EditText url=new EditText(a);
-        url.setText(prefs.getString("host",Defaults.URL));url.setHint("https://your-server");url.setSingleLine();
-        LinearLayout form=panel();
-        form.addView(a.text("Studio saves new recordings on that server. Existing phone videos stay here. Automatic sync between libraries is off.",15,MUTED));
-        form.addView(url);
-        new AlertDialog.Builder(a).setTitle("Studio address").setView(form)
-            .setNegativeButton("Cancel",null).setPositiveButton("Connect",(d,i)->{
-                try{
-                    String origin=Studio.origin(url.getText().toString());
-                    SharedPreferences.Editor edit=prefs.edit();
-                    if(!origin.equals(prefs.getString("host",Defaults.URL)))edit.remove("roster").remove("profile");
-                    edit.putString("host",origin).putBoolean("useStudio",true).apply();
-                    a.recreate();
-                }catch(Exception e){note("Enter an HTTPS address without a path.");}
-            }).show();
+        prefs.edit().putInt("phoneProfile",id).apply();
+        a.localProfile(id);
     }
     void golfer(JSONObject existing){
         if(a.recording()){note("Stop the camera before editing golfers.");return;}
@@ -112,17 +77,29 @@ final class PhoneSettings {
             try{
                 int id=store.profile(existing==null?0:existing.getInt("id"),name.getText().toString(),hands.getCheckedRadioButtonId()==2?"LH":"RH");
                 d.dismiss();openPhone(id);
-            }catch(Exception e){name.setError(e instanceof Studio.RejectedMessage?e.getMessage():"Couldn’t save this golfer.");}
+            }catch(Exception e){name.setError(e instanceof PhoneLibrary.RejectedMessage?e.getMessage():"Couldn’t save this golfer.");}
         }),0,50);
         d.show();
     }
     void show(){
-        if(!prefs.contains("useStudio")){welcome();return;}
+        try{if(store.profiles().length()==0){welcome();return;}}catch(Exception ignored){}
         LinearLayout v=panel();
-        AlertDialog d=dialog("Phone settings",v);
+        AlertDialog d=dialog("Settings",v);
         section(v,"Video storage",store.space());
-        a.add(v,a.button("Keep newest "+store.limit()+(store.limit()==1?" video":" videos"),INK,()->{d.dismiss();rolling();}),0,48);
-        v.addView(a.text("Shared across all golfers. Only video rolls off. Training data and coaching stay.",13,MUTED));
+        a.add(v,a.button("Keep newest "+store.limit()+(store.limit()==1?" unpinned video":" unpinned videos"),INK,()->{d.dismiss();rolling();}),0,48);
+        v.addView(a.text("Pinned swings stay on this phone. When full, archived videos roll off first while shot data, coaching and cloud links remain.",13,MUTED));
+        GcsArchive cloud=store.cloud;
+        String cloudSummary=cloud.configured()
+            ?"Bucket: "+cloud.bucket()+(cloud.prefix().isEmpty()?"":"/"+cloud.prefix())+
+                "\n"+store.archivedCount()+" archived  ·  "+store.pendingArchiveCount()+" pending upload"+
+                (cloud.autoArchive()?"  ·  Auto-archive on":"  ·  Manual sync")
+            :"Back up swing videos to your own Google Cloud Storage bucket and keep a smaller working set on this phone.";
+        section(v,"Cloud archive (GCS)",cloudSummary);
+        a.add(v,a.button(cloud.configured()?"Manage Google Cloud Storage":"Connect Google Cloud Storage",
+            cloud.configured()?Color.WHITE:GREEN,()->{d.dismiss();verify(this::cloudDialog);}),0,48);
+        if(cloud.configured()){
+            a.add(v,a.button("Sync archive now",Color.WHITE,()->{d.dismiss();a.syncCloud(true);}),0,46);
+        }
         section(v,"Golfers","Select a name to edit or change the playing hand.");
         try{
             JSONArray rows=store.profiles();
@@ -147,9 +124,77 @@ final class PhoneSettings {
         section(v,"Backups","Uninstalling erases the phone library. Export a private copy before moving devices.");
         a.add(v,a.button("Export phone library",Color.WHITE,()->{d.dismiss();document(true);}),0,46);
         a.updates.settings(v);
-        section(v,"Optional Studio","No automatic uploads in phone mode.");
-        a.add(v,a.button("Switch to Studio",Color.WHITE,()->{d.dismiss();studio();}),0,46);
         d.setButton(AlertDialog.BUTTON_NEGATIVE,"Done",(DialogInterface.OnClickListener)null);d.show();
+    }
+    private void cloudDialog(){
+        GcsArchive cloud=store.cloud;
+        LinearLayout v=panel();
+        v.addView(a.text("Store archived MP4s in your own Google Cloud Storage bucket. Credentials are encrypted with Android Keystore.",13,MUTED));
+        v.addView(a.text("Bucket name",13,INK));
+        EditText bucket=new EditText(a);
+        bucket.setSingleLine();bucket.setHint("my-rangebook-swings");
+        bucket.setText(cloud.bucket());
+        v.addView(bucket);
+        v.addView(a.text("Folder prefix (optional)",13,INK));
+        EditText prefix=new EditText(a);
+        prefix.setSingleLine();prefix.setHint(GcsConfig.DEFAULT_PREFIX);
+        prefix.setText(cloud.prefix());
+        v.addView(prefix);
+        CheckBox auto=new CheckBox(a),wifi=new CheckBox(a);
+        auto.setText("Auto-archive new videos in background");
+        auto.setChecked(cloud.configured()?cloud.autoArchive():true);
+        wifi.setText("Upload on Wi-Fi only");
+        wifi.setChecked(cloud.wifiOnly());
+        v.addView(auto);v.addView(wifi);
+        v.addView(a.text("Google OAuth Client ID (Desktop/Installed app)",13,INK));
+        EditText clientId=new EditText(a);
+        clientId.setSingleLine();clientId.setHint("xxxx.apps.googleusercontent.com");
+        clientId.setText(cloud.clientId());
+        v.addView(clientId);
+        v.addView(a.text("Or paste a Bearer access token (optional)",13,INK));
+        EditText token=new EditText(a);
+        token.setSingleLine();
+        token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        token.setHint(cloud.configured()?"Saved securely (leave blank to keep)":"ya29.…");
+        v.addView(token);
+        AlertDialog dialog=dialog("Google Cloud Storage",v);
+        dialog.setButton(AlertDialog.BUTTON_NEGATIVE,"Cancel",(DialogInterface.OnClickListener)null);
+        a.add(v,a.button("Sign in with Google",INK,()->{
+            note("Opening Google sign-in in browser…");
+            cloud.startSignIn(a,bucket.getText().toString(),prefix.getText().toString(),
+                clientId.getText().toString(),auto.isChecked(),wifi.isChecked(),err->a.runOnUiThread(()->{
+                    if(a.isDestroyed())return;
+                    if(err!=null){note(err);return;}
+                    dialog.dismiss();
+                    note("Google Cloud Storage connected.");
+                    a.localStatus();
+                    a.syncCloud(false);
+                }));
+        }),0,48);
+        a.add(v,a.button("Save & test connection",GREEN,()->{
+            try{
+                cloud.configure(bucket.getText().toString(),prefix.getText().toString(),
+                    clientId.getText().toString(),token.getText().toString(),auto.isChecked(),wifi.isChecked());
+            }catch(Exception e){note(e.getMessage()!=null?e.getMessage():"Check bucket name and prefix.");return;}
+            note("Testing bucket access…");
+            cloud.testConnection(err->a.runOnUiThread(()->{
+                if(a.isDestroyed())return;
+                if(err!=null){note(err);return;}
+                dialog.dismiss();
+                note("Connected to gs://"+cloud.bucket());
+                a.localStatus();
+                a.syncCloud(false);
+            }));
+        }),0,48);
+        if(cloud.configured()){
+            a.add(v,a.button("Disconnect cloud archive",Color.WHITE,()->{
+                cloud.disconnect();
+                dialog.dismiss();
+                a.localStatus();
+                note("Cloud archive disconnected. Local videos stay on this phone.");
+            }),0,46);
+        }
+        dialog.show();
     }
     private void rolling(){
         if(a.recording()){note("Stop the camera before changing the limit.");return;}
@@ -166,14 +211,14 @@ final class PhoneSettings {
             int limit;
             try{limit=Integer.parseInt(field.getText().toString());if(limit<1||limit>10000)throw new NumberFormatException();}
             catch(NumberFormatException e){field.setError("Choose 1 to 10,000.");return;}
-            int remove=store.count()-limit;
+            int remove=store.unpinnedCount()-limit;
             Runnable apply=()->{
-                try{store.limit(limit);dialog.dismiss();a.localChanged();note(limit==1?"Keeping only the latest video.":"Keeping up to "+limit+" videos.");}
+                try{store.limit(limit);dialog.dismiss();a.localChanged();note(limit==1?"Keeping 1 unpinned video on phone.":"Keeping up to "+limit+" unpinned videos on phone.");}
                 catch(Exception e){note("Couldn’t set this limit.");}
             };
             if(remove<=0)apply.run();
-            else new AlertDialog.Builder(a).setTitle("Remove "+remove+" oldest video"+(remove==1?"":"s")+"?")
-                .setMessage("Across all golfers on this phone. This is permanent. Export a backup first if you need these videos.")
+            else new AlertDialog.Builder(a).setTitle("Remove "+remove+" oldest unpinned video"+(remove==1?"":"s")+"?")
+                .setMessage("Across all golfers on this phone. Pinned videos stay. Archived videos remain downloadable from Google Cloud Storage.")
                 .setPositiveButton("Remove and save",(d,i)->apply.run()).setNegativeButton("Cancel",null).show();
         }),0,48);
         dialog.show();
@@ -217,7 +262,7 @@ final class PhoneSettings {
                 a.runOnUiThread(()->{
                     if(a.isDestroyed())return;
                     wait.dismiss();note(export?"Phone backup saved.":"Library restored.");
-                    if(!export)choosePhone();
+                    if(!export)a.recreate();
                 });
             }catch(Exception e){
                 a.runOnUiThread(()->{if(!a.isDestroyed()){
