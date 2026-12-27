@@ -325,7 +325,7 @@ final class ReviewHub {
         }),a.dp(76),a.dp(46));
         controls.addView(heading);
         if(!notice.isEmpty())controls.addView(a.text(notice,13,ACCENT));
-        if(swings.isEmpty()&&notice.isEmpty())controls.addView(a.text(revision<0?"Checking saved swings…":"Your saved videos and cloud archive will appear here.",15,MUTED));
+        if(swings.isEmpty()&&notice.isEmpty())controls.addView(a.text(revision<0?"Checking saved swings…":"Your saved videos and Google Drive archive will appear here.",15,MUTED));
         actions=a.line(false);
         controls.addView(actions);
         content.addView(controls);
@@ -369,7 +369,7 @@ final class ReviewHub {
         LinearLayout details=a.line(false);
         String titleSuffix=(pinned?"   ★":"")+(shot.optBoolean("reference")&&!pinned?"   ★":"");
         details.addView(title(shot.optString("club")+titleSuffix,19));
-        String storageNote=!onDevice?"  ·  Cloud archive":(pinned?"  ·  Pinned":"")+(archived?"  ·  Backed up":"");
+        String storageNote=!onDevice?"  ·  In Google Drive":(pinned?"  ·  Pinned":"")+(archived?"  ·  In Drive":"");
         details.addView(a.text(date(shot)+storageNote,13,MUTED));
         details.addView(a.text(stat(shot),13,INK));
         if(shot.optInt("historyCount")>0)details.addView(caption("COACH   ·   "+shot.optInt("historyCount")));
@@ -410,10 +410,10 @@ final class ReviewHub {
     }
     private void restoreFromCloud(JSONObject shot,boolean openAfter){
         String id=shot.optString("id"),obj=shot.optString("cloudObject");
-        if(obj.isEmpty()){note("No cloud backup found for this swing.");return;}
-        AlertDialog wait=new AlertDialog.Builder(a).setTitle("Downloading from Google Cloud Storage…")
+        if(obj.isEmpty()){note("No Google Drive backup found for this swing.");return;}
+        AlertDialog wait=new AlertDialog.Builder(a).setTitle("Downloading from Google Drive…")
             .setMessage(shot.optString("club")+"  ·  "+date(shot)).setCancelable(false).show();
-        a.phone.cloud.download(a.phone,id,obj,err->main.post(()->{
+        a.phone.drive.download(a.phone,id,obj,err->main.post(()->{
             if(a.isDestroyed())return;
             wait.dismiss();
             if(err!=null){note(err);return;}
@@ -444,7 +444,7 @@ final class ReviewHub {
             JSONObject shot=selected[0];
             boolean onDevice=shot.optBoolean("onDevice",true);
             if(!onDevice&&shot.optBoolean("archived")){
-                popup.getMenu().add("Download from cloud").setOnMenuItemClickListener(i->{restoreFromCloud(shot,true);return true;});
+                popup.getMenu().add("Download from Google Drive").setOnMenuItemClickListener(i->{restoreFromCloud(shot,true);return true;});
             }else{
                 if(screen!=3)popup.getMenu().add("Replay").setOnMenuItemClickListener(i->{play(shot);return true;});
                 if(enabled)popup.getMenu().add("Analyse swing with AI").setOnMenuItemClickListener(i->{
@@ -483,7 +483,7 @@ final class ReviewHub {
         LinearLayout detail=panel();
         detail.addView(title(golfer,22));
         detail.addView(a.text(delete?"Permanently remove these swings, their launch readings and related AI reviews from this phone.":
-            "Remove these videos from phone storage. Launch readings, training results, reviews and any Google Cloud Storage backups stay.",15,INK));
+            "Remove these videos from phone storage. Launch readings, training results, reviews and any Google Drive backups stay.",15,INK));
         Map<String,Integer> counts=new HashMap<>();
         for(JSONObject s:rows)counts.merge(s.optString("id"),1,Integer::sum);
         JSONArray keys=new JSONArray();
@@ -532,7 +532,7 @@ final class ReviewHub {
         for(JSONObject shot:shots){
             if(!swings.contains(shot)){stale();return;}
             if(!shot.optBoolean("onDevice",true)){
-                note("Download archived swings from cloud before comparing.");
+                note("Download archived swings from Google Drive before comparing.");
                 return;
             }
         }

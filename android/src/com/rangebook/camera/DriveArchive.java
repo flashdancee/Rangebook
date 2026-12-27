@@ -22,12 +22,11 @@ import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
 import static com.rangebook.camera.PhoneLibrary.invalid;
 
-/** Zero-dependency Google Cloud Storage archive using AndroidKeyStore AES-GCM and HTTPS streaming. */
-final class GcsArchive {
-    private static final String ALIAS="rangebook.gcs.v1";
+/** Zero-dependency Google Drive v3 archive (drive.file scope) with AndroidKeyStore AES-GCM and HTTPS streaming. */
+final class DriveArchive {
+    private static final String ALIAS="rangebook.drive.v1";
     private static final String AUTH_URL="https://accounts.google.com/o/oauth2/v2/auth";
     private static final String TOKEN_URL="https://oauth2.googleapis.com/token";
-    private static final String SCOPE="https://www.googleapis.com/auth/devstorage.read_write";
     private static final int B64=Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING;
 
     interface SyncListener {
@@ -47,9 +46,9 @@ final class GcsArchive {
     private volatile boolean syncing;
     private JSONObject record=new JSONObject();
 
-    GcsArchive(Context context){
+    DriveArchive(Context context){
         app=context.getApplicationContext();
-        vault=app.getSharedPreferences("gcs_archive",Context.MODE_PRIVATE);
+        vault=app.getSharedPreferences("drive_archive",Context.MODE_PRIVATE);
         load();
     }
 
@@ -85,24 +84,29 @@ final class GcsArchive {
         record=next;
     }
 
-    synchronized String bucket(){return record.optString("bucket","");}
-    synchronized String prefix(){return record.optString("prefix",GcsConfig.DEFAULT_PREFIX);}
-    synchronized String clientId(){return record.optString("clientId","");}
+    synchronized String folderName(){return record.optString("folderName",DriveConfig.DEFAULT_FOLDER);}
+    synchronized String email(){return record.optString("email","");}
+    synchronized String clientId(){
+        String saved=record.optString("clientId","");
+        return saved.isEmpty()?Defaults.GOOGLE_CLIENT_ID:saved;
+    }
     synchronized boolean autoArchive(){return configured()&&record.optBoolean("autoArchive",true);}
     synchronized boolean wifiOnly(){return record.optBoolean("wifiOnly",true);}
     synchronized boolean hasRefreshToken(){return !record.optString("refreshToken","").isEmpty();}
     synchronized boolean configured(){
-        return !bucket().isEmpty()&&(!record.optString("accessToken","").isEmpty()||hasRefreshToken());
+        return !record.optString("accessToken","").isEmpty()||hasRefreshToken();
     }
     boolean isSyncing(){return syncing;}
     boolean isSigningIn(){return pending!=null;}
 
-    synchronized void configure(String rawBucket,String rawPrefix,String clientId,String bearerToken,boolean auto,boolean wifi)throws Exception{
-        String b=GcsConfig.bucket(rawBucket);
-        String p=GcsConfig.prefix(rawPrefix);
+    synchronized void configure(String rawFolder,String clientId,String bearerToken,boolean auto,boolean wifi)throws Exception{
+        String folder=DriveConfig.folderName(rawFolder);
         JSONObject next=new JSONObject(record.toString());
-        next.put("bucket",b).put("prefix",p).put("autoArchive",auto).put("wifiOnly",wifi);
-        if(clientId!=null)next.put("clientId",clientId.trim());
+        if(!folder.equals(record.optString("folderName",DriveConfig.DEFAULT_FOLDER))){
+            next.remove("folderId");
+        }
+        next.put("folderName",folder).put("autoArchive",auto).put("wifiOnly",wifi);
+        if(clientId!=null&&!clientId.trim().isEmpty())next.put("clientId",clientId.trim());
         if(bearerToken!=null&&!bearerToken.trim().isEmpty()){
             next.put("accessToken",bearerToken.trim());
             next.put("expiresAt",0L);
@@ -156,13 +160,16 @@ final class GcsArchive {
         }
     }
 
-    void startSignIn(Context ui,String rawBucket,String rawPrefix,String rawClientId,boolean auto,boolean wifi,AuthListener listener){
-        String b,p,cid=rawClientId==null?"":rawClientId.trim();
-        try{
-            b=GcsConfig.bucket(rawBucket);
-            p=GcsConfig.prefix(rawPrefix);
-        }catch(IllegalArgumentException e){listener.onAuthDone(e.getMessage());return;}
-        if(cid.isEmpty()){listener.onAuthDone("Enter your Google OAuth Desktop/Installed Client ID.");return;}
+    void startSignIn(Context ui,String rawFolder,String rawClientId,boolean auto,boolean wifi,AuthListener listener){
+        String folder,cid=rawClientId==null?"":rawClientId.trim();
+        if(cid.isEmpty())cid=clientId();
+        try{folder=DriveConfig.folderName(rawFolder);}
+        catch(IllegalArgumentException e){listener.onAuthDone(e.getMessage());return;}
+        if(cid.isEmpty()){
+            listener.onAuthDone("Enter a Google OAuth Desktop/Installed Client ID to sign in with Google.");
+            return;
+        }
+        final String effectiveCid=cid;
         cancelSignIn();
         worker.execute(()->{
             ServerSocket server=null;
@@ -176,8 +183,8 @@ final class GcsArchive {
                 String challenge=Base64.encodeToString(MessageDigest.getInstance("SHA-256")
                     .digest(verifier.getBytes(StandardCharsets.US_ASCII)),B64);
                 String url=AUTH_URL+"?"+form(
-                    "client_id",cid,"redirect_uri",redirect,"response_type","code",
-                    "scope",SCOPE,"access_type","offline","prompt","consent",
+                    "client_id",effectiveCid,"redirect_uri",redirect,"response_type","code",
+                    "scope",DriveConfig.SCOPE,"access_type","offline","prompt","consent",
                     "code_challenge",challenge,"code_challenge_method","S256","state",state);
                 Intent intent=new Intent(Intent.ACTION_VIEW,Uri.parse(url));
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -196,7 +203,7 @@ final class GcsArchive {
                         authError=parsed.getQueryParameter("error");
                     }
                     String html="<html><body style='font-family:sans-serif;padding:24px'><h3>Rangebook</h3><p>"+
-                        (code!=null?"Google Cloud Storage connected. Return to Rangebook.":"Sign-in cancelled. Return to Rangebook.")+"</p></body></html>";
+                        (code!=null?"Google Drive connected. Return to Rangebook.":"Sign-in cancelled. Return to Rangebook.")+"</p></body></html>";
                     OutputStream out=sock.getOutputStream();
                     out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n"+html).getBytes(StandardCharsets.UTF_8));
                     out.flush();
@@ -204,7 +211,7 @@ final class GcsArchive {
                 if(authError!=null)throw invalid("Google sign-in declined ("+authError+").");
                 if(code==null||!state.equals(returnedState))throw invalid("Sign-in state mismatch. Try again.");
 
-                String body=form("grant_type","authorization_code","code",code,"client_id",cid,
+                String body=form("grant_type","authorization_code","code",code,"client_id",effectiveCid,
                     "redirect_uri",redirect,"code_verifier",verifier);
                 HttpsURLConnection c=open(TOKEN_URL,"POST",null,20000);
                 JSONObject tok;
@@ -223,11 +230,14 @@ final class GcsArchive {
                 String access=tok.optString("access_token","");
                 if(access.isEmpty())throw invalid("No access token returned by Google.");
                 long expiresAt=System.currentTimeMillis()+Math.max(60,tok.optLong("expires_in",3600))*1000L;
+                String accountEmail=fetchEmail(access);
                 synchronized(this){
                     JSONObject next=new JSONObject(record.toString());
-                    next.put("bucket",b).put("prefix",p).put("clientId",cid)
+                    if(!folder.equals(record.optString("folderName",DriveConfig.DEFAULT_FOLDER)))next.remove("folderId");
+                    next.put("folderName",folder).put("clientId",effectiveCid)
                         .put("autoArchive",auto).put("wifiOnly",wifi)
                         .put("accessToken",access).put("expiresAt",expiresAt);
+                    if(!accountEmail.isEmpty())next.put("email",accountEmail);
                     if(!tok.optString("refresh_token","").isEmpty())next.put("refreshToken",tok.getString("refresh_token"));
                     save(next);
                 }
@@ -242,13 +252,27 @@ final class GcsArchive {
         });
     }
 
+    private String fetchEmail(String token){
+        try{
+            HttpsURLConnection c=open(DriveConfig.ABOUT_URL,"GET",token,12000);
+            try{
+                if(c.getResponseCode()==200){
+                    JSONObject about=new JSONObject(readBody(c.getInputStream(),32768));
+                    JSONObject user=about.optJSONObject("user");
+                    return user!=null?user.optString("emailAddress",""):"";
+                }
+            }finally{c.disconnect();}
+        }catch(Exception ignored){}
+        return "";
+    }
+
     private String ensureToken()throws Exception{
         String token,refresh,cid;
         long expiresAt;
         synchronized(this){
             token=record.optString("accessToken","");
             refresh=record.optString("refreshToken","");
-            cid=record.optString("clientId","");
+            cid=clientId();
             expiresAt=record.optLong("expiresAt",0L);
         }
         if(!token.isEmpty()&&(refresh.isEmpty()||expiresAt==0L||expiresAt>System.currentTimeMillis()+60_000L)){
@@ -256,7 +280,7 @@ final class GcsArchive {
         }
         if(refresh.isEmpty()||cid.isEmpty()){
             if(!token.isEmpty())return token;
-            throw invalid("Cloud archive not signed in. Open Settings → Cloud archive.");
+            throw invalid("Google Drive is not connected. Open Settings → Google Drive.");
         }
         String body=form("grant_type","refresh_token","refresh_token",refresh,"client_id",cid);
         HttpsURLConnection c=open(TOKEN_URL,"POST",null,20000);
@@ -268,7 +292,7 @@ final class GcsArchive {
             try(OutputStream out=c.getOutputStream()){out.write(bytes);}
             int status=c.getResponseCode();
             String resp=readBody(status/100==2?c.getInputStream():c.getErrorStream(),65536);
-            if(status/100!=2)throw invalid("Google sign-in expired (HTTP "+status+"). Sign in again in Settings.");
+            if(status/100!=2)throw invalid("Google Drive sign-in expired (HTTP "+status+"). Sign in again in Settings.");
             JSONObject tok=new JSONObject(resp);
             String fresh=tok.getString("access_token");
             long nextExp=System.currentTimeMillis()+Math.max(60,tok.optLong("expires_in",3600))*1000L;
@@ -279,6 +303,53 @@ final class GcsArchive {
             }
             return fresh;
         }finally{c.disconnect();}
+    }
+
+    private String ensureFolderId(String token)throws Exception{
+        String existing,name;
+        synchronized(this){
+            existing=record.optString("folderId","");
+            name=folderName();
+        }
+        if(!existing.isEmpty())return existing;
+
+        // 1. Look for existing Rangebook folder created by this app
+        HttpsURLConnection search=open(DriveConfig.findFolderUrl(name),"GET",token,15000);
+        try{
+            int status=search.getResponseCode();
+            String resp=readBody(status/100==2?search.getInputStream():search.getErrorStream(),65536);
+            if(status==401)throw invalid("Google Drive sign-in expired (HTTP 401). Sign in again in Settings.");
+            if(status/100==2){
+                JSONArray files=new JSONObject(resp).optJSONArray("files");
+                if(files!=null&&files.length()>0){
+                    String id=files.getJSONObject(0).getString("id");
+                    cacheFolderId(id);
+                    return id;
+                }
+            }
+        }finally{search.disconnect();}
+
+        // 2. Create folder in Drive root
+        JSONObject meta=new JSONObject().put("name",name).put("mimeType",DriveConfig.FOLDER_MIME);
+        byte[] bytes=meta.toString().getBytes(StandardCharsets.UTF_8);
+        HttpsURLConnection create=open(DriveConfig.FILES_URL,"POST",token,15000);
+        try{
+            create.setDoOutput(true);
+            create.setFixedLengthStreamingMode(bytes.length);
+            create.setRequestProperty("Content-Type","application/json; charset=UTF-8");
+            try(OutputStream out=create.getOutputStream()){out.write(bytes);}
+            int status=create.getResponseCode();
+            String resp=readBody(status/100==2?create.getInputStream():create.getErrorStream(),65536);
+            if(status/100!=2)throw invalid("Couldn’t create Google Drive folder (HTTP "+status+").");
+            String id=new JSONObject(resp).getString("id");
+            cacheFolderId(id);
+            return id;
+        }finally{create.disconnect();}
+    }
+
+    private synchronized void cacheFolderId(String id)throws Exception{
+        JSONObject next=new JSONObject(record.toString()).put("folderId",id);
+        save(next);
     }
 
     private boolean networkAllowed(){
@@ -294,19 +365,27 @@ final class GcsArchive {
     void testConnection(AuthListener listener){
         worker.execute(()->{
             try{
-                if(!configured())throw invalid("Configure a bucket and credentials first.");
+                if(!configured())throw invalid("Sign in with Google or paste a Bearer token first.");
                 String token=ensureToken();
-                HttpsURLConnection c=open(GcsConfig.bucketUrl(bucket()),"GET",token,15000);
+                HttpsURLConnection c=open(DriveConfig.ABOUT_URL,"GET",token,15000);
                 try{
                     int status=c.getResponseCode();
-                    if(status==200){listener.onAuthDone(null);return;}
-                    if(status==401)throw invalid("Access token expired or invalid (HTTP 401).");
-                    if(status==403)throw invalid("Access denied to bucket '"+bucket()+"' (HTTP 403). Check IAM permissions.");
-                    if(status==404)throw invalid("Bucket '"+bucket()+"' not found (HTTP 404).");
-                    throw invalid("Google Cloud Storage returned HTTP "+status+".");
+                    String resp=readBody(status/100==2?c.getInputStream():c.getErrorStream(),32768);
+                    if(status==200){
+                        JSONObject user=new JSONObject(resp).optJSONObject("user");
+                        String mail=user!=null?user.optString("emailAddress",""):"";
+                        if(!mail.isEmpty()){
+                            synchronized(this){save(new JSONObject(record.toString()).put("email",mail));}
+                        }
+                        listener.onAuthDone(null);
+                        return;
+                    }
+                    if(status==401)throw invalid("Google Drive token expired or invalid (HTTP 401).");
+                    if(status==403)throw invalid("Google Drive access denied (HTTP 403). Enable Google Drive API in your Google Cloud project.");
+                    throw invalid("Google Drive returned HTTP "+status+".");
                 }finally{c.disconnect();}
             }catch(Exception e){
-                String msg=e instanceof PhoneLibrary.RejectedMessage?e.getMessage():"Could not reach Google Cloud Storage. Check internet connection.";
+                String msg=e instanceof PhoneLibrary.RejectedMessage?e.getMessage():"Could not reach Google Drive. Check internet connection.";
                 listener.onAuthDone(msg);
             }
         });
@@ -322,41 +401,25 @@ final class GcsArchive {
             String error=null;
             try{
                 if(!networkAllowed()){
-                    error=manual?(wifiOnly()?"Waiting for Wi-Fi (change in Cloud archive settings).":"No internet connection."):null;
+                    error=manual?(wifiOnly()?"Waiting for Wi-Fi (change in Google Drive settings).":"No internet connection."):null;
                     return;
                 }
                 List<String[]> items=lib.unarchived();
                 if(items.isEmpty())return;
-                String b=bucket(),p=prefix();
+                String token=ensureToken();
+                String folderId=ensureFolderId(token);
                 for(String[] item:items){
                     String id=item[0];
                     int ownerId=Integer.parseInt(item[1]);
                     File file=lib.file(id);
                     if(!file.isFile()||file.length()<8)continue;
-                    String objectName=GcsConfig.objectName(p,ownerId,id);
-                    String token=ensureToken();
-                    HttpsURLConnection c=open(GcsConfig.uploadUrl(b,objectName),"POST",token,90000);
-                    try{
-                        c.setDoOutput(true);
-                        c.setFixedLengthStreamingMode(file.length());
-                        c.setRequestProperty("Content-Type","video/mp4");
-                        try(InputStream in=new FileInputStream(file);OutputStream out=c.getOutputStream()){
-                            byte[] buf=new byte[65536];
-                            int n;
-                            while((n=in.read(buf))!=-1)out.write(buf,0,n);
-                        }
-                        int status=c.getResponseCode();
-                        if(status/100!=2){
-                            if(status==401)throw invalid("Cloud token expired (HTTP 401). Sign in again in Settings.");
-                            if(status==403)throw invalid("Permission denied writing to bucket (HTTP 403).");
-                            throw invalid("Upload failed (HTTP "+status+").");
-                        }
-                    }finally{c.disconnect();}
-                    lib.markArchived(id,objectName);
+                    token=ensureToken();
+                    String driveFileId=uploadMultipart(token,folderId,DriveConfig.fileName(ownerId,id),file);
+                    lib.markArchived(id,driveFileId);
                     uploaded++;
                 }
             }catch(Exception e){
-                error=e instanceof PhoneLibrary.RejectedMessage?e.getMessage():"Cloud archive paused. Check connection and retry.";
+                error=e instanceof PhoneLibrary.RejectedMessage?e.getMessage():"Google Drive backup paused. Check connection and retry.";
             }finally{
                 syncing=false;
                 int remaining=lib.pendingArchiveCount();
@@ -365,20 +428,53 @@ final class GcsArchive {
         });
     }
 
-    void download(PhoneLibrary lib,String id,String objectName,DownloadListener listener){
+    private String uploadMultipart(String token,String folderId,String fileName,File file)throws Exception{
+        String boundary="rangebook-"+UUID.randomUUID().toString().replace("-","");
+        JSONObject meta=new JSONObject()
+            .put("name",fileName)
+            .put("parents",new JSONArray().put(folderId));
+        byte[] head=("--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+
+            meta.toString()+"\r\n--"+boundary+"\r\nContent-Type: video/mp4\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+        byte[] tail=("\r\n--"+boundary+"--\r\n").getBytes(StandardCharsets.UTF_8);
+        long totalLen=head.length+file.length()+tail.length;
+
+        HttpsURLConnection c=open(DriveConfig.UPLOAD_URL,"POST",token,120000);
+        try{
+            c.setDoOutput(true);
+            c.setFixedLengthStreamingMode(totalLen);
+            c.setRequestProperty("Content-Type","multipart/related; boundary="+boundary);
+            try(OutputStream out=c.getOutputStream();InputStream in=new FileInputStream(file)){
+                out.write(head);
+                byte[] buf=new byte[65536];
+                int n;
+                while((n=in.read(buf))!=-1)out.write(buf,0,n);
+                out.write(tail);
+            }
+            int status=c.getResponseCode();
+            String resp=readBody(status/100==2?c.getInputStream():c.getErrorStream(),65536);
+            if(status==401)throw invalid("Google Drive sign-in expired (HTTP 401). Sign in again in Settings.");
+            if(status==403)throw invalid("Google Drive permission denied or quota full (HTTP 403).");
+            if(status/100!=2)throw invalid("Google Drive upload failed (HTTP "+status+").");
+            String fileId=new JSONObject(resp).optString("id","");
+            if(fileId.isEmpty())throw invalid("Google Drive did not return a file ID.");
+            return fileId;
+        }finally{c.disconnect();}
+    }
+
+    void download(PhoneLibrary lib,String id,String fileId,DownloadListener listener){
         worker.execute(()->{
             File temp=null;
             try{
-                if(!configured())throw invalid("Configure Google Cloud Storage in Settings to restore archived videos.");
-                if(objectName==null||objectName.isEmpty())throw invalid("Missing cloud object reference.");
+                if(!configured())throw invalid("Connect Google Drive in Settings to download archived videos.");
+                String url=DriveConfig.downloadUrl(fileId);
                 String token=ensureToken();
-                HttpsURLConnection c=open(GcsConfig.downloadUrl(bucket(),objectName),"GET",token,90000);
+                HttpsURLConnection c=open(url,"GET",token,120000);
                 try{
                     int status=c.getResponseCode();
-                    if(status==401)throw invalid("Cloud token expired (HTTP 401). Sign in again in Settings.");
-                    if(status==404)throw invalid("Archived video not found in bucket (HTTP 404).");
-                    if(status/100!=2)throw invalid("Download failed (HTTP "+status+").");
-                    temp=File.createTempFile("gcs-restore-",".mp4",lib.folder);
+                    if(status==401)throw invalid("Google Drive sign-in expired (HTTP 401). Sign in again in Settings.");
+                    if(status==404)throw invalid("Archived video not found in Google Drive (HTTP 404).");
+                    if(status/100!=2)throw invalid("Google Drive download failed (HTTP "+status+").");
+                    temp=File.createTempFile("drive-restore-",".mp4",lib.folder);
                     try(InputStream in=c.getInputStream();OutputStream out=new FileOutputStream(temp)){
                         byte[] buf=new byte[65536];
                         int n;
@@ -391,7 +487,7 @@ final class GcsArchive {
                 listener.onComplete(null);
             }catch(Exception e){
                 if(temp!=null)temp.delete();
-                String msg=e instanceof PhoneLibrary.RejectedMessage?e.getMessage():"Could not download video from Google Cloud Storage.";
+                String msg=e instanceof PhoneLibrary.RejectedMessage?e.getMessage():"Could not download video from Google Drive.";
                 listener.onComplete(msg);
             }
         });

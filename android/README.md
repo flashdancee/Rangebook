@@ -2,7 +2,7 @@
 
 [Download the APK](https://github.com/flashdancee/Rangebook/releases/latest/download/Rangebook.apk) · [All guides](../docs/README.md) · [Build from source](BUILD.md)
 
-Use Android 12 or newer. You can practice with just a phone. A Square Home Edition launch monitor adds automatic saving and shot measurements. Google Cloud Storage archive and ChatGPT are optional.
+Use Android 12 or newer. You can practice with just a phone. A Square Home Edition launch monitor adds automatic saving and shot measurements. Google Drive archive, Google Gemini, and ChatGPT are optional.
 
 ## Set up your library
 
@@ -59,11 +59,11 @@ Square reports a shot slightly after impact. Check the estimated frame, pause an
 
 All golfers on this installation share one connection. Manage the model, usage and sign-out under **Settings → Manage ChatGPT**. The phone sign-in is independent of Studio. See the [technical notes](BUILD.md#chatgpt-connection) for provider details.
 
-## Storage, pinning and cloud archive
+## Storage, pinning and Google Drive archive
 
-**Settings → Keep newest 100 unpinned videos** sets the local device limit across all golfers. Choose between 1 and 10,000. **Pin** favorite or reference swings from the **•••** menu in **Swings** so they never roll off local storage. When the unpinned limit is reached, already-archived videos roll off first while shot readings, scores, coaching and cloud links stay.
+**Settings → Keep newest 100 unpinned videos** sets the local device limit across all golfers. Choose between 1 and 10,000. **Pin** favorite or reference swings from the **•••** menu in **Swings** so they never roll off local storage. When the unpinned limit is reached, already-archived videos roll off first while shot readings, scores, coaching and Google Drive links stay.
 
-**Google Cloud Storage archive.** Open **Settings → Cloud archive (GCS)** to connect your own GCS bucket (via Google OAuth PKCE sign-in or a Bearer access token, encrypted with Android Keystore). New clips archive automatically in the background (Wi-Fi only by default). In **Swings**, cloud-only recordings show a `☁` icon—tap one to download it back onto your phone for replay, side-by-side comparison, drawing overlays, or AI coaching.
+**Google Drive archive.** Open **Settings → Google Drive archive** to back up swing MP4s into a private `Rangebook` folder in your Google Drive (`drive.file` permission only—Rangebook never accesses other Drive files; credentials are encrypted with Android Keystore). New clips back up automatically in the background (Wi-Fi only by default). In **Swings**, Drive-only recordings show a `☁` icon—tap one to download it back onto your phone for replay, side-by-side comparison, drawing overlays, or AI coaching.
 
 In **Swings**, open **•••** on a shot or **Select** several. **Pin on phone** / **Unpin** locks or unlocks local retention. **Remove local video** frees phone space while keeping readings and any cloud backup. **Delete swing** removes the swing, reading and related reviews from the phone.
 

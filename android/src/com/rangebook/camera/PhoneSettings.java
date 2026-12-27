@@ -9,7 +9,7 @@ import java.util.concurrent.*;
 import org.json.*;
 import static com.rangebook.camera.MainActivity.*;
 
-/** Phone settings, golfer management, rolling retention, and optional Google Cloud Storage archive. */
+/** Phone settings, golfer management, rolling retention, Google Gemini, and Google Drive archive. */
 final class PhoneSettings {
     private final MainActivity a;
     private final PhoneLibrary store;
@@ -44,7 +44,7 @@ final class PhoneSettings {
         ImageView flag=new ImageView(a);
         flag.setImageResource(R.drawable.flag);
         a.add(v,flag,0,75);
-        section(v,"Your range, in your pocket","Record, replay and train on this phone, even without Wi-Fi. Keep your favorite swings pinned on-device and optionally archive everything to Google Cloud Storage.");
+        section(v,"Your range, in your pocket","Record, replay and train on this phone, even without Wi-Fi. Keep your favorite swings pinned on-device and optionally back up your archive to Google Drive.");
         a.add(v,a.button("Get started on this phone",INK,()->golfer(null)),0,52);
         a.add(v,a.button("Restore a phone backup",Color.WHITE,()->document(false)),0,48);
         welcome=dialog("Rangebook",v);
@@ -88,17 +88,17 @@ final class PhoneSettings {
         section(v,"Video storage",store.space());
         a.add(v,a.button("Keep newest "+store.limit()+(store.limit()==1?" unpinned video":" unpinned videos"),INK,()->{d.dismiss();rolling();}),0,48);
         v.addView(a.text("Pinned swings stay on this phone. When full, archived videos roll off first while shot data, coaching and cloud links remain.",13,MUTED));
-        GcsArchive cloud=store.cloud;
-        String cloudSummary=cloud.configured()
-            ?"Bucket: "+cloud.bucket()+(cloud.prefix().isEmpty()?"":"/"+cloud.prefix())+
-                "\n"+store.archivedCount()+" archived  ·  "+store.pendingArchiveCount()+" pending upload"+
-                (cloud.autoArchive()?"  ·  Auto-archive on":"  ·  Manual sync")
-            :"Back up swing videos to your own Google Cloud Storage bucket and keep a smaller working set on this phone.";
-        section(v,"Cloud archive (GCS)",cloudSummary);
-        a.add(v,a.button(cloud.configured()?"Manage Google Cloud Storage":"Connect Google Cloud Storage",
-            cloud.configured()?Color.WHITE:GREEN,()->{d.dismiss();verify(this::cloudDialog);}),0,48);
-        if(cloud.configured()){
-            a.add(v,a.button("Sync archive now",Color.WHITE,()->{d.dismiss();a.syncCloud(true);}),0,46);
+        DriveArchive drive=store.drive;
+        String driveSummary=drive.configured()
+            ?(drive.email().isEmpty()?"Connected":"Account: "+drive.email())+"  ·  Folder: "+drive.folderName()+
+                "\n"+store.archivedCount()+" in Google Drive  ·  "+store.pendingArchiveCount()+" pending upload"+
+                (drive.autoArchive()?"  ·  Auto-backup on":"  ·  Manual sync")
+            :"Back up swing videos to a private Rangebook folder in your Google Drive and keep a smaller working set on this phone.";
+        section(v,"Google Drive archive",driveSummary);
+        a.add(v,a.button(drive.configured()?"Manage Google Drive":"Connect Google Drive",
+            drive.configured()?Color.WHITE:GREEN,()->{d.dismiss();verify(this::driveDialog);}),0,48);
+        if(drive.configured()){
+            a.add(v,a.button("Sync to Google Drive now",Color.WHITE,()->{d.dismiss();a.syncCloud(true);}),0,46);
         }
         section(v,"Golfers","Select a name to edit or change the playing hand.");
         try{
@@ -119,79 +119,143 @@ final class PhoneSettings {
         voice.setChecked(prefs.getBoolean("speak",false));
         voice.setOnCheckedChangeListener((b,on)->{prefs.edit().putBoolean("speak",on).apply();a.voice();});
         v.addView(longer);v.addView(voice);
-        section(v,"AI coaching","One optional ChatGPT account for this phone. Each review needs confirmation.");
-        a.add(v,a.button("Manage ChatGPT",Color.WHITE,()->{d.dismiss();a.accountOptions();}),0,46);
+        String aiStatus=store.coach.connected()
+            ?"Active: "+store.coach.providerName()+" ("+store.coach.activeModel()+")"
+            :"Connect Google Gemini (API key) or ChatGPT for swing reviews and voice-guided Active Coach Sessions.";
+        section(v,"AI coaching",aiStatus);
+        a.add(v,a.button(store.gemini.ready()?"Manage Google Gemini":"Connect Google Gemini",
+            store.gemini.ready()?Color.WHITE:GREEN,()->{d.dismiss();a.geminiOptions();}),0,48);
+        a.add(v,a.button(store.account.ready()?"Manage ChatGPT":"Connect ChatGPT",Color.WHITE,()->{d.dismiss();a.accountOptions();}),0,46);
         section(v,"Backups","Uninstalling erases the phone library. Export a private copy before moving devices.");
         a.add(v,a.button("Export phone library",Color.WHITE,()->{d.dismiss();document(true);}),0,46);
         a.updates.settings(v);
         d.setButton(AlertDialog.BUTTON_NEGATIVE,"Done",(DialogInterface.OnClickListener)null);d.show();
     }
-    private void cloudDialog(){
-        GcsArchive cloud=store.cloud;
+    void geminiDialog(Runnable changed){
+        GeminiAccount gem=store.gemini;
         LinearLayout v=panel();
-        v.addView(a.text("Store archived MP4s in your own Google Cloud Storage bucket. Credentials are encrypted with Android Keystore.",13,MUTED));
-        v.addView(a.text("Bucket name",13,INK));
-        EditText bucket=new EditText(a);
-        bucket.setSingleLine();bucket.setHint("my-rangebook-swings");
-        bucket.setText(cloud.bucket());
-        v.addView(bucket);
-        v.addView(a.text("Folder prefix (optional)",13,INK));
-        EditText prefix=new EditText(a);
-        prefix.setSingleLine();prefix.setHint(GcsConfig.DEFAULT_PREFIX);
-        prefix.setText(cloud.prefix());
-        v.addView(prefix);
+        v.addView(a.text("Connect Google AI Studio with a Gemini API key. Keys are encrypted with Android Keystore and never leave this phone except to call Google’s Gemini API.",13,MUTED));
+        v.addView(a.text("Gemini API key",13,INK));
+        EditText keyField=new EditText(a);
+        keyField.setSingleLine();
+        keyField.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        keyField.setHint(gem.ready()?"Saved securely (leave blank to keep)":"AIza…");
+        v.addView(keyField);
+        int[] modelIdx={0};
+        for(int i=0;i<GeminiAccount.MODELS.length;i++)if(GeminiAccount.MODELS[i].equals(gem.model()))modelIdx[0]=i;
+        Button modelBtn=a.button("Model  ·  "+GeminiAccount.MODELS[modelIdx[0]]+"  ▾",Color.WHITE,()->{});
+        modelBtn.setOnClickListener(view->a.choose("Gemini model",GeminiAccount.MODELS,modelIdx[0],i->{
+            modelIdx[0]=i;
+            modelBtn.setText("Model  ·  "+GeminiAccount.MODELS[i]+"  ▾");
+        }));
+        a.add(v,modelBtn,0,48);
+        AlertDialog dialog=dialog("Google Gemini",v);
+        dialog.setButton(AlertDialog.BUTTON_NEGATIVE,"Cancel",(DialogInterface.OnClickListener)null);
+        a.add(v,a.button("Test & save Gemini",INK,()->{
+            try{
+                gem.configure(keyField.getText().toString(),GeminiAccount.MODELS[modelIdx[0]]);
+                store.coach.setPreferredProvider("gemini");
+            }catch(Exception e){note(e.getMessage()!=null?e.getMessage():"Check your Gemini API key.");return;}
+            AlertDialog wait=new AlertDialog.Builder(a).setTitle("Testing Gemini…").setView(new ProgressBar(a)).setCancelable(false).show();
+            gem.worker.execute(()->{
+                String err=null;
+                try{gem.testConnection();}
+                catch(Exception e){err=e instanceof PhoneLibrary.RejectedMessage?e.getMessage():"Couldn’t reach Google Gemini API. Check internet and key.";}
+                String failure=err;
+                a.runOnUiThread(()->{
+                    if(a.isDestroyed())return;
+                    wait.dismiss();
+                    if(failure!=null){note(failure);return;}
+                    dialog.dismiss();
+                    note("Google Gemini connected ("+gem.model()+").");
+                    if(changed!=null)changed.run();
+                });
+            });
+        }),0,48);
+        if(gem.ready()){
+            a.add(v,a.button("Use Gemini as default AI",GREEN,()->{
+                store.coach.setPreferredProvider("gemini");
+                dialog.dismiss();
+                note("Switched active AI coach to Google Gemini.");
+                if(changed!=null)changed.run();
+            }),0,46);
+            a.add(v,a.button("Disconnect Gemini",Color.WHITE,()->{
+                gem.disconnect();
+                dialog.dismiss();
+                note("Google Gemini disconnected.");
+                if(changed!=null)changed.run();
+            }),0,46);
+        }
+        dialog.show();
+    }
+    private void driveDialog(){
+        DriveArchive drive=store.drive;
+        LinearLayout v=panel();
+        v.addView(a.text("Back up swing MP4s to a private folder in your Google Drive (drive.file permission only — Rangebook never sees other Drive files). Tokens are encrypted with Android Keystore.",13,MUTED));
+        if(!drive.email().isEmpty()){
+            v.addView(a.text("Signed in as "+drive.email(),14,INK));
+        }
+        v.addView(a.text("Google Drive folder name",13,INK));
+        EditText folder=new EditText(a);
+        folder.setSingleLine();folder.setHint(DriveConfig.DEFAULT_FOLDER);
+        folder.setText(drive.folderName());
+        v.addView(folder);
         CheckBox auto=new CheckBox(a),wifi=new CheckBox(a);
-        auto.setText("Auto-archive new videos in background");
-        auto.setChecked(cloud.configured()?cloud.autoArchive():true);
+        auto.setText("Auto-backup new videos in background");
+        auto.setChecked(drive.configured()?drive.autoArchive():true);
         wifi.setText("Upload on Wi-Fi only");
-        wifi.setChecked(cloud.wifiOnly());
+        wifi.setChecked(drive.wifiOnly());
         v.addView(auto);v.addView(wifi);
-        v.addView(a.text("Google OAuth Client ID (Desktop/Installed app)",13,INK));
         EditText clientId=new EditText(a);
-        clientId.setSingleLine();clientId.setHint("xxxx.apps.googleusercontent.com");
-        clientId.setText(cloud.clientId());
-        v.addView(clientId);
+        if(Defaults.GOOGLE_CLIENT_ID.isEmpty()){
+            v.addView(a.text("Google OAuth Client ID (Desktop/Installed app)",13,INK));
+            clientId.setSingleLine();clientId.setHint("xxxx.apps.googleusercontent.com");
+            clientId.setText(drive.clientId());
+            v.addView(clientId);
+        }else{
+            clientId.setText(drive.clientId());
+        }
         v.addView(a.text("Or paste a Bearer access token (optional)",13,INK));
         EditText token=new EditText(a);
         token.setSingleLine();
         token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        token.setHint(cloud.configured()?"Saved securely (leave blank to keep)":"ya29.…");
+        token.setHint(drive.configured()?"Saved securely (leave blank to keep)":"ya29.…");
         v.addView(token);
-        AlertDialog dialog=dialog("Google Cloud Storage",v);
+        AlertDialog dialog=dialog("Google Drive archive",v);
         dialog.setButton(AlertDialog.BUTTON_NEGATIVE,"Cancel",(DialogInterface.OnClickListener)null);
         a.add(v,a.button("Sign in with Google",INK,()->{
             note("Opening Google sign-in in browser…");
-            cloud.startSignIn(a,bucket.getText().toString(),prefix.getText().toString(),
-                clientId.getText().toString(),auto.isChecked(),wifi.isChecked(),err->a.runOnUiThread(()->{
+            drive.startSignIn(a,folder.getText().toString(),clientId.getText().toString(),
+                auto.isChecked(),wifi.isChecked(),err->a.runOnUiThread(()->{
                     if(a.isDestroyed())return;
                     if(err!=null){note(err);return;}
                     dialog.dismiss();
-                    note("Google Cloud Storage connected.");
+                    note("Google Drive connected.");
                     a.localStatus();
                     a.syncCloud(false);
                 }));
         }),0,48);
         a.add(v,a.button("Save & test connection",GREEN,()->{
             try{
-                cloud.configure(bucket.getText().toString(),prefix.getText().toString(),
-                    clientId.getText().toString(),token.getText().toString(),auto.isChecked(),wifi.isChecked());
-            }catch(Exception e){note(e.getMessage()!=null?e.getMessage():"Check bucket name and prefix.");return;}
-            note("Testing bucket access…");
-            cloud.testConnection(err->a.runOnUiThread(()->{
+                drive.configure(folder.getText().toString(),clientId.getText().toString(),
+                    token.getText().toString(),auto.isChecked(),wifi.isChecked());
+            }catch(Exception e){note(e.getMessage()!=null?e.getMessage():"Check folder name.");return;}
+            note("Testing Google Drive access…");
+            drive.testConnection(err->a.runOnUiThread(()->{
                 if(a.isDestroyed())return;
                 if(err!=null){note(err);return;}
                 dialog.dismiss();
-                note("Connected to gs://"+cloud.bucket());
+                note("Google Drive connected ("+drive.folderName()+").");
                 a.localStatus();
                 a.syncCloud(false);
             }));
         }),0,48);
-        if(cloud.configured()){
-            a.add(v,a.button("Disconnect cloud archive",Color.WHITE,()->{
-                cloud.disconnect();
+        if(drive.configured()){
+            a.add(v,a.button("Disconnect Google Drive",Color.WHITE,()->{
+                drive.disconnect();
                 dialog.dismiss();
                 a.localStatus();
-                note("Cloud archive disconnected. Local videos stay on this phone.");
+                note("Google Drive disconnected. Local videos stay on this phone.");
             }),0,46);
         }
         dialog.show();
@@ -218,7 +282,7 @@ final class PhoneSettings {
             };
             if(remove<=0)apply.run();
             else new AlertDialog.Builder(a).setTitle("Remove "+remove+" oldest unpinned video"+(remove==1?"":"s")+"?")
-                .setMessage("Across all golfers on this phone. Pinned videos stay. Archived videos remain downloadable from Google Cloud Storage.")
+                .setMessage("Across all golfers on this phone. Pinned videos stay. Archived videos remain downloadable from Google Drive.")
                 .setPositiveButton("Remove and save",(d,i)->apply.run()).setNegativeButton("Cancel",null).show();
         }),0,48);
         dialog.show();

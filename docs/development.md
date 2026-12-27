@@ -16,7 +16,7 @@ Rangebook is a standalone, zero-Gradle Android application written in Java 11 ag
 
 ## Automated checks
 
-Run fast pure-JVM checks for the capture ring buffer, replay math, drawing overlays, GCS URL/bucket config, and training math:
+Run fast pure-JVM checks for the capture ring buffer, replay math, drawing overlays, Google Drive config, coaching physics, and training math:
 
 ```sh
 bash tests/android/run.sh

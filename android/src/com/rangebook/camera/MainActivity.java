@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.hardware.camera2.CameraManager;
 import android.net.Uri;
 import android.os.*;
+import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.view.*;
 import android.widget.*;
@@ -44,31 +45,49 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         int pinned=phone.pinnedCount();
         String status=phone.count()+" / "+phone.limit()+" on phone";
         if(pinned>0)status+="  ·  "+pinned+" pinned";
-        if(phone.cloud.configured()){
+        if(phone.drive.configured()){
             int pending=phone.pendingArchiveCount();
-            status+="  ·  "+(phone.cloud.isSyncing()?"Archiving…":pending>0?pending+" pending cloud":"Cloud synced");
+            status+="  ·  "+(phone.drive.isSyncing()?"Syncing Drive…":pending>0?pending+" pending Drive":"Drive synced");
         }
         sync.setText(status+"   ·   Settings");
     }
     void syncCloud(boolean manual){
-        if(!phone.cloud.configured()){
-            if(manual)Toast.makeText(this,"Configure Google Cloud Storage in Settings first.",Toast.LENGTH_SHORT).show();
+        if(!phone.drive.configured()){
+            if(manual)Toast.makeText(this,"Connect Google Drive in Settings first.",Toast.LENGTH_SHORT).show();
             return;
         }
-        phone.cloud.sync(phone,manual,(uploaded,rem,error)->main.post(()->{
+        phone.drive.sync(phone,manual,(uploaded,rem,error)->main.post(()->{
             if(isDestroyed())return;
             if(uploaded>0)hub.refresh();
             localStatus();
             if(manual){
                 if(error!=null)Toast.makeText(this,error,Toast.LENGTH_LONG).show();
-                else if(uploaded>0)Toast.makeText(this,"Archived "+uploaded+" video"+(uploaded==1?"":"s")+" to Google Cloud Storage.",Toast.LENGTH_LONG).show();
-                else Toast.makeText(this,"All local videos are already archived in Google Cloud Storage.",Toast.LENGTH_SHORT).show();
+                else if(uploaded>0)Toast.makeText(this,"Backed up "+uploaded+" video"+(uploaded==1?"":"s")+" to Google Drive.",Toast.LENGTH_LONG).show();
+                else Toast.makeText(this,"All local videos are already backed up to Google Drive.",Toast.LENGTH_SHORT).show();
             }
         }));
         localStatus();
     }
+    private static final int VOICE_INPUT=804;
+    private java.util.function.Consumer<String> speechCallback;
     void accountOptions(){
         phoneSettings.verify(()->new PlanMenu(this,()->{if(!isDestroyed())hub.accountChanged();}).show());
+    }
+    void geminiOptions(){
+        phoneSettings.verify(()->phoneSettings.geminiDialog(()->{if(!isDestroyed())hub.accountChanged();}));
+    }
+    void listenForSpeech(String prompt,java.util.function.Consumer<String> onResult){
+        Intent intent=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE,Locale.getDefault());
+        intent.putExtra(RecognizerIntent.EXTRA_PROMPT,prompt);
+        try{
+            speechCallback=onResult;
+            startActivityForResult(intent,VOICE_INPUT);
+        }catch(ActivityNotFoundException e){
+            speechCallback=null;
+            Toast.makeText(this,"Voice-to-text is unavailable on this device. Install Google Speech Services.",Toast.LENGTH_LONG).show();
+        }
     }
     private boolean foreground,ready,askingPermission;
     private int physical=-1,clipCount,remaining;
@@ -337,7 +356,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     public void onDestroy(){
         main.removeCallbacksAndMessages(null);
         hub.close();
-        phone.cloud.cancelSignIn();
+        phone.drive.cancelSignIn();
         if(speech!=null)speech.shutdown();
         cameraThread.quitSafely();
         super.onDestroy();
@@ -345,6 +364,17 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
 
     @Override protected void onActivityResult(int request,int result,Intent intent){
         super.onActivityResult(request,result,intent);
+        if(request==VOICE_INPUT){
+            java.util.function.Consumer<String> cb=speechCallback;
+            speechCallback=null;
+            if(result==RESULT_OK&&intent!=null&&cb!=null){
+                ArrayList<String> matches=intent.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if(matches!=null&&!matches.isEmpty()&&matches.get(0)!=null&&!matches.get(0).trim().isEmpty()){
+                    cb.accept(matches.get(0).trim());
+                }
+            }
+            return;
+        }
         phoneSettings.result(request,result,intent);
     }
     void configure(){phoneSettings.show();}

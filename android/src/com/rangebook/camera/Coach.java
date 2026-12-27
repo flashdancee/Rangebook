@@ -25,9 +25,20 @@ final class Coach {
     private boolean loading,loaded;
     private String error="",advice="";
     private final Runnable poll=this::fetch;
+    // Active Coach Session state (multi-block coaching with voice-to-text feel)
+    private boolean sessionActive,sessionBusy;
+    private int sessionBlock=1,sessionTarget=10;
+    private long sessionBlockStart;
+    private String sessionClub="ALL",sessionSport="None",sessionFeel="",sessionCue="";
+    private CoachPhysics.BlockSummary priorBlockSummary;
+    private boolean sessionUseRecent;
 
     Coach(ReviewHub hub){this.hub=hub;a=hub.a;}
-    void reset(){watching.clear();invalidate();}
+    void reset(){
+        watching.clear();
+        sessionActive=false;sessionBusy=false;sessionFeel="";sessionCue="";priorBlockSummary=null;
+        invalidate();
+    }
     void invalidate(){
         ++generation;
         hub.main.removeCallbacks(poll);
@@ -139,6 +150,7 @@ final class Coach {
         if(!error.isEmpty())feed.addView(a.text(error,14,INK));
         else if(!loaded)feed.addView(a.text("Loading history…",14,MUTED));
         {
+            renderActiveSession();
             if(!advice.isEmpty()){
                 LinearLayout card=hub.panel();
                 android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
@@ -146,17 +158,22 @@ final class Coach {
                 card.addView(hub.caption("SHOT FEEDBACK   ·   ON THIS PHONE"));
                 card.addView(a.text(advice,16,INK));a.add(feed,card,0,-2);
             }
+            PhoneCoach phoneCoach=a.phone.coach;
+            GeminiAccount gem=a.phone.gemini;
             PlanAccount account=a.phone.account;
-            feed.addView(hub.title("Swing reviews",20));
-            feed.addView(a.text(account.ready()?"Using ChatGPT plan   ·   "+account.model():
-                "Review one or two swings with your ChatGPT account. You decide what to share.",14,MUTED));
-            a.add(feed,a.button(account.ready()?"ChatGPT settings":account.active()?"Sign-in in progress":"Continue with ChatGPT",
-                INK,a::accountOptions),0,48);
-            if(account.ready())a.add(feed,a.button("Manage usage",PAPER,()->new PlanMenu(a,()->{}).manage()),0,42);
+            feed.addView(hub.title("AI coach providers",20));
+            feed.addView(a.text(phoneCoach.connected()
+                ?"Active: "+phoneCoach.providerName()+"   ·   "+phoneCoach.activeModel()
+                :"Connect Google Gemini or ChatGPT for active voice sessions and 6-frame swing reviews.",14,MUTED));
+            Button gemBtn=a.button(gem.ready()?"Gemini settings":"Connect Gemini",
+                gem.ready()&&phoneCoach.useGemini()?INK:GREEN,a::geminiOptions);
+            Button gptBtn=a.button(account.ready()?"ChatGPT settings":account.active()?"Signing in…":"Connect ChatGPT",
+                account.ready()&&!phoneCoach.useGemini()?INK:Color.WHITE,a::accountOptions);
+            a.pair(feed,gemBtn,gptBtn);
+            if(account.ready())a.add(feed,a.button("Manage ChatGPT usage",PAPER,()->new PlanMenu(a,()->{}).manage()),0,42);
         }
         snapshot();
-        if(loaded)feed.addView(a.text(hub.enabled?"Open a replay to choose a focus and preview six frames per swing.":
-            "New AI reviews are off at this studio. Saved reviews are still available.",14,MUTED));
+        if(loaded)feed.addView(a.text("Open a replay to preview six frames per swing, or start an Active Coach Session above.",14,MUTED));
         for(int i=0;i<jobs.length();i++){
             JSONObject job=jobs.optJSONObject(i);
             boolean failed="failed".equals(job.optString("status"));
@@ -308,7 +325,9 @@ final class Coach {
         LinearLayout form=hub.panel();
         form.addView(hub.title(data.getString("focus"),20));
         form.addView(a.text(provider+"   ·   "+data.getString("model"),14,INK));
-        form.addView(a.text(data.optBoolean("connected")?"Using ChatGPT plan":"Connect ChatGPT in Coach to send a review.",14,MUTED));
+        form.addView(a.text(data.optBoolean("connected")
+            ?"Using "+provider+"   ·   "+data.optString("model")
+            :"Connect Google Gemini or ChatGPT in Coach to send a review.",14,MUTED));
         for(int i=0;i<count;i++){
             JSONObject sheet=sheets.getJSONObject(i);
             byte[] jpeg=Base64.decode(sheet.getString("image"),Base64.DEFAULT);
@@ -353,7 +372,9 @@ final class Coach {
         int owner=hub.owner;
         if(!data.optBoolean("connected")){
             new AlertDialog.Builder(a).setTitle("Local preview").setView(hub.scroll(form))
-                .setPositiveButton("ChatGPT settings",(d,i)->a.accountOptions()).setNegativeButton("Close",null).show();
+                .setPositiveButton("Connect Gemini",(d,i)->a.geminiOptions())
+                .setNeutralButton("ChatGPT",(d,i)->a.accountOptions())
+                .setNegativeButton("Close",null).show();
             return;
         }
         Button send=a.button("Send to "+provider,INK,()->{});
@@ -377,5 +398,213 @@ final class Coach {
                 },e->hub.note(ReviewHub.problem(e)+" Check Coach before retrying."));
             }catch(JSONException e){hub.note("Open a new preview.");}
         });
+    }
+
+    private void renderActiveSession(){
+        LinearLayout card=hub.panel();
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(a.dp(14));
+        bg.setColor(sessionActive?0xffeaf4dc:0xfff1f4ea);
+        bg.setStroke(a.dp(1),sessionActive?0xff7ea85a:0xffd5decc);
+        card.setBackground(bg);
+        if(!sessionActive){
+            card.addView(hub.caption("ACTIVE COACH SESSION   ·   VOICE + LAUNCH DATA"));
+            card.addView(a.text("Hit a 5 or 10 shot block, speak how it felt (no typing needed), and send the launch data + physics check to Google Gemini or ChatGPT.",14,INK));
+            a.add(card,a.button("Start active session",INK,this::startSessionDialog),0,50);
+            a.add(feed,card,0,-2);
+            return;
+        }
+        List<CoachPhysics.Shot> shots=a.phone.sessionShots(
+            hub.owner,sessionUseRecent?0L:sessionBlockStart,sessionClub,sessionTarget);
+        CoachPhysics.BlockSummary summary=CoachPhysics.summarize(shots,priorBlockSummary,sessionFeel);
+        String clubLabel="ALL".equals(sessionClub)?"All clubs":sessionClub;
+        card.addView(hub.caption("ACTIVE SESSION  ·  BLOCK #"+sessionBlock+"  ·  "+clubLabel+"  ·  "+shots.size()+" / "+sessionTarget+" SHOTS"));
+        if(!sessionCue.isEmpty()){
+            TextView cueBox=a.text("Current focus:\n"+sessionCue,14,INK);
+            cueBox.setBackgroundColor(0xffffffff);
+            cueBox.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));
+            card.addView(cueBox);
+        }
+        card.addView(a.text(CoachPhysics.describeBlock(summary),14,INK));
+        if(!summary.flags.isEmpty()){
+            StringBuilder flagText=new StringBuilder();
+            for(String f:summary.flags)flagText.append("• ").append(f).append('\n');
+            card.addView(a.text(flagText.toString().trim(),13,0xff7a3418));
+        }
+        String feelDisplay=sessionFeel.isEmpty()
+            ?"Spoken feel: (none yet — tap the mic after hitting your block)"
+            :"Spoken feel: \""+sessionFeel+"\"";
+        card.addView(a.text(feelDisplay,14,sessionFeel.isEmpty()?MUTED:INK));
+        Button mic=a.button("🎤  Speak how it felt",GREEN,()->a.listenForSpeech(
+            "How did those "+Math.max(1,shots.size())+" shots feel?",spoken->{
+                sessionFeel=sessionFeel.isEmpty()?spoken:sessionFeel+". "+spoken;
+                render();
+            }));
+        mic.setTextSize(15);
+        a.add(card,mic,0,52);
+        LinearLayout feelTools=a.line(true);
+        a.add(feelTools,a.button("Type / edit note",Color.WHITE,this::editFeelDialog),1,42);
+        if(!sessionFeel.isEmpty()){
+            a.add(feelTools,a.button("Clear note",PAPER,()->{sessionFeel="";render();}),1,42);
+        }
+        card.addView(feelTools);
+        String analyseLabel=sessionBusy?"Analysing block…":
+            shots.size()>=sessionTarget?"Analyse "+shots.size()+"-shot block with AI":"Analyse "+shots.size()+" shot"+(shots.size()==1?"":"s")+" with AI";
+        Button send=a.button(analyseLabel,INK,()->confirmSessionAnalysis(shots,summary));
+        send.setEnabled(!sessionBusy&&!shots.isEmpty());
+        send.setAlpha(send.isEnabled()?1f:.5f);
+        a.add(card,send,0,52);
+        LinearLayout sessionActions=a.line(true);
+        a.add(sessionActions,a.button("Next block (#"+(sessionBlock+1)+")",Color.WHITE,()->{
+            if(!shots.isEmpty())priorBlockSummary=summary;
+            sessionBlock++;
+            sessionBlockStart=System.currentTimeMillis();
+            sessionUseRecent=false;
+            sessionFeel="";
+            render();
+        }),1,44);
+        a.add(sessionActions,a.button("End session",PAPER,()->{
+            sessionActive=false;sessionBusy=false;sessionFeel="";sessionCue="";priorBlockSummary=null;
+            render();
+        }),1,44);
+        card.addView(sessionActions);
+        a.add(feed,card,0,-2);
+    }
+
+    private void startSessionDialog(){
+        LinearLayout form=hub.panel();
+        form.addView(a.text("Pulls launch monitor shots automatically as you hit them. Speak your feel after the block instead of typing.",14,MUTED));
+        int[] blockSizes={10,5};
+        String[] blockLabels={"10 shots per block","5 shots per block"};
+        int[] sizeChoice={0};
+        Button sizeBtn=a.button(blockLabels[0]+"  ▾",Color.WHITE,()->{});
+        sizeBtn.setOnClickListener(v->a.choose("Block size",blockLabels,sizeChoice[0],i->{
+            sizeChoice[0]=i;sizeBtn.setText(blockLabels[i]+"  ▾");
+        }));
+        a.add(form,sizeBtn,0,48);
+
+        String[] clubOptions=new String[Square.CLUBS.length+1];
+        clubOptions[0]="All clubs";
+        System.arraycopy(Square.CLUBS,0,clubOptions,1,Square.CLUBS.length);
+        int[] clubChoice={Math.min(clubOptions.length-1,a.club()+1)};
+        Button clubBtn=a.button("Club  ·  "+clubOptions[clubChoice[0]]+"  ▾",Color.WHITE,()->{});
+        clubBtn.setOnClickListener(v->a.choose("Session club",clubOptions,clubChoice[0],i->{
+            clubChoice[0]=i;clubBtn.setText("Club  ·  "+clubOptions[i]+"  ▾");
+        }));
+        a.add(form,clubBtn,0,48);
+
+        String savedSport=a.phone.aiPrefs.getString("sport_"+hub.owner,"None");
+        int[] sportChoice={0};
+        for(int i=0;i<CoachPhysics.SPORTS.length;i++)if(CoachPhysics.SPORTS[i].equals(savedSport))sportChoice[0]=i;
+        Button sportBtn=a.button("Sport background  ·  "+CoachPhysics.SPORTS[sportChoice[0]]+"  ▾",Color.WHITE,()->{});
+        sportBtn.setOnClickListener(v->a.choose("Rotational sport background",CoachPhysics.SPORTS,sportChoice[0],i->{
+            sportChoice[0]=i;sportBtn.setText("Sport background  ·  "+CoachPhysics.SPORTS[i]+"  ▾");
+        }));
+        a.add(form,sportBtn,0,48);
+        form.addView(a.text("Optional: helps the AI coach translate swing feels (e.g. opposite-field baseball swing).",12,MUTED));
+
+        CheckBox useRecent=new CheckBox(a);
+        useRecent.setText("Include latest shots already hit today");
+        useRecent.setTextColor(INK);
+        useRecent.setChecked(true);
+        form.addView(useRecent);
+
+        new AlertDialog.Builder(a).setTitle("Start Active Coach Session").setView(hub.scroll(form))
+            .setNegativeButton("Cancel",null).setPositiveButton("Start",(d,i)->{
+                sessionTarget=blockSizes[sizeChoice[0]];
+                sessionClub=clubChoice[0]==0?"ALL":clubOptions[clubChoice[0]];
+                sessionSport=CoachPhysics.SPORTS[sportChoice[0]];
+                a.phone.aiPrefs.edit().putString("sport_"+hub.owner,sessionSport).apply();
+                sessionUseRecent=useRecent.isChecked();
+                sessionBlock=1;
+                sessionBlockStart=System.currentTimeMillis();
+                sessionFeel="";
+                sessionCue="";
+                priorBlockSummary=null;
+                sessionActive=true;
+                sessionBusy=false;
+                render();
+            }).show();
+    }
+
+    private void editFeelDialog(){
+        LinearLayout v=hub.panel();
+        EditText input=new EditText(a);
+        input.setHint("e.g. felt like a heel strike, kept shoulders quiet");
+        input.setText(sessionFeel);
+        v.addView(input);
+        new AlertDialog.Builder(a).setTitle("How did those shots feel?").setView(v)
+            .setNegativeButton("Cancel",null)
+            .setNeutralButton("🎤 Speak",(d,i)->a.listenForSpeech("How did those shots feel?",spoken->{
+                sessionFeel=sessionFeel.isEmpty()?spoken:sessionFeel+". "+spoken;
+                render();
+            }))
+            .setPositiveButton("Save",(d,i)->{
+                sessionFeel=input.getText().toString().trim();
+                render();
+            }).show();
+    }
+
+    private void confirmSessionAnalysis(List<CoachPhysics.Shot> shots,CoachPhysics.BlockSummary summary){
+        PhoneCoach phoneCoach=a.phone.coach;
+        if(!phoneCoach.connected()){
+            new AlertDialog.Builder(a).setTitle("Connect an AI coach")
+                .setMessage("Connect Google Gemini (API key) or ChatGPT to analyse your active coaching session.")
+                .setPositiveButton("Connect Gemini",(d,i)->a.geminiOptions())
+                .setNeutralButton("ChatGPT",(d,i)->a.accountOptions())
+                .setNegativeButton("Cancel",null).show();
+            return;
+        }
+        LinearLayout form=hub.panel();
+        form.addView(hub.caption("ACTIVE SESSION  ·  BLOCK #"+sessionBlock));
+        form.addView(a.text(phoneCoach.providerName()+"   ·   "+phoneCoach.activeModel(),14,INK));
+        form.addView(a.text(CoachPhysics.describeBlock(summary),14,INK));
+        if(!summary.flags.isEmpty()){
+            StringBuilder fb=new StringBuilder("Physics checks:\n");
+            for(String f:summary.flags)fb.append("• ").append(f).append('\n');
+            form.addView(a.text(fb.toString().trim(),13,0xff7a3418));
+        }
+        if(!sessionFeel.isEmpty())form.addView(a.text("Your feel:\n\""+sessionFeel+"\"",14,INK));
+        if(!"None".equals(sessionSport))form.addView(a.text("Sport background: "+sessionSport,13,MUTED));
+        form.addView(a.text("Sends structured shot numbers, physics flags, and your spoken feel. No videos are uploaded.",13,MUTED));
+        int who=hub.owner;
+        new AlertDialog.Builder(a).setTitle("Send Block #"+sessionBlock+" to "+phoneCoach.providerName()+"?")
+            .setView(hub.scroll(form))
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Send to "+phoneCoach.providerName(),(d,i)->{
+                if(who!=hub.owner)return;
+                try{
+                    sessionBusy=true;
+                    render();
+                    String job=phoneCoach.analyseSessionBlock(who,sessionBlock,summary,priorBlockSummary,
+                        shots,sessionFeel,sessionSport,sessionCue,(reply,err)->hub.main.post(()->{
+                            if(a.isDestroyed())return;
+                            sessionBusy=false;
+                            if(err!=null){
+                                hub.note(err);
+                                render();
+                                fetch();
+                                return;
+                            }
+                            if(reply!=null&&!reply.isEmpty()){
+                                sessionCue=reply;
+                                priorBlockSummary=summary;
+                                sessionBlock++;
+                                sessionBlockStart=System.currentTimeMillis();
+                                sessionUseRecent=false;
+                                sessionFeel="";
+                                hub.note("Block coaching ready!");
+                            }
+                            render();
+                            fetch();
+                        }));
+                    watching.add(job);
+                    schedule();
+                }catch(Exception e){
+                    sessionBusy=false;
+                    hub.note(ReviewHub.problem(e));
+                    render();
+                }
+            }).show();
     }
 }

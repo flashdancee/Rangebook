@@ -31,9 +31,9 @@
 
 ## What stays on your phone (and optional cloud archive)
 
-Practice needs no account or server. By default, Rangebook keeps the newest **100 unpinned videos** across all golfers. **Pin** favorite reference swings to keep them permanently on-device. For long-term storage, connect your own **Google Cloud Storage** bucket in **Settings → Cloud archive (GCS)** to automatically back up swing videos, let older archived videos roll off phone storage first, and download any archived swing back on demand. [Change the limit or export a backup](android/README.md#storage-and-backups) before switching phones.
+Practice needs no account or server. By default, Rangebook keeps the newest **100 unpinned videos** across all golfers. **Pin** favorite reference swings to keep them permanently on-device. For long-term storage, connect **Google Drive** in **Settings → Google Drive archive** (`drive.file` scope) to automatically back up swing videos to a private `Rangebook` folder, let older archived videos roll off phone storage first, and download any archived swing back on demand. [Change the limit or export a backup](android/README.md#storage-pinning-and-google-drive-archive) before switching phones.
 
-**Coach** uses your shot history for offline feedback. For an optional [ChatGPT review](android/README.md#optional-chatgpt-review), preview six frames per swing and the selected data before sending. The full video stays on the phone.
+**Coach** combines offline shot feedback and deterministic ball-flight diagnostics with optional **Google Gemini** or **ChatGPT** coaching—including **Active Coach Sessions** (hit 5–10 shots, speak how they felt with voice-to-text, and get one cue for your next block) and 6-frame swing reviews. The full video stays on the phone.
 
 ## Updates and development
 

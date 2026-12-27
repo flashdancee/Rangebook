@@ -37,6 +37,7 @@ final class PlanMenu {
                 a.runOnUiThread(()->{
                     if(a.isDestroyed())return;
                     SharedPreferences prefs=a.getSharedPreferences("studio",Context.MODE_PRIVATE);
+                    a.phone.coach.setPreferredProvider("chatgpt");
                     if(!prefs.getBoolean("planWelcome",false)){
                         prefs.edit().putBoolean("planWelcome",true).apply();
                         new AlertDialog.Builder(a).setTitle("ChatGPT connected").setMessage(
@@ -87,6 +88,12 @@ final class PlanMenu {
             if(!linked&&account.registered())a.add(v,a.button("Use a different account",PAPER,()->{d.dismiss();login(true);}),0,48);
         }
         if(linked){
+            a.add(v,a.button("Use ChatGPT as default AI",INK,()->{
+                a.phone.coach.setPreferredProvider("chatgpt");
+                d.dismiss();
+                changed.run();
+                message("Switched active AI coach to ChatGPT.");
+            }),0,46);
             a.add(v,a.button("Choose model",GREEN,()->{d.dismiss();models();}),0,48);
             a.add(v,a.button("Manage usage",PAPER,this::manage),0,46);
         }

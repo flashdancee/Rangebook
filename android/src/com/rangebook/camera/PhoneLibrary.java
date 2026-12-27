@@ -10,7 +10,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import org.json.*;
 
-/** One private SQLite store and local recording spool, with optional GCS cloud archive metadata. */
+/** One private SQLite store and local recording spool, with optional Google Drive archive metadata. */
 final class PhoneLibrary extends SQLiteOpenHelper {
     static final String LOCAL="device";
     static final class Rejected extends IOException {
@@ -38,15 +38,19 @@ final class PhoneLibrary extends SQLiteOpenHelper {
     }
     final File folder;
     final PlanAccount account;
+    final GeminiAccount gemini;
     final PhoneCoach coach;
-    final GcsArchive cloud;
+    final DriveArchive drive;
+    final SharedPreferences aiPrefs;
     PhoneLibrary(Context c){
         super(c,"phone.db",null,2);
         folder=new File(c.getFilesDir(),"recordings");
         folder.mkdirs();
+        aiPrefs=c.getApplicationContext().getSharedPreferences("ai_provider",Context.MODE_PRIVATE);
         account=new PlanAccount(c);
+        gemini=new GeminiAccount(c);
         coach=new PhoneCoach(this);
-        cloud=new GcsArchive(c);
+        drive=new DriveArchive(c);
     }
     @Override public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE local_profiles(id INTEGER PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE,hand TEXT,rev INTEGER DEFAULT 0)");
@@ -82,7 +86,7 @@ final class PhoneLibrary extends SQLiteOpenHelper {
             while(c.moveToNext())bytes+=new File(folder,c.getString(0)).length();
         }
         int pinned=pinnedCount(),archived=archivedCount();
-        String extra=(pinned>0?" · "+pinned+" pinned":"")+(archived>0?" · "+archived+" in cloud":"");
+        String extra=(pinned>0?" · "+pinned+" pinned":"")+(archived>0?" · "+archived+" in Drive":"");
         return String.format(Locale.US,"%d / %d on phone%s   ·   %.1f MB\n%.1f GB free on phone",count(),limit(),extra,bytes/1e6,folder.getUsableSpace()/1e9);
     }
     synchronized JSONArray profiles()throws JSONException{
@@ -296,6 +300,36 @@ final class PhoneLibrary extends SQLiteOpenHelper {
             while(c.moveToNext())items.put(new JSONObject(c.getString(0)));
         }
         return items;
+    }
+    synchronized List<CoachPhysics.Shot> sessionShots(int owner,long sinceMs,String clubCode,int maxCount){
+        ArrayList<CoachPhysics.Shot> rows=new ArrayList<>();
+        String sql=sinceMs>0
+            ?"SELECT data FROM local_swings WHERE owner=? AND added>=? ORDER BY rowid ASC"
+            :"SELECT data FROM local_swings WHERE owner=? ORDER BY rowid DESC LIMIT "+Math.max(1,maxCount*3);
+        String[] args=sinceMs>0?new String[]{""+owner,""+sinceMs}:new String[]{""+owner};
+        try(Cursor c=getReadableDatabase().rawQuery(sql,args)){
+            while(c.moveToNext()){
+                try{
+                    JSONObject entry=new JSONObject(c.getString(0));
+                    JSONObject m=entry.optJSONObject("monitor");
+                    if(m==null||!m.has("speed"))continue;
+                    String club=entry.optString("club","");
+                    if(clubCode!=null&&!clubCode.isEmpty()&&!"ALL".equals(clubCode)&&!clubCode.equalsIgnoreCase(club))continue;
+                    double speed=m.optDouble("speed",Double.NaN);
+                    double vla=m.optDouble("vla",Double.NaN);
+                    double hla=m.optDouble("hla",Double.NaN);
+                    double spin=m.optDouble("spin",Double.NaN);
+                    double axis=m.optDouble("axis",Double.NaN);
+                    double back=m.optDouble("back",Double.NaN);
+                    double side=m.optDouble("side",Double.NaN);
+                    if(!Double.isFinite(speed)||!Double.isFinite(vla)||!Double.isFinite(hla))continue;
+                    rows.add(CoachPhysics.Shot.fromMonitor(club,entry.optString("hand","RH"),speed,vla,hla,spin,axis,back,side));
+                    if(sinceMs<=0&&rows.size()>=maxCount)break;
+                }catch(Exception ignored){}
+            }
+        }
+        if(sinceMs<=0)Collections.reverse(rows);
+        return rows;
     }
     private synchronized JSONObject localRequest(int owner,String path,JSONObject body)throws Exception{
         SQLiteDatabase db=getWritableDatabase();

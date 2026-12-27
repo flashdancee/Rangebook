@@ -28,15 +28,13 @@ mkdir -p "$out"/{generated,classes,dex}
 code=$(python3 - "$out" <<'PY'
 import json, os, re, sys, xml.etree.ElementTree as ET
 from pathlib import Path
-host=os.environ.get('RANGEBOOK_URL','').rstrip('/')
-if host and not re.fullmatch(r'https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?',host):
-    sys.exit('Expected an HTTPS origin')
+google_client_id=os.environ.get('RANGEBOOK_GOOGLE_CLIENT_ID','').strip()
 manifest=ET.parse('android/AndroidManifest.xml').getroot()
 code=int(manifest.get('{http://schemas.android.com/apk/res/android}versionCode'))
 name=manifest.get('{http://schemas.android.com/apk/res/android}versionName')
 assert 0 < code < 1_000_000_000
 (Path(sys.argv[1])/'generated'/'Defaults.java').write_text(
-    'package com.rangebook.camera; final class Defaults { static final String URL='+json.dumps(host)+
+    'package com.rangebook.camera; final class Defaults { static final String GOOGLE_CLIENT_ID='+json.dumps(google_client_id)+
     '; static final String VERSION='+json.dumps(name)+'; static final int BUILD='+str(code)+'; }')
 print(code)
 PY

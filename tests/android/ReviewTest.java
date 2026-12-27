@@ -82,31 +82,96 @@ public final class ReviewTest {
         for(int i=0;i<OverlayModel.MAX_SHAPES+5;i++)m.add(OverlayModel.Shape.line(0,0,0,1,1));
         assert m.size()==OverlayModel.MAX_SHAPES;
     }
-    private static void checkGcsConfig(){
-        assert GcsConfig.bucket("gs://My-Golf_Swings.1/").equals("my-golf_swings.1");
-        assert GcsConfig.prefix("/rangebook/swings/").equals("rangebook/swings/");
-        assert GcsConfig.prefix("").equals("");
+    private static void checkDriveConfig(){
+        assert DriveConfig.folderName("").equals("Rangebook");
+        assert DriveConfig.folderName("  My Golf Swings  ").equals("My Golf Swings");
         String id="0123456789abcdef0123456789abcdef";
-        String obj=GcsConfig.objectName("rangebook",3,id);
-        assert obj.equals("rangebook/golfer-3/"+id+".mp4");
-        assert GcsConfig.uploadUrl("my-bucket",obj).equals(
-            "https://storage.googleapis.com/upload/storage/v1/b/my-bucket/o?uploadType=media&name=rangebook%2Fgolfer-3%2F"+id+".mp4");
-        assert GcsConfig.downloadUrl("my-bucket",obj).equals(
-            "https://storage.googleapis.com/storage/v1/b/my-bucket/o/rangebook%2Fgolfer-3%2F"+id+".mp4?alt=media");
-        for(String bad:new String[]{"","ab","192.168.1.1","bad..bucket","-leading","has space"}){
+        assert DriveConfig.fileName(3,id).equals("golfer-3-"+id+".mp4");
+        assert DriveConfig.findFolderUrl("Rangebook").startsWith("https://www.googleapis.com/drive/v3/files?q=");
+        assert DriveConfig.downloadUrl("1AbCdEfGhIjKlMnOpQr").equals(
+            "https://www.googleapis.com/drive/v3/files/1AbCdEfGhIjKlMnOpQr?alt=media");
+        for(String bad:new String[]{"a/b","bad'name","bad\"name"}){
             boolean threw=false;
-            try{GcsConfig.bucket(bad);}catch(IllegalArgumentException e){threw=true;}
+            try{DriveConfig.folderName(bad);}catch(IllegalArgumentException e){threw=true;}
             assert threw:"Expected rejection for "+bad;
         }
-        boolean badPrefix=false;
-        try{GcsConfig.prefix("../escape");}catch(IllegalArgumentException e){badPrefix=true;}
-        assert badPrefix;
+        boolean badId=false;
+        try{DriveConfig.downloadUrl("../etc/passwd");}catch(IllegalArgumentException e){badId=true;}
+        assert badId;
+    }
+    private static void checkCoachPhysics(){
+        // 1. LH baseline slice benchmark (145 mph, 6260 rpm, -30.3° axis, ~195 yd carry)
+        List<CoachPhysics.Shot> baseline=Arrays.asList(
+            new CoachPhysics.Shot("DR","LH",145.0,10.2,1.5,6260,5400,-3150,-30.3,195.0,-34.0),
+            new CoachPhysics.Shot("DR","LH",144.2,10.5,2.0,6500,5600,-3200,-29.8,192.0,-38.0),
+            new CoachPhysics.Shot("DR","LH",145.5,10.0,1.2,6100,5300,-3000,-29.5,198.0,-31.0)
+        );
+        CoachPhysics.BlockSummary base=CoachPhysics.summarize(baseline,null,"");
+        assert base.sliceCount==3&&base.drawCount==0:"LH negative axis must be slice";
+        boolean hasLeak=false,hasLowFace=false,hasHeel=false;
+        for(String f:base.flags){
+            if(f.contains("Energy leak"))hasLeak=true;
+            if(f.contains("Low-face"))hasLowFace=true;
+            if(f.contains("Heel / glancing-blow"))hasHeel=true;
+        }
+        assert hasLeak&&hasLowFace&&hasHeel:"Expected energy leak, low-face, and heel/glancing flags";
+
+        // 2. RH sign inversion check
+        CoachPhysics.Shot rhSlice=new CoachPhysics.Shot("DR","RH",145,12,0,3000,2800,1000,20.0,235,28);
+        CoachPhysics.Shot rhDraw=new CoachPhysics.Shot("DR","RH",145,12,0,2400,2300,-700,-16.0,245,-12);
+        assert rhSlice.isSlice()&&!rhSlice.isDrawOrHook();
+        assert rhDraw.isDrawOrHook()&&!rhDraw.isSlice();
+
+        // 3. Spin axis ratio trap (low backspin inflates spin axis)
+        List<CoachPhysics.Shot> lowSpinBlock=Arrays.asList(
+            new CoachPhysics.Shot("DR","LH",124.4,13.5,0.5,2338,2090,-1040,-26.5,191.6,-18.0),
+            new CoachPhysics.Shot("DR","LH",125.0,13.8,0.2,2280,2050,-990,-25.8,194.0,-16.0),
+            new CoachPhysics.Shot("DR","LH",123.8,13.2,0.4,2400,2150,-1060,-26.2,190.0,-19.0)
+        );
+        CoachPhysics.BlockSummary ratioSum=CoachPhysics.summarize(lowSpinBlock,base,"leaned back");
+        boolean hasTrap=false;
+        for(String f:ratioSum.flags)if(f.contains("Spin axis ratio trap"))hasTrap=true;
+        assert hasTrap:"Expected spin axis ratio trap flag";
+
+        // 4. First pull-hook milestone (crossing zero line for LH slicer)
+        List<CoachPhysics.Shot> milestoneShots=Arrays.asList(
+            new CoachPhysics.Shot("DR","LH",144.0,14.5,-2.0,2489,2070,1370,33.5,238.0,51.5)
+        );
+        CoachPhysics.BlockSummary milestone=CoachPhysics.summarize(milestoneShots,base,"closed face");
+        boolean hasMilestone=false,hasHighFace=false;
+        for(String f:milestone.flags){
+            if(f.contains("crossed the zero line"))hasMilestone=true;
+            if(f.contains("High-face"))hasHighFace=true;
+        }
+        assert hasMilestone&&hasHighFace:"Expected zero-line milestone and high-face flags";
+
+        // 5. Playable fairway-finder window
+        List<CoachPhysics.Shot> fairway=Arrays.asList(
+            new CoachPhysics.Shot("DR","LH",146.7,13.0,1.0,2600,2590,-180,-3.5,240.0,-4.4),
+            new CoachPhysics.Shot("DR","LH",148.5,14.2,0.5,1980,1975,-120,-3.0,251.3,-3.2),
+            new CoachPhysics.Shot("DR","LH",144.8,12.8,1.5,2423,2400,-340,-7.5,238.0,-9.5)
+        );
+        CoachPhysics.BlockSummary playable=CoachPhysics.summarize(fairway,null,"flatter swing felt easy");
+        boolean hasPlayable=false;
+        for(String f:playable.flags)if(f.contains("Playable window"))hasPlayable=true;
+        assert hasPlayable:"Expected playable window recognition";
+
+        // 6. Alignment sanity check trigger
+        CoachPhysics.BlockSummary stubborn=CoachPhysics.summarize(baseline,base,"trying to swing in to out opposite field");
+        boolean hasAlign=false;
+        for(String f:stubborn.flags)if(f.contains("Alignment sanity check"))hasAlign=true;
+        assert hasAlign:"Expected alignment sanity check flag";
+
+        // 7. Prompt builder includes sport background and spoken feel
+        String prompt=CoachPhysics.buildSessionInput(2,playable,base,fairway,"kept shoulders quiet","Baseball","Use opposite-field swing");
+        assert prompt.contains("Baseball")&&prompt.contains("kept shoulders quiet")&&prompt.contains("BLOCK 2");
     }
     public static void main(String[] args){
         for(int fps:new int[]{30,120,240})checkWindow(fps);
         checkPlayback();
         checkOverlays();
-        checkGcsConfig();
-        System.out.println("Square and manual windows, comparison timeline, frame steps, aspect fit, overlays and GCS config passed.");
+        checkDriveConfig();
+        checkCoachPhysics();
+        System.out.println("Square and manual windows, comparison timeline, frame steps, aspect fit, overlays, Drive config and CoachPhysics passed.");
     }
 }
