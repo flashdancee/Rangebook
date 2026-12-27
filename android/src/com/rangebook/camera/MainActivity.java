@@ -417,7 +417,45 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         if(square==null)return "Not connected";
         return ble!=null?ble.getText().toString():"Connected";
     }
+    String cameraLensLabel(){
+        return mode!=null?(mode.front?"Front ":"Rear ")+mode.id+" · "+mode.fps()+" fps":"Choose camera";
+    }
+    void setClub(int index){
+        if(index<0||index>=clubs.length)return;
+        clubIndex=index;
+        if(club!=null)club.setText(clubs[index]+"  ▾");
+        prefs.edit().putInt("club",index).apply();
+        controls();
+    }
     void toggleCamera(){toggle();}
+    void chooseCameraFromCoach(){
+        boolean restart=active!=null;
+        if(restart)stopCameraOnly();
+        selectCamera(()->{
+            if(restart&&foreground&&texture.isAvailable())toggle();
+        });
+    }
+    private void stopCameraOnly(){
+        hub.cancelPendingReplay();
+        finishThenStop=false;
+        remaining=0;
+        Capture c=active;
+        active=null;
+        ready=false;
+        if(c!=null)camera.post(c::close);
+        if(square==null)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(start!=null)controls();
+    }
+    Bitmap previewFrame(Bitmap reuse,int maxSide){
+        if(active==null||!foreground||texture==null||!texture.isAvailable())return null;
+        int tw=texture.getWidth(),th=texture.getHeight();
+        if(tw<1||th<1)return null;
+        float scale=Math.min(1f,maxSide/(float)Math.max(tw,th));
+        int bw=Math.max(1,Math.round(tw*scale)),bh=Math.max(1,Math.round(th*scale));
+        Bitmap buf=reuse!=null&&!reuse.isRecycled()&&reuse.getWidth()==bw&&reuse.getHeight()==bh
+            ?reuse:Bitmap.createBitmap(bw,bh,Bitmap.Config.ARGB_8888);
+        return texture.getBitmap(buf);
+    }
     void toggleSquare(){connectSquare();}
     void saveManualClip(){shot(null,clubIndex,left());}
     boolean autoReplayReady(){
@@ -482,7 +520,8 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         }catch(Exception e){message("No supported camera available. Close other camera apps.");return false;}
     }
     private String key(Capture.Mode m){return m.id+"/"+m.size+"/"+m.fps();}
-    private void selectCamera(){
+    private void selectCamera(){selectCamera(null);}
+    private void selectCamera(Runnable afterPick){
         if(!discover(2))return;
         ArrayList<String> lenses=new ArrayList<>();
         for(Capture.Mode m:modes)if(!lenses.contains(m.lens))lenses.add(m.lens);
@@ -496,6 +535,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
                 prefs.edit().putString("mode",key(mode)).apply();
                 info.setText(mode.lens+"   ·   "+mode.label());
                 controls();fit();
+                if(afterPick!=null)afterPick.run();
             });
         });
     }

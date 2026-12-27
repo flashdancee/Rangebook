@@ -32,22 +32,55 @@ final class Coach {
     private String sessionClub="ALL",sessionSport="None",sessionFeel="",sessionCue="";
     private CoachPhysics.BlockSummary priorBlockSummary;
     private boolean sessionUseRecent;
+    // Live mini camera alignment preview in Coach tab
+    private AlignmentPreview alignmentView;
+    private Bitmap previewBuffer;
+    private final Runnable previewTick=new Runnable(){
+        public void run(){
+            if(!hub.historyVisible()||!hub.foreground||!a.cameraRunning()||alignmentView==null)return;
+            Bitmap frame=a.previewFrame(previewBuffer,420);
+            if(frame!=null){
+                if(previewBuffer!=null&&previewBuffer!=frame&&!previewBuffer.isRecycled())previewBuffer.recycle();
+                previewBuffer=frame;
+                alignmentView.setFrame(frame);
+            }
+            hub.main.postDelayed(this,120);
+        }
+    };
 
     Coach(ReviewHub hub){this.hub=hub;a=hub.a;}
     void reset(){
         watching.clear();
+        stopPreview();
+        if(previewBuffer!=null&&!previewBuffer.isRecycled())previewBuffer.recycle();
+        previewBuffer=null;
         sessionActive=false;sessionBusy=false;sessionFeel="";sessionCue="";priorBlockSummary=null;
         invalidate();
     }
     void invalidate(){
         ++generation;
         hub.main.removeCallbacks(poll);
+        stopPreview();
         reviews=new JSONArray();jobs=new JSONArray();
         progress=null;advice="";
         loaded=loading=false;
         error="";
     }
-    void resume(){if(hub.owner>0&&(hub.historyVisible()||!watching.isEmpty()))fetch();}
+    private void stopPreview(){
+        hub.main.removeCallbacks(previewTick);
+        alignmentView=null;
+    }
+    private void startPreview(AlignmentPreview view){
+        hub.main.removeCallbacks(previewTick);
+        alignmentView=view;
+        if(view!=null&&hub.historyVisible()&&hub.foreground&&a.cameraRunning()){
+            hub.main.post(previewTick);
+        }
+    }
+    void resume(){
+        if(hub.owner>0&&(hub.historyVisible()||!watching.isEmpty()))fetch();
+        if(alignmentView!=null&&hub.historyVisible()&&a.cameraRunning())startPreview(alignmentView);
+    }
     void hardwareChanged(){if(hub.historyVisible())render();}
     void show(LinearLayout parent){
         feed=hub.panel();
@@ -401,7 +434,53 @@ final class Coach {
         });
     }
 
+    private static final class AlignmentPreview extends View {
+        private Bitmap frame;
+        private final Paint imgPaint=new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final Paint guidePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint badgeBg=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint badgeText=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF dst=new RectF();
+        private final float density;
+
+        AlignmentPreview(MainActivity a){
+            super(a);
+            density=a.getResources().getDisplayMetrics().density;
+            setBackgroundColor(0xff081f19);
+            guidePaint.setStyle(Paint.Style.STROKE);
+            guidePaint.setColor(0x99d6f879);
+            guidePaint.setStrokeWidth(1.5f*density);
+            guidePaint.setPathEffect(new DashPathEffect(new float[]{8f*density,6f*density},0));
+            badgeBg.setColor(0xb8103a29);
+            badgeText.setColor(GREEN);
+            badgeText.setTextSize(11f*density);
+            badgeText.setTypeface(Typeface.DEFAULT_BOLD);
+        }
+        void setFrame(Bitmap b){frame=b;invalidate();}
+        @Override protected void onDraw(Canvas c){
+            int w=getWidth(),h=getHeight();
+            if(w<1||h<1)return;
+            if(frame!=null&&!frame.isRecycled()){
+                float scale=Math.min(w/(float)frame.getWidth(),h/(float)frame.getHeight());
+                float dw=frame.getWidth()*scale,dh=frame.getHeight()*scale;
+                float left=(w-dw)/2f,top=(h-dh)/2f;
+                dst.set(left,top,left+dw,top+dh);
+                c.drawBitmap(frame,null,dst,imgPaint);
+            }
+            // Subtle alignment guides: vertical center line + ball/feet baseline
+            c.drawLine(w/2f,h*.08f,w/2f,h*.92f,guidePaint);
+            c.drawLine(w*.12f,h*.78f,w*.88f,h*.78f,guidePaint);
+            // Small live badge
+            float pad=6f*density;
+            String label="ALIGNMENT PREVIEW · TAP TO ENLARGE";
+            float tw=badgeText.measureText(label);
+            c.drawRoundRect(pad,pad,pad*3+tw,pad*3+12f*density,6f*density,6f*density,badgeBg);
+            c.drawText(label,pad*2,pad*2+10f*density,badgeText);
+        }
+    }
+
     private void renderHardwareStatus(LinearLayout parent){
+        stopPreview();
         boolean camAvail=a.cameraAvailable();
         boolean camOn=a.cameraRunning();
         boolean sqOn=a.squareConnected();
@@ -414,22 +493,26 @@ final class Coach {
         box.setBackground(bg);
         box.addView(hub.caption("RECORDING & LAUNCH MONITOR"));
 
-        // Video / Camera status & controls
+        // Video / Camera status, mini live alignment viewport, and camera selector
         if(!camAvail){
             box.addView(a.text("⚠ No camera available on this phone — launch data only.",13,0xff8a3b14));
         }else if(!camOn){
             box.addView(a.text("⚠ Video camera is OFF — swings won’t record video.",13,0xff8a3b14));
             a.pair(box,
                 a.button("Start camera",INK,a::toggleCamera),
-                a.button("Frame view",Color.WHITE,hub::practice));
+                a.button(a.cameraLensLabel()+"  ▾",Color.WHITE,a::chooseCameraFromCoach));
         }else{
             box.addView(a.text("● Video ON  ·  "+a.cameraStatusText(),13,INK));
+            AlignmentPreview preview=new AlignmentPreview(a);
+            preview.setContentDescription("Live camera alignment preview. Tap to open full viewfinder.");
+            preview.setOnClickListener(v->hub.practice());
+            a.add(box,preview,0,192);
+            startPreview(preview);
+            a.pair(box,
+                a.button(a.cameraLensLabel()+"  ▾",Color.WHITE,a::chooseCameraFromCoach),
+                a.button("Stop camera",Color.WHITE,a::toggleCamera));
             if(a.cameraReady()&&!sqOn){
-                a.pair(box,
-                    a.button("Save swing clip",GREEN,a::saveManualClip),
-                    a.button("Stop camera",Color.WHITE,a::toggleCamera));
-            }else{
-                a.add(box,a.button("Stop camera",Color.WHITE,a::toggleCamera),0,42);
+                a.add(box,a.button("Save swing clip",GREEN,a::saveManualClip),0,46);
             }
         }
 
@@ -462,15 +545,20 @@ final class Coach {
         List<CoachPhysics.Shot> shots=a.phone.sessionShots(
             hub.owner,sessionUseRecent?0L:sessionBlockStart,sessionClub,sessionTarget);
         CoachPhysics.BlockSummary summary=CoachPhysics.summarize(shots,priorBlockSummary,sessionFeel);
-        String clubLabel="ALL".equals(sessionClub)?"All clubs":sessionClub;
+        String clubLabel=clubDisplay(sessionClub);
         card.addView(hub.caption("ACTIVE SESSION  ·  BLOCK #"+sessionBlock+"  ·  "+clubLabel+"  ·  "+shots.size()+" / "+sessionTarget+" SHOTS"));
         if(shots.isEmpty()&&!"ALL".equals(sessionClub)){
             List<CoachPhysics.Shot> anyClub=a.phone.sessionShots(
                 hub.owner,sessionUseRecent?0L:sessionBlockStart,"ALL",sessionTarget);
             if(!anyClub.isEmpty()){
                 String latestClub=anyClub.get(anyClub.size()-1).club;
-                card.addView(a.text("0 "+sessionClub+" shots, but "+anyClub.size()+" shot"+(anyClub.size()==1?"":"s")+" recorded with "+latestClub+".",13,0xff8a3b14));
-                a.add(card,a.button("Switch filter to All clubs",GREEN,()->{sessionClub="ALL";render();}),0,44);
+                card.addView(a.text("0 "+clubLabel+" shots yet — "+anyClub.size()+" recent shot"+(anyClub.size()==1?"":"s")+" with "+clubDisplay(latestClub)+".",13,0xff8a3b14));
+                a.add(card,a.button("Switch club to "+clubDisplay(latestClub),GREEN,()->{
+                    int idx=clubIndexForCode(latestClub);
+                    if(idx>=0)a.setClub(idx);
+                    sessionClub=latestClub;
+                    render();
+                }),0,44);
             }
         }
         if(!sessionCue.isEmpty()){
@@ -526,21 +614,46 @@ final class Coach {
         a.add(feed,card,0,-2);
     }
 
+    private String clubDisplay(String code){
+        if("ALL".equals(code))return "All clubs";
+        int idx=clubIndexForCode(code);
+        return idx>=0?a.clubs[idx]:code;
+    }
+    private int clubIndexForCode(String code){
+        for(int i=0;i<Square.CLUBS.length;i++)if(Square.CLUBS[i].equalsIgnoreCase(code))return i;
+        for(int i=0;i<a.clubs.length;i++)if(a.clubs[i].equalsIgnoreCase(code))return i;
+        return -1;
+    }
     private void pickSessionClub(){
-        String[] clubOptions=new String[Square.CLUBS.length+1];
-        clubOptions[0]="All clubs";
-        System.arraycopy(Square.CLUBS,0,clubOptions,1,Square.CLUBS.length);
-        int cur=0;
-        for(int i=1;i<clubOptions.length;i++)if(clubOptions[i].equals(sessionClub))cur=i;
-        a.choose("Session club filter",clubOptions,cur,i->{
-            sessionClub=i==0?"ALL":clubOptions[i];
+        String[] clubOptions=new String[a.clubs.length+1];
+        System.arraycopy(a.clubs,0,clubOptions,0,a.clubs.length);
+        clubOptions[a.clubs.length]="All clubs";
+        int cur="ALL".equals(sessionClub)?a.clubs.length:Math.max(0,clubIndexForCode(sessionClub));
+        a.choose("Club for session & Square",clubOptions,cur,i->{
+            if(i==a.clubs.length){
+                sessionClub="ALL";
+            }else{
+                a.setClub(i);
+                sessionClub=Square.CLUBS[i];
+            }
             render();
         });
     }
 
     private void startSessionDialog(){
         LinearLayout form=hub.panel();
-        form.addView(a.text("Pulls launch monitor shots and swing videos automatically. Speak your feel after the block instead of typing.",14,MUTED));
+        form.addView(a.text("Choose the club you are hitting — this updates Practice, Square, and video tagging together so everything stays in sync.",14,MUTED));
+
+        String[] clubOptions=new String[a.clubs.length+1];
+        System.arraycopy(a.clubs,0,clubOptions,0,a.clubs.length);
+        clubOptions[a.clubs.length]="All clubs (mixed)";
+        int[] clubChoice={a.club()};
+        Button clubBtn=a.button("Club  ·  "+clubOptions[clubChoice[0]]+"  ▾",GREEN,()->{});
+        clubBtn.setOnClickListener(v->a.choose("Pick club to practice",clubOptions,clubChoice[0],i->{
+            clubChoice[0]=i;clubBtn.setText("Club  ·  "+clubOptions[i]+"  ▾");
+        }));
+        a.add(form,clubBtn,0,50);
+
         int[] blockSizes={10,5};
         String[] blockLabels={"10 shots per block","5 shots per block"};
         int[] sizeChoice={0};
@@ -549,16 +662,6 @@ final class Coach {
             sizeChoice[0]=i;sizeBtn.setText(blockLabels[i]+"  ▾");
         }));
         a.add(form,sizeBtn,0,48);
-
-        String[] clubOptions=new String[Square.CLUBS.length+1];
-        clubOptions[0]="All clubs";
-        System.arraycopy(Square.CLUBS,0,clubOptions,1,Square.CLUBS.length);
-        int[] clubChoice={0}; // Default to All clubs so shots are never silently hidden by a club mismatch
-        Button clubBtn=a.button("Club  ·  "+clubOptions[0]+"  ▾",Color.WHITE,()->{});
-        clubBtn.setOnClickListener(v->a.choose("Session club",clubOptions,clubChoice[0],i->{
-            clubChoice[0]=i;clubBtn.setText("Club  ·  "+clubOptions[i]+"  ▾");
-        }));
-        a.add(form,clubBtn,0,48);
 
         String savedSport=a.phone.aiPrefs.getString("sport_"+hub.owner,"None");
         int[] sportChoice={0};
@@ -579,7 +682,12 @@ final class Coach {
         new AlertDialog.Builder(a).setTitle("Start Active Coach Session").setView(hub.scroll(form))
             .setNegativeButton("Cancel",null).setPositiveButton("Start",(d,i)->{
                 sessionTarget=blockSizes[sizeChoice[0]];
-                sessionClub=clubChoice[0]==0?"ALL":clubOptions[clubChoice[0]];
+                if(clubChoice[0]==a.clubs.length){
+                    sessionClub="ALL";
+                }else{
+                    a.setClub(clubChoice[0]);
+                    sessionClub=Square.CLUBS[clubChoice[0]];
+                }
                 sessionSport=CoachPhysics.SPORTS[sportChoice[0]];
                 a.phone.aiPrefs.edit().putString("sport_"+hub.owner,sessionSport).apply();
                 sessionUseRecent=useRecent.isChecked();
