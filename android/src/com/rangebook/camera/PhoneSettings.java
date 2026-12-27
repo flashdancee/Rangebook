@@ -145,36 +145,49 @@ final class PhoneSettings {
         keyField.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         keyField.setHint(gem.ready()?"Saved securely (leave blank to keep)":"AIza…");
         v.addView(keyField);
+        String[] modelChoices=gem.availableModels();
         int[] modelIdx={0};
-        for(int i=0;i<GeminiAccount.MODELS.length;i++)if(GeminiAccount.MODELS[i].equals(gem.model()))modelIdx[0]=i;
-        Button modelBtn=a.button("Model  ·  "+GeminiAccount.MODELS[modelIdx[0]]+"  ▾",Color.WHITE,()->{});
-        modelBtn.setOnClickListener(view->a.choose("Gemini model",GeminiAccount.MODELS,modelIdx[0],i->{
+        for(int i=0;i<modelChoices.length;i++)if(modelChoices[i].equals(gem.model()))modelIdx[0]=i;
+        Button modelBtn=a.button("Model  ·  "+modelChoices[modelIdx[0]]+"  ▾",Color.WHITE,()->{});
+        modelBtn.setOnClickListener(view->a.choose("Gemini model",modelChoices,modelIdx[0],i->{
             modelIdx[0]=i;
-            modelBtn.setText("Model  ·  "+GeminiAccount.MODELS[i]+"  ▾");
+            modelBtn.setText("Model  ·  "+modelChoices[i]+"  ▾");
         }));
         a.add(v,modelBtn,0,48);
         AlertDialog dialog=dialog("Google Gemini",v);
         dialog.setButton(AlertDialog.BUTTON_NEGATIVE,"Cancel",(DialogInterface.OnClickListener)null);
         a.add(v,a.button("Test & save Gemini",INK,()->{
             try{
-                gem.configure(keyField.getText().toString(),GeminiAccount.MODELS[modelIdx[0]]);
+                gem.configure(keyField.getText().toString(),modelChoices[modelIdx[0]]);
                 store.coach.setPreferredProvider("gemini");
             }catch(Exception e){note(e.getMessage()!=null?e.getMessage():"Check your Gemini API key.");return;}
-            AlertDialog wait=new AlertDialog.Builder(a).setTitle("Testing Gemini…").setView(new ProgressBar(a)).setCancelable(false).show();
-            gem.worker.execute(()->{
-                String err=null;
-                try{gem.testConnection();}
-                catch(Exception e){err=e instanceof PhoneLibrary.RejectedMessage?e.getMessage():"Couldn’t reach Google Gemini API. Check internet and key.";}
-                String failure=err;
+            AlertDialog wait=new AlertDialog.Builder(a).setTitle("Testing Gemini…")
+                .setMessage("Checking API key and available models…")
+                .setView(new ProgressBar(a))
+                .setNegativeButton("Cancel",null).show();
+            Future<?> job=gem.worker.submit(()->{
+                String err=null,resolved=null;
+                try{resolved=gem.testConnection();}
+                catch(Exception e){
+                    err=e instanceof PhoneLibrary.RejectedMessage?e.getMessage():
+                        "Network error ("+e.getClass().getSimpleName()+"): "+(e.getMessage()!=null?e.getMessage():"Check internet connection.");
+                }
+                String failure=err,activeModel=resolved;
                 a.runOnUiThread(()->{
-                    if(a.isDestroyed())return;
+                    if(a.isDestroyed()||!wait.isShowing())return;
                     wait.dismiss();
-                    if(failure!=null){note(failure);return;}
+                    if(failure!=null){
+                        new AlertDialog.Builder(a).setTitle("Gemini test failed")
+                            .setMessage(failure)
+                            .setPositiveButton("OK",null).show();
+                        return;
+                    }
                     dialog.dismiss();
-                    note("Google Gemini connected ("+gem.model()+").");
+                    note("Google Gemini connected ("+(activeModel!=null?activeModel:gem.model())+").");
                     if(changed!=null)changed.run();
                 });
             });
+            wait.setOnDismissListener(dw->{if(!job.isDone())job.cancel(true);});
         }),0,48);
         if(gem.ready()){
             a.add(v,a.button("Use Gemini as default AI",GREEN,()->{
