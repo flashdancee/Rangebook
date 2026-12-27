@@ -135,6 +135,10 @@ final class PhoneSettings {
         GeminiAccount gem=store.gemini;
         LinearLayout v=panel();
         v.addView(a.text("Connect Google AI Studio with a Gemini API key. Keys are encrypted with Android Keystore and never leave this phone except to call Google’s Gemini API.",13,MUTED));
+        a.add(v,a.button("Get a Gemini API key (Google AI Studio)",Color.WHITE,()->{
+            try{a.startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://aistudio.google.com/apikey")));}
+            catch(ActivityNotFoundException e){note("Open https://aistudio.google.com/apikey in your browser.");}
+        }),0,46);
         v.addView(a.text("Gemini API key",13,INK));
         EditText keyField=new EditText(a);
         keyField.setSingleLine();

@@ -11,7 +11,7 @@ import zipfile
 # Public SHA-256 fingerprint of the APK certificate. Never upload the key or password.
 SIGNER = "a5d65561fe749f31658920d2cf7c54bd5084636c42e8e1e56b76a7443664c625"
 HOSTS = {b"auth.openai.com", b"api.openai.com", b"chatgpt.com",
-         b"generativelanguage.googleapis.com",
+         b"generativelanguage.googleapis.com", b"aistudio.google.com",
          b"accounts.google.com", b"oauth2.googleapis.com", b"www.googleapis.com",
          b"127.0.0.1", b"github.com", b"api.github.com", b"schemas.android.com"}
 
