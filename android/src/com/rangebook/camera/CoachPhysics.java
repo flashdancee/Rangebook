@@ -7,11 +7,17 @@ final class CoachPhysics {
     static final String[] SPORTS={"None","Baseball","Hockey","Tennis","Softball","Lacrosse","Other"};
 
     static final class Shot {
-        final String club,hand;
-        final double speedMph,vla,hla,totalSpin,backSpin,sideSpin,spinAxis,carryYds,offlineYds;
+        final String club,hand,clipId;
+        final double speedMph,vla,hla,totalSpin,backSpin,sideSpin,spinAxis,carryYds,offlineYds,impactSec;
 
         Shot(String club,String hand,double speedMph,double vla,double hla,double totalSpin,
              double backSpin,double sideSpin,double spinAxis,double carryYds,double offlineYds){
+            this(club,hand,speedMph,vla,hla,totalSpin,backSpin,sideSpin,spinAxis,carryYds,offlineYds,null,Double.NaN);
+        }
+
+        Shot(String club,String hand,double speedMph,double vla,double hla,double totalSpin,
+             double backSpin,double sideSpin,double spinAxis,double carryYds,double offlineYds,
+             String clipId,double impactSec){
             this.club=club==null?"":club;
             this.hand="LH".equalsIgnoreCase(hand)?"LH":"RH";
             this.speedMph=speedMph;
@@ -23,20 +29,33 @@ final class CoachPhysics {
             this.spinAxis=spinAxis;
             this.carryYds=carryYds;
             this.offlineYds=offlineYds;
+            this.clipId=clipId!=null&&!clipId.isEmpty()?clipId:null;
+            this.impactSec=impactSec;
         }
+
+        boolean hasVideo(){return clipId!=null;}
+        boolean hasLaunchData(){return Double.isFinite(speedMph)||Double.isFinite(carryYds);}
 
         static Shot fromMonitor(String club,String hand,double speedMs,double vla,double hla,
                                 double totalSpin,double spinAxis,double backSpin,double sideSpin){
-            double speedMph=speedMs/.44704;
+            return fromMonitor(club,hand,speedMs,vla,hla,totalSpin,spinAxis,backSpin,sideSpin,null,Double.NaN);
+        }
+
+        static Shot fromMonitor(String club,String hand,double speedMs,double vla,double hla,
+                                double totalSpin,double spinAxis,double backSpin,double sideSpin,
+                                String clipId,double impactSec){
+            double speedMph=Double.isFinite(speedMs)?speedMs/.44704:Double.NaN;
             double carry=Double.NaN,offline=Double.NaN;
-            double[] est=TrainingMath.flight(speedMs,vla,hla,Double.isFinite(totalSpin)?totalSpin:0,
-                Double.isFinite(spinAxis)?spinAxis:0);
-            if(est!=null){carry=est[0];offline=est[1];}
+            if(Double.isFinite(speedMs)&&Double.isFinite(vla)&&Double.isFinite(hla)){
+                double[] est=TrainingMath.flight(speedMs,vla,hla,Double.isFinite(totalSpin)?totalSpin:0,
+                    Double.isFinite(spinAxis)?spinAxis:0);
+                if(est!=null){carry=est[0];offline=est[1];}
+            }
             double back=Double.isFinite(backSpin)?backSpin:
                 (Double.isFinite(totalSpin)&&Double.isFinite(spinAxis)?totalSpin*Math.cos(Math.toRadians(spinAxis)):Double.NaN);
             double side=Double.isFinite(sideSpin)?sideSpin:
                 (Double.isFinite(totalSpin)&&Double.isFinite(spinAxis)?totalSpin*Math.sin(Math.toRadians(spinAxis)):Double.NaN);
-            return new Shot(club,hand,speedMph,vla,hla,totalSpin,back,side,spinAxis,carry,offline);
+            return new Shot(club,hand,speedMph,vla,hla,totalSpin,back,side,spinAxis,carry,offline,clipId,impactSec);
         }
 
         /** Positive = slice-side curve, negative = draw/hook-side curve, normalized for handedness. */
@@ -57,15 +76,15 @@ final class CoachPhysics {
 
     static final class BlockSummary {
         final String club,hand;
-        final int count,sliceCount,drawCount,straightCount;
+        final int count,videoCount,sliceCount,drawCount,straightCount;
         final double medSpeed,bestSpeed,medVla,medHla,medSpin,medBack,medSide,medAxis,medCarry,bestCarry,medOffline,medAbsOffline;
         final List<String> flags;
 
-        BlockSummary(String club,String hand,int count,int sliceCount,int drawCount,int straightCount,
+        BlockSummary(String club,String hand,int count,int videoCount,int sliceCount,int drawCount,int straightCount,
                      double medSpeed,double bestSpeed,double medVla,double medHla,double medSpin,
                      double medBack,double medSide,double medAxis,double medCarry,double bestCarry,
                      double medOffline,double medAbsOffline,List<String> flags){
-            this.club=club;this.hand=hand;this.count=count;
+            this.club=club;this.hand=hand;this.count=count;this.videoCount=videoCount;
             this.sliceCount=sliceCount;this.drawCount=drawCount;this.straightCount=straightCount;
             this.medSpeed=medSpeed;this.bestSpeed=bestSpeed;this.medVla=medVla;this.medHla=medHla;
             this.medSpin=medSpin;this.medBack=medBack;this.medSide=medSide;this.medAxis=medAxis;
@@ -83,7 +102,7 @@ final class CoachPhysics {
 
     static BlockSummary summarize(List<Shot> shots,BlockSummary prior,String feelText){
         if(shots==null||shots.isEmpty()){
-            return new BlockSummary("","RH",0,0,0,0,Double.NaN,Double.NaN,Double.NaN,Double.NaN,
+            return new BlockSummary("","RH",0,0,0,0,0,Double.NaN,Double.NaN,Double.NaN,Double.NaN,
                 Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Collections.emptyList());
         }
         String club=shots.get(shots.size()-1).club;
@@ -92,9 +111,10 @@ final class CoachPhysics {
             spins=new ArrayList<>(),backs=new ArrayList<>(),sides=new ArrayList<>(),
             axes=new ArrayList<>(),carries=new ArrayList<>(),offs=new ArrayList<>(),absOffs=new ArrayList<>();
         double bestSpeed=Double.NaN,bestCarry=Double.NaN;
-        int slices=0,draws=0,straights=0;
+        int slices=0,draws=0,straights=0,videos=0;
         boolean driver=false;
         for(Shot s:shots){
+            if(s.hasVideo())videos++;
             if(s.isDriver())driver=true;
             if(Double.isFinite(s.speedMph)){
                 speeds.add(s.speedMph);
@@ -179,7 +199,7 @@ final class CoachPhysics {
             flags.add("Alignment sanity check: heavy slice persists despite exaggerated in-to-out feel — test 2 half-speed bunts to confirm monitor alignment.");
         }
 
-        return new BlockSummary(club,hand,shots.size(),slices,draws,straights,
+        return new BlockSummary(club,hand,shots.size(),videos,slices,draws,straights,
             medSpeed,bestSpeed,medVla,medHla,medSpin,medBack,medSide,medAxis,
             medCarry,bestCarry,medOff,medAbsOff,Collections.unmodifiableList(flags));
     }
@@ -209,7 +229,9 @@ final class CoachPhysics {
         StringBuilder sb=new StringBuilder();
         sb.append(b.count).append(" shot").append(b.count==1?"":"s")
           .append(" · ").append(b.club.isEmpty()?"Club unset":b.club)
-          .append(" · ").append(b.hand).append('\n');
+          .append(" · ").append(b.hand);
+        if(b.videoCount>0)sb.append(" · ").append(b.videoCount).append(" video").append(b.videoCount==1?"":"s");
+        sb.append('\n');
         sb.append("Ball speed: ").append(fmt(b.medSpeed," mph"));
         if(Double.isFinite(b.bestSpeed)&&b.count>1)sb.append(" (best ").append(fmt(b.bestSpeed,"")).append(")");
         sb.append("  ·  Carry: ").append(fmt(b.medCarry," yd"));

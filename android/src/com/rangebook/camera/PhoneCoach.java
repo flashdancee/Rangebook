@@ -207,23 +207,34 @@ final class PhoneCoach {
         return new JSONObject().put("job",job);
     }
 
-    /** Analyses an Active Coach Session block (e.g., 10 shots + spoken feel + deterministic physics) via Gemini or ChatGPT. */
+    /** Analyses an Active Coach Session block (shots + spoken feel + optional latest swing 6-frame sheet) via Gemini or ChatGPT. */
     String analyseSessionBlock(int person,int blockNumber,CoachPhysics.BlockSummary current,CoachPhysics.BlockSummary prior,
                                List<CoachPhysics.Shot> shots,String feelText,String sport,String priorAdvice,
-                               java.util.function.BiConsumer<String,String> done)throws Exception{
+                               boolean includeVideo,java.util.function.BiConsumer<String,String> done)throws Exception{
         if(shots==null||shots.isEmpty())throw invalid("Hit at least one shot before analysing this block.");
         if(!connected())throw invalid("Connect Google Gemini or ChatGPT in Coach first.");
         boolean isGemini=useGemini();
         String activeModel=activeModel();
         String activeProvider=providerName();
         String bound=isGemini?gemini.session():account.session();
-        String sysPrompt=CoachPhysics.systemPrompt();
+        // Find latest video clip in block if requested
+        CoachPhysics.Shot latestVideo=null;
+        if(includeVideo){
+            for(int i=shots.size()-1;i>=0;i--){
+                if(shots.get(i).hasVideo()){latestVideo=shots.get(i);break;}
+            }
+        }
+        final CoachPhysics.Shot videoShot=latestVideo;
+        String sysPrompt=CoachPhysics.systemPrompt()+(videoShot!=null
+            ?" A 6-frame contact sheet of the latest swing in this block is also attached (left to right, top row first); note one visible observation alongside the launch numbers.":"");
         String userPrompt=CoachPhysics.buildSessionInput(blockNumber,current,prior,shots,feelText,sport,priorAdvice);
         String job=id();
+        JSONArray clipIds=new JSONArray();
+        if(videoShot!=null)clipIds.put(videoShot.clipId);
         JSONObject result=new JSONObject().put("id",job).put("created",System.currentTimeMillis()/1000)
-            .put("focus","Session Block #"+blockNumber).put("clips",new JSONArray()).put("status","running")
+            .put("focus","Session Block #"+blockNumber).put("clips",clipIds).put("status","running")
             .put("provider",activeProvider).put("model",activeModel)
-            .put("club",current.club).put("view",shots.size()+" shots · Active coach");
+            .put("club",current.club).put("view",shots.size()+" shots"+(videoShot!=null?" + video":"")+" · Active coach");
         synchronized(library){
             if(!running.isEmpty())throw invalid("Wait for the current AI review to finish.");
             library.getWritableDatabase().execSQL("INSERT INTO local_reviews VALUES(?,?,?)",new Object[]{job,person,result.toString()});
@@ -232,10 +243,22 @@ final class PhoneCoach {
         (isGemini?gemini.worker:account.worker).execute(()->{
             String reply=null,err=null;
             try{
+                String sheetB64=null;
+                if(videoShot!=null){
+                    try{
+                        JSONObject s=sheet(library.file(videoShot.clipId),
+                            Double.isFinite(videoShot.impactSec)?videoShot.impactSec:-1);
+                        sheetB64=s.optString("image",null);
+                    }catch(Exception ignored){ /* Fall back to launch numbers + spoken feel */ }
+                }
                 if(isGemini){
-                    reply=gemini.infer(sysPrompt,userPrompt,null,900);
+                    List<String> imgs=sheetB64!=null?Collections.singletonList(sheetB64):null;
+                    reply=gemini.infer(sysPrompt,userPrompt,imgs,1400);
                 }else{
                     JSONArray blocks=new JSONArray().put(new JSONObject().put("type","input_text").put("text",userPrompt));
+                    if(sheetB64!=null){
+                        blocks.put(new JSONObject().put("type","input_image").put("image_url","data:image/jpeg;base64,"+sheetB64));
+                    }
                     JSONObject body=new JSONObject().put("model",activeModel).put("store",false).put("stream",true)
                         .put("instructions",sysPrompt).put("input",new JSONArray().put(new JSONObject().put("role","user").put("content",blocks)));
                     if(activeModel.contains("-sol"))body.put("reasoning",new JSONObject().put("effort","low"));

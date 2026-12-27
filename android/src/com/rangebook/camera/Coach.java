@@ -48,6 +48,7 @@ final class Coach {
         error="";
     }
     void resume(){if(hub.owner>0&&(hub.historyVisible()||!watching.isEmpty()))fetch();}
+    void hardwareChanged(){if(hub.historyVisible())render();}
     void show(LinearLayout parent){
         feed=hub.panel();
         scroll=hub.scroll(feed);
@@ -400,7 +401,51 @@ final class Coach {
         });
     }
 
+    private void renderHardwareStatus(LinearLayout parent){
+        boolean camAvail=a.cameraAvailable();
+        boolean camOn=a.cameraRunning();
+        boolean sqOn=a.squareConnected();
+        boolean allGood=camOn&&sqOn;
+        LinearLayout box=hub.panel();
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(a.dp(12));
+        bg.setColor(allGood?0xffe4f3d5:0xfffdf3df);
+        bg.setStroke(a.dp(1),allGood?0xff7ea85a:0xffd8b16a);
+        box.setBackground(bg);
+        box.addView(hub.caption("RECORDING & LAUNCH MONITOR"));
+
+        // Video / Camera status & controls
+        if(!camAvail){
+            box.addView(a.text("⚠ No camera available on this phone — launch data only.",13,0xff8a3b14));
+        }else if(!camOn){
+            box.addView(a.text("⚠ Video camera is OFF — swings won’t record video.",13,0xff8a3b14));
+            a.pair(box,
+                a.button("Start camera",INK,a::toggleCamera),
+                a.button("Frame view",Color.WHITE,hub::practice));
+        }else{
+            box.addView(a.text("● Video ON  ·  "+a.cameraStatusText(),13,INK));
+            if(a.cameraReady()&&!sqOn){
+                a.pair(box,
+                    a.button("Save swing clip",GREEN,a::saveManualClip),
+                    a.button("Stop camera",Color.WHITE,a::toggleCamera));
+            }else{
+                a.add(box,a.button("Stop camera",Color.WHITE,a::toggleCamera),0,42);
+            }
+        }
+
+        // Square Launch Monitor status & controls
+        if(!sqOn){
+            box.addView(a.text("⚠ Square monitor not connected — shots won’t auto-record.",13,0xff8a3b14));
+            a.add(box,a.button("Connect Square",GREEN,a::toggleSquare),0,44);
+        }else{
+            box.addView(a.text("● Square  ·  "+a.squareStatusText(),13,INK));
+            a.add(box,a.button("Disconnect Square",Color.WHITE,a::toggleSquare),0,42);
+        }
+        a.add(parent,box,0,-2);
+    }
+
     private void renderActiveSession(){
+        renderHardwareStatus(feed);
         LinearLayout card=hub.panel();
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
         bg.setCornerRadius(a.dp(14));
@@ -408,8 +453,8 @@ final class Coach {
         bg.setStroke(a.dp(1),sessionActive?0xff7ea85a:0xffd5decc);
         card.setBackground(bg);
         if(!sessionActive){
-            card.addView(hub.caption("ACTIVE COACH SESSION   ·   VOICE + LAUNCH DATA"));
-            card.addView(a.text("Hit a 5 or 10 shot block, speak how it felt (no typing needed), and send the launch data + physics check to Google Gemini or ChatGPT.",14,INK));
+            card.addView(hub.caption("ACTIVE COACH SESSION   ·   VOICE + VIDEO + DATA"));
+            card.addView(a.text("Hit a 5 or 10 shot block (with Square and/or camera video), speak how it felt with voice-to-text, and get one focused coaching cue.",14,INK));
             a.add(card,a.button("Start active session",INK,this::startSessionDialog),0,50);
             a.add(feed,card,0,-2);
             return;
@@ -419,6 +464,15 @@ final class Coach {
         CoachPhysics.BlockSummary summary=CoachPhysics.summarize(shots,priorBlockSummary,sessionFeel);
         String clubLabel="ALL".equals(sessionClub)?"All clubs":sessionClub;
         card.addView(hub.caption("ACTIVE SESSION  ·  BLOCK #"+sessionBlock+"  ·  "+clubLabel+"  ·  "+shots.size()+" / "+sessionTarget+" SHOTS"));
+        if(shots.isEmpty()&&!"ALL".equals(sessionClub)){
+            List<CoachPhysics.Shot> anyClub=a.phone.sessionShots(
+                hub.owner,sessionUseRecent?0L:sessionBlockStart,"ALL",sessionTarget);
+            if(!anyClub.isEmpty()){
+                String latestClub=anyClub.get(anyClub.size()-1).club;
+                card.addView(a.text("0 "+sessionClub+" shots, but "+anyClub.size()+" shot"+(anyClub.size()==1?"":"s")+" recorded with "+latestClub+".",13,0xff8a3b14));
+                a.add(card,a.button("Switch filter to All clubs",GREEN,()->{sessionClub="ALL";render();}),0,44);
+            }
+        }
         if(!sessionCue.isEmpty()){
             TextView cueBox=a.text("Current focus:\n"+sessionCue,14,INK);
             cueBox.setBackgroundColor(0xffffffff);
@@ -455,6 +509,7 @@ final class Coach {
         send.setAlpha(send.isEnabled()?1f:.5f);
         a.add(card,send,0,52);
         LinearLayout sessionActions=a.line(true);
+        a.add(sessionActions,a.button("Club: "+clubLabel,Color.WHITE,this::pickSessionClub),1,44);
         a.add(sessionActions,a.button("Next block (#"+(sessionBlock+1)+")",Color.WHITE,()->{
             if(!shots.isEmpty())priorBlockSummary=summary;
             sessionBlock++;
@@ -463,17 +518,29 @@ final class Coach {
             sessionFeel="";
             render();
         }),1,44);
-        a.add(sessionActions,a.button("End session",PAPER,()->{
+        card.addView(sessionActions);
+        a.add(card,a.button("End session",PAPER,()->{
             sessionActive=false;sessionBusy=false;sessionFeel="";sessionCue="";priorBlockSummary=null;
             render();
-        }),1,44);
-        card.addView(sessionActions);
+        }),0,42);
         a.add(feed,card,0,-2);
+    }
+
+    private void pickSessionClub(){
+        String[] clubOptions=new String[Square.CLUBS.length+1];
+        clubOptions[0]="All clubs";
+        System.arraycopy(Square.CLUBS,0,clubOptions,1,Square.CLUBS.length);
+        int cur=0;
+        for(int i=1;i<clubOptions.length;i++)if(clubOptions[i].equals(sessionClub))cur=i;
+        a.choose("Session club filter",clubOptions,cur,i->{
+            sessionClub=i==0?"ALL":clubOptions[i];
+            render();
+        });
     }
 
     private void startSessionDialog(){
         LinearLayout form=hub.panel();
-        form.addView(a.text("Pulls launch monitor shots automatically as you hit them. Speak your feel after the block instead of typing.",14,MUTED));
+        form.addView(a.text("Pulls launch monitor shots and swing videos automatically. Speak your feel after the block instead of typing.",14,MUTED));
         int[] blockSizes={10,5};
         String[] blockLabels={"10 shots per block","5 shots per block"};
         int[] sizeChoice={0};
@@ -486,8 +553,8 @@ final class Coach {
         String[] clubOptions=new String[Square.CLUBS.length+1];
         clubOptions[0]="All clubs";
         System.arraycopy(Square.CLUBS,0,clubOptions,1,Square.CLUBS.length);
-        int[] clubChoice={Math.min(clubOptions.length-1,a.club()+1)};
-        Button clubBtn=a.button("Club  ·  "+clubOptions[clubChoice[0]]+"  ▾",Color.WHITE,()->{});
+        int[] clubChoice={0}; // Default to All clubs so shots are never silently hidden by a club mismatch
+        Button clubBtn=a.button("Club  ·  "+clubOptions[0]+"  ▾",Color.WHITE,()->{});
         clubBtn.setOnClickListener(v->a.choose("Session club",clubOptions,clubChoice[0],i->{
             clubChoice[0]=i;clubBtn.setText("Club  ·  "+clubOptions[i]+"  ▾");
         }));
@@ -545,39 +612,53 @@ final class Coach {
             }).show();
     }
 
+    private void shareToExternalApp(List<CoachPhysics.Shot> shots,CoachPhysics.BlockSummary summary){
+        String text=CoachPhysics.systemPrompt()+"\n\n"+
+            CoachPhysics.buildSessionInput(sessionBlock,summary,priorBlockSummary,shots,sessionFeel,sessionSport,sessionCue);
+        android.content.Intent share=new android.content.Intent(android.content.Intent.ACTION_SEND);
+        share.setType("text/plain");
+        share.putExtra(android.content.Intent.EXTRA_SUBJECT,"Rangebook Coaching Block #"+sessionBlock);
+        share.putExtra(android.content.Intent.EXTRA_TEXT,text);
+        try{a.startActivity(android.content.Intent.createChooser(share,"Send to Gemini or another AI app"));}
+        catch(Exception e){hub.note("No compatible app found to share.");}
+    }
+
     private void confirmSessionAnalysis(List<CoachPhysics.Shot> shots,CoachPhysics.BlockSummary summary){
         PhoneCoach phoneCoach=a.phone.coach;
-        if(!phoneCoach.connected()){
-            new AlertDialog.Builder(a).setTitle("Connect an AI coach")
-                .setMessage("Connect Google Gemini (API key) or ChatGPT to analyse your active coaching session.")
-                .setPositiveButton("Connect Gemini",(d,i)->a.geminiOptions())
-                .setNeutralButton("ChatGPT",(d,i)->a.accountOptions())
-                .setNegativeButton("Cancel",null).show();
-            return;
-        }
         LinearLayout form=hub.panel();
         form.addView(hub.caption("ACTIVE SESSION  ·  BLOCK #"+sessionBlock));
-        form.addView(a.text(phoneCoach.providerName()+"   ·   "+phoneCoach.activeModel(),14,INK));
+        form.addView(a.text(phoneCoach.connected()
+            ?phoneCoach.providerName()+"   ·   "+phoneCoach.activeModel()
+            :"No API key connected — you can still share this block directly to the Gemini app ($0).",14,INK));
         form.addView(a.text(CoachPhysics.describeBlock(summary),14,INK));
         if(!summary.flags.isEmpty()){
             StringBuilder fb=new StringBuilder("Physics checks:\n");
             for(String f:summary.flags)fb.append("• ").append(f).append('\n');
             form.addView(a.text(fb.toString().trim(),13,0xff7a3418));
         }
+        CheckBox attachVideo=new CheckBox(a);
+        attachVideo.setText("Include 6-frame swing video stills (latest clip in block)");
+        attachVideo.setTextColor(INK);
+        attachVideo.setChecked(summary.videoCount>0);
+        if(summary.videoCount>0)form.addView(attachVideo);
+        else form.addView(a.text("No video clips in this block — turn on the camera above to include swing stills.",13,MUTED));
         if(!sessionFeel.isEmpty())form.addView(a.text("Your feel:\n\""+sessionFeel+"\"",14,INK));
         if(!"None".equals(sessionSport))form.addView(a.text("Sport background: "+sessionSport,13,MUTED));
-        form.addView(a.text("Sends structured shot numbers, physics flags, and your spoken feel. No videos are uploaded.",13,MUTED));
         int who=hub.owner;
-        new AlertDialog.Builder(a).setTitle("Send Block #"+sessionBlock+" to "+phoneCoach.providerName()+"?")
+        AlertDialog.Builder builder=new AlertDialog.Builder(a)
+            .setTitle("Analyse Block #"+sessionBlock)
             .setView(hub.scroll(form))
             .setNegativeButton("Cancel",null)
-            .setPositiveButton("Send to "+phoneCoach.providerName(),(d,i)->{
+            .setNeutralButton("Share to Gemini app",(d,i)->shareToExternalApp(shots,summary));
+        if(phoneCoach.connected()){
+            builder.setPositiveButton("Send to "+phoneCoach.providerName(),(d,i)->{
                 if(who!=hub.owner)return;
                 try{
                     sessionBusy=true;
                     render();
+                    boolean useVideo=summary.videoCount>0&&attachVideo.isChecked();
                     String job=phoneCoach.analyseSessionBlock(who,sessionBlock,summary,priorBlockSummary,
-                        shots,sessionFeel,sessionSport,sessionCue,(reply,err)->hub.main.post(()->{
+                        shots,sessionFeel,sessionSport,sessionCue,useVideo,(reply,err)->hub.main.post(()->{
                             if(a.isDestroyed())return;
                             sessionBusy=false;
                             if(err!=null){
@@ -605,6 +686,10 @@ final class Coach {
                     hub.note(ReviewHub.problem(e));
                     render();
                 }
-            }).show();
+            });
+        }else{
+            builder.setPositiveButton("Connect Gemini",(d,i)->a.geminiOptions());
+        }
+        builder.show();
     }
 }

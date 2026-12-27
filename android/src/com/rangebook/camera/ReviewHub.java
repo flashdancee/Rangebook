@@ -81,6 +81,7 @@ final class ReviewHub {
     void capture(String state,String mode){
         status.setText(state);saving.setText(mode);
         training.cameraChanged();
+        coach.hardwareChanged();
     }
     void identity(int id,String name){
         golfer=name;

@@ -397,6 +397,29 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     public int club(){return clubIndex;}
     boolean recording(){return active!=null||square!=null;}
     boolean squareConnected(){return square!=null;}
+    boolean cameraAvailable(){
+        if(!getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))return false;
+        try{
+            CameraManager cm=getSystemService(CameraManager.class);
+            return cm!=null&&cm.getCameraIdList().length>0;
+        }catch(Exception e){return false;}
+    }
+    boolean cameraRunning(){return active!=null;}
+    boolean cameraReady(){return active!=null&&ready&&remaining==0;}
+    int savingSeconds(){return remaining;}
+    String cameraStatusText(){
+        if(active==null)return "Camera off";
+        if(remaining>0)return "Saving clip · "+remaining+"s left";
+        if(!ready)return "Starting camera…";
+        return mode!=null?"Recording ready · "+mode.fps()+" fps":"Recording ready";
+    }
+    String squareStatusText(){
+        if(square==null)return "Not connected";
+        return ble!=null?ble.getText().toString():"Connected";
+    }
+    void toggleCamera(){toggle();}
+    void toggleSquare(){connectSquare();}
+    void saveManualClip(){shot(null,clubIndex,left());}
     boolean autoReplayReady(){
         return foreground&&active!=null&&remaining==0&&!finishThenStop&&autoReplay.isChecked()&&hasWindowFocus();
     }

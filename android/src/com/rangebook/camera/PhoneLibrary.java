@@ -301,34 +301,92 @@ final class PhoneLibrary extends SQLiteOpenHelper {
         }
         return items;
     }
+    private static boolean clubMatches(String filter,String club){
+        if(filter==null||filter.isEmpty()||"ALL".equalsIgnoreCase(filter))return true;
+        if(filter.equalsIgnoreCase(club))return true;
+        String normFilter=filter.trim().toUpperCase(Locale.ROOT);
+        String normClub=club==null?"":club.trim().toUpperCase(Locale.ROOT);
+        if(normFilter.equals(normClub))return true;
+        for(int i=0;i<Square.CLUBS.length;i++){
+            if(Square.CLUBS[i].equals(normFilter)&&normClub.startsWith(Square.CLUBS[i]))return true;
+        }
+        return false;
+    }
     synchronized List<CoachPhysics.Shot> sessionShots(int owner,long sinceMs,String clubCode,int maxCount){
         ArrayList<CoachPhysics.Shot> rows=new ArrayList<>();
-        String sql=sinceMs>0
-            ?"SELECT data FROM local_swings WHERE owner=? AND added>=? ORDER BY rowid ASC"
-            :"SELECT data FROM local_swings WHERE owner=? ORDER BY rowid DESC LIMIT "+Math.max(1,maxCount*3);
-        String[] args=sinceMs>0?new String[]{""+owner,""+sinceMs}:new String[]{""+owner};
-        try(Cursor c=getReadableDatabase().rawQuery(sql,args)){
+        HashSet<String> seen=new HashSet<>();
+        SQLiteDatabase db=getReadableDatabase();
+        // 1. Read from local_swings (Square shots with/without video + camera-only video swings)
+        String swingSql=sinceMs>0
+            ?"SELECT id,video,data FROM local_swings WHERE owner=? AND added>=? ORDER BY rowid ASC"
+            :"SELECT id,video,data FROM local_swings WHERE owner=? ORDER BY rowid DESC LIMIT "+Math.max(10,maxCount*4);
+        String[] swingArgs=sinceMs>0?new String[]{""+owner,""+sinceMs}:new String[]{""+owner};
+        try(Cursor c=db.rawQuery(swingSql,swingArgs)){
             while(c.moveToNext()){
                 try{
-                    JSONObject entry=new JSONObject(c.getString(0));
-                    JSONObject m=entry.optJSONObject("monitor");
-                    if(m==null||!m.has("speed"))continue;
+                    String id=c.getString(0);
+                    String clipId=c.isNull(1)?null:id;
+                    JSONObject entry=new JSONObject(c.getString(2));
                     String club=entry.optString("club","");
-                    if(clubCode!=null&&!clubCode.isEmpty()&&!"ALL".equals(clubCode)&&!clubCode.equalsIgnoreCase(club))continue;
-                    double speed=m.optDouble("speed",Double.NaN);
-                    double vla=m.optDouble("vla",Double.NaN);
-                    double hla=m.optDouble("hla",Double.NaN);
-                    double spin=m.optDouble("spin",Double.NaN);
-                    double axis=m.optDouble("axis",Double.NaN);
-                    double back=m.optDouble("back",Double.NaN);
-                    double side=m.optDouble("side",Double.NaN);
-                    if(!Double.isFinite(speed)||!Double.isFinite(vla)||!Double.isFinite(hla))continue;
-                    rows.add(CoachPhysics.Shot.fromMonitor(club,entry.optString("hand","RH"),speed,vla,hla,spin,axis,back,side));
+                    if(!clubMatches(clubCode,club))continue;
+                    String hand=entry.optString("hand","RH");
+                    double impact=entry.isNull("impact")?Double.NaN:entry.optDouble("impact",Double.NaN);
+                    JSONObject m=entry.optJSONObject("monitor");
+                    if(m!=null&&m.has("speed")){
+                        double speed=m.optDouble("speed",Double.NaN);
+                        double vla=m.optDouble("vla",Double.NaN);
+                        double hla=m.optDouble("hla",Double.NaN);
+                        double spin=m.optDouble("spin",Double.NaN);
+                        double axis=m.optDouble("axis",Double.NaN);
+                        double back=m.optDouble("back",Double.NaN);
+                        double side=m.optDouble("side",Double.NaN);
+                        rows.add(CoachPhysics.Shot.fromMonitor(club,hand,speed,vla,hla,spin,axis,back,side,clipId,impact));
+                        seen.add(id);
+                    }else if(clipId!=null){
+                        rows.add(new CoachPhysics.Shot(club,hand,Double.NaN,Double.NaN,Double.NaN,
+                            Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,clipId,impact));
+                        seen.add(id);
+                    }
                     if(sinceMs<=0&&rows.size()>=maxCount)break;
                 }catch(Exception ignored){}
             }
         }
+        // 2. Also include training_points (manual shots or readings whose local_swings row is absent)
+        if(sinceMs>0||rows.size()<maxCount){
+            double sinceSec=sinceMs/1000.;
+            String tpSql=sinceMs>0
+                ?"SELECT id,clip,club,data FROM training_points WHERE owner=? AND at>=? ORDER BY rowid ASC"
+                :"SELECT id,clip,club,data FROM training_points WHERE owner=? ORDER BY at DESC,rowid DESC LIMIT "+Math.max(10,maxCount*4);
+            String[] tpArgs=sinceMs>0?new String[]{""+owner,""+sinceSec}:new String[]{""+owner};
+            try(Cursor c=db.rawQuery(tpSql,tpArgs)){
+                while(c.moveToNext()){
+                    try{
+                        String id=c.getString(0);
+                        String clip=c.isNull(1)?null:c.getString(1);
+                        if(seen.contains(id)||(clip!=null&&seen.contains(clip)))continue;
+                        String club=c.getString(2);
+                        if(!clubMatches(clubCode,club))continue;
+                        JSONObject p=new JSONObject(c.getString(3));
+                        String hand=p.optString("hand","RH");
+                        double speedMs=p.isNull("speed")?Double.NaN:p.optDouble("speed",Double.NaN);
+                        double speedMph=Double.isFinite(speedMs)?speedMs/.44704:Double.NaN;
+                        double vla=p.isNull("vla")?Double.NaN:p.optDouble("vla",Double.NaN);
+                        double hla=p.isNull("hla")?Double.NaN:p.optDouble("hla",Double.NaN);
+                        double spin=p.isNull("spin")?Double.NaN:p.optDouble("spin",Double.NaN);
+                        double axis=p.isNull("axis")?Double.NaN:p.optDouble("axis",Double.NaN);
+                        double carry=p.isNull("carry")?Double.NaN:p.optDouble("carry",Double.NaN);
+                        double offline=p.isNull("side")?Double.NaN:p.optDouble("side",Double.NaN);
+                        double back=Double.isFinite(spin)&&Double.isFinite(axis)?spin*Math.cos(Math.toRadians(axis)):Double.NaN;
+                        double side=Double.isFinite(spin)&&Double.isFinite(axis)?spin*Math.sin(Math.toRadians(axis)):Double.NaN;
+                        rows.add(new CoachPhysics.Shot(club,hand,speedMph,vla,hla,spin,back,side,axis,carry,offline,null,Double.NaN));
+                        seen.add(id);
+                        if(sinceMs<=0&&rows.size()>=maxCount)break;
+                    }catch(Exception ignored){}
+                }
+            }
+        }
         if(sinceMs<=0)Collections.reverse(rows);
+        if(sinceMs<=0&&rows.size()>maxCount)return new ArrayList<>(rows.subList(rows.size()-maxCount,rows.size()));
         return rows;
     }
     private synchronized JSONObject localRequest(int owner,String path,JSONObject body)throws Exception{
