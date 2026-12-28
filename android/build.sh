@@ -28,7 +28,7 @@ mkdir -p "$out"/{generated,classes,dex}
 code=$(python3 - "$out" <<'PY'
 import json, os, re, sys, xml.etree.ElementTree as ET
 from pathlib import Path
-google_client_id=os.environ.get('RANGEBOOK_GOOGLE_CLIENT_ID','').strip()
+google_client_id=os.environ.get('RANGEBOOK_GOOGLE_CLIENT_ID','3130718053-cud9jun3msdvaj0fgk8safg4d3dk3841.apps.googleusercontent.com').strip()
 manifest=ET.parse('android/AndroidManifest.xml').getroot()
 code=int(manifest.get('{http://schemas.android.com/apk/res/android}versionCode'))
 name=manifest.get('{http://schemas.android.com/apk/res/android}versionName')

@@ -98,6 +98,8 @@ public final class ReviewTest {
         boolean badId=false;
         try{DriveConfig.downloadUrl("../etc/passwd");}catch(IllegalArgumentException e){badId=true;}
         assert badId;
+        assert DriveConfig.redirectUri("3130718053-abc.apps.googleusercontent.com")
+            .equals("com.googleusercontent.apps.3130718053-abc:/oauth2redirect");
     }
     private static void checkCoachPhysics(){
         // 1. LH baseline slice benchmark (145 mph, 6260 rpm, -30.3° axis, ~195 yd carry)

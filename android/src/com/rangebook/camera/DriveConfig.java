@@ -46,4 +46,17 @@ final class DriveConfig {
             throw new IllegalArgumentException("Invalid Google Drive file ID.");
         return "https://www.googleapis.com/drive/v3/files/"+fileId+"?alt=media";
     }
+
+    static String redirectScheme(String clientId){
+        if(clientId==null||!clientId.endsWith(".apps.googleusercontent.com"))
+            throw new IllegalArgumentException("Invalid Google OAuth Client ID.");
+        String prefix=clientId.substring(0,clientId.length()-".apps.googleusercontent.com".length());
+        if(!prefix.matches("[a-zA-Z0-9_-]+"))
+            throw new IllegalArgumentException("Invalid Google OAuth Client ID.");
+        return "com.googleusercontent.apps."+prefix;
+    }
+
+    static String redirectUri(String clientId){
+        return redirectScheme(clientId)+":/oauth2redirect";
+    }
 }

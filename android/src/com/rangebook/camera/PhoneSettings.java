@@ -208,11 +208,11 @@ final class PhoneSettings {
     private void driveDialog(){
         DriveArchive drive=store.drive;
         LinearLayout v=panel();
-        v.addView(a.text("Back up swing MP4s to a private folder in your Google Drive (drive.file permission only — Rangebook never sees other Drive files). Tokens are encrypted with Android Keystore.",13,MUTED));
-        if(!drive.email().isEmpty()){
-            v.addView(a.text("Signed in as "+drive.email(),14,INK));
+        v.addView(a.text("Back up swing videos to a private folder in your Google Drive. Rangebook only accesses files it creates and never sees other Drive files.",13,MUTED));
+        if(drive.configured()){
+            v.addView(a.text(drive.email().isEmpty()?"Connected to Google Drive":"Signed in as "+drive.email(),15,INK));
         }
-        v.addView(a.text("Google Drive folder name",13,INK));
+        v.addView(a.text("Google Drive folder",13,INK));
         EditText folder=new EditText(a);
         folder.setSingleLine();folder.setHint(DriveConfig.DEFAULT_FOLDER);
         folder.setText(drive.folderName());
@@ -223,52 +223,39 @@ final class PhoneSettings {
         wifi.setText("Upload on Wi-Fi only");
         wifi.setChecked(drive.wifiOnly());
         v.addView(auto);v.addView(wifi);
-        EditText clientId=new EditText(a);
-        if(Defaults.GOOGLE_CLIENT_ID.isEmpty()){
-            v.addView(a.text("Google OAuth Client ID (Desktop/Installed app)",13,INK));
-            clientId.setSingleLine();clientId.setHint("xxxx.apps.googleusercontent.com");
-            clientId.setText(drive.clientId());
-            v.addView(clientId);
-        }else{
-            clientId.setText(drive.clientId());
-        }
-        v.addView(a.text("Or paste a Bearer access token (optional)",13,INK));
-        EditText token=new EditText(a);
-        token.setSingleLine();
-        token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        token.setHint(drive.configured()?"Saved securely (leave blank to keep)":"ya29.…");
-        v.addView(token);
-        AlertDialog dialog=dialog("Google Drive archive",v);
-        dialog.setButton(AlertDialog.BUTTON_NEGATIVE,"Cancel",(DialogInterface.OnClickListener)null);
-        a.add(v,a.button("Sign in with Google",INK,()->{
-            note("Opening Google sign-in in browser…");
-            drive.startSignIn(a,folder.getText().toString(),clientId.getText().toString(),
-                auto.isChecked(),wifi.isChecked(),err->a.runOnUiThread(()->{
-                    if(a.isDestroyed())return;
-                    if(err!=null){note(err);return;}
-                    dialog.dismiss();
-                    note("Google Drive connected.");
-                    a.localStatus();
-                    a.syncCloud(false);
-                }));
-        }),0,48);
-        a.add(v,a.button("Save & test connection",GREEN,()->{
-            try{
-                drive.configure(folder.getText().toString(),clientId.getText().toString(),
-                    token.getText().toString(),auto.isChecked(),wifi.isChecked());
-            }catch(Exception e){note(e.getMessage()!=null?e.getMessage():"Check folder name.");return;}
-            note("Testing Google Drive access…");
-            drive.testConnection(err->a.runOnUiThread(()->{
+        AlertDialog dialog=dialog("Google Drive",v);
+        dialog.setButton(AlertDialog.BUTTON_NEGATIVE,"Close",(DialogInterface.OnClickListener)null);
+        a.add(v,a.button(drive.configured()?"Switch Google account":"Sign in with Google",INK,()->{
+            note("Opening Google sign-in…");
+            drive.startSignIn(a,folder.getText().toString(),auto.isChecked(),wifi.isChecked(),err->a.runOnUiThread(()->{
                 if(a.isDestroyed())return;
-                if(err!=null){note(err);return;}
+                if(err!=null){
+                    new AlertDialog.Builder(a).setTitle("Google Drive").setMessage(err).setPositiveButton("OK",null).show();
+                    return;
+                }
                 dialog.dismiss();
-                note("Google Drive connected ("+drive.folderName()+").");
+                String who=drive.email();
+                note("Google Drive connected"+(who.isEmpty()?"":" ("+who+")"));
                 a.localStatus();
                 a.syncCloud(false);
             }));
-        }),0,48);
+        }),0,52);
         if(drive.configured()){
-            a.add(v,a.button("Disconnect Google Drive",Color.WHITE,()->{
+            a.add(v,a.button("Save & sync now",GREEN,()->{
+                try{drive.saveSettings(folder.getText().toString(),auto.isChecked(),wifi.isChecked());}
+                catch(Exception e){note(e.getMessage()!=null?e.getMessage():"Check folder name.");return;}
+                dialog.dismiss();
+                a.syncCloud(true);
+            }),0,48);
+            a.add(v,a.button("Test connection",Color.WHITE,()->{
+                note("Checking Google Drive…");
+                drive.testConnection(err->a.runOnUiThread(()->{
+                    if(a.isDestroyed())return;
+                    if(err!=null)new AlertDialog.Builder(a).setTitle("Google Drive").setMessage(err).setPositiveButton("OK",null).show();
+                    else note("Google Drive connected ("+drive.folderName()+").");
+                }));
+            }),0,46);
+            a.add(v,a.button("Disconnect Google Drive",PAPER,()->{
                 drive.disconnect();
                 dialog.dismiss();
                 a.localStatus();

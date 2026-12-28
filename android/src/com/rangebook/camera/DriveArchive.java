@@ -22,7 +22,7 @@ import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
 import static com.rangebook.camera.PhoneLibrary.invalid;
 
-/** Zero-dependency Google Drive v3 archive (drive.file scope) with AndroidKeyStore AES-GCM and HTTPS streaming. */
+/** Zero-dependency Google Drive v3 archive (drive.file scope) using Android OAuth PKCE and AndroidKeyStore AES-GCM. */
 final class DriveArchive {
     private static final String ALIAS="rangebook.drive.v1";
     private static final String AUTH_URL="https://accounts.google.com/o/oauth2/v2/auth";
@@ -42,8 +42,8 @@ final class DriveArchive {
     private final Context app;
     private final SharedPreferences vault;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private volatile ServerSocket pending;
     private volatile boolean syncing;
+    private volatile AuthListener pendingListener;
     private JSONObject record=new JSONObject();
 
     DriveArchive(Context context){
@@ -86,10 +86,7 @@ final class DriveArchive {
 
     synchronized String folderName(){return record.optString("folderName",DriveConfig.DEFAULT_FOLDER);}
     synchronized String email(){return record.optString("email","");}
-    synchronized String clientId(){
-        String saved=record.optString("clientId","");
-        return saved.isEmpty()?Defaults.GOOGLE_CLIENT_ID:saved;
-    }
+    synchronized String clientId(){return Defaults.GOOGLE_CLIENT_ID;}
     synchronized boolean autoArchive(){return configured()&&record.optBoolean("autoArchive",true);}
     synchronized boolean wifiOnly(){return record.optBoolean("wifiOnly",true);}
     synchronized boolean hasRefreshToken(){return !record.optString("refreshToken","").isEmpty();}
@@ -97,34 +94,24 @@ final class DriveArchive {
         return !record.optString("accessToken","").isEmpty()||hasRefreshToken();
     }
     boolean isSyncing(){return syncing;}
-    boolean isSigningIn(){return pending!=null;}
 
-    synchronized void configure(String rawFolder,String clientId,String bearerToken,boolean auto,boolean wifi)throws Exception{
+    synchronized void saveSettings(String rawFolder,boolean auto,boolean wifi)throws Exception{
         String folder=DriveConfig.folderName(rawFolder);
         JSONObject next=new JSONObject(record.toString());
         if(!folder.equals(record.optString("folderName",DriveConfig.DEFAULT_FOLDER))){
             next.remove("folderId");
         }
         next.put("folderName",folder).put("autoArchive",auto).put("wifiOnly",wifi);
-        if(clientId!=null&&!clientId.trim().isEmpty())next.put("clientId",clientId.trim());
-        if(bearerToken!=null&&!bearerToken.trim().isEmpty()){
-            next.put("accessToken",bearerToken.trim());
-            next.put("expiresAt",0L);
-        }
         save(next);
     }
 
     synchronized void disconnect(){
-        cancelSignIn();
+        pendingListener=null;
         vault.edit().clear().apply();
         record=new JSONObject();
     }
 
-    void cancelSignIn(){
-        ServerSocket s=pending;
-        pending=null;
-        if(s!=null)try{s.close();}catch(IOException ignored){}
-    }
+    void cancelSignIn(){pendingListener=null;}
 
     private static String randomToken(){
         byte[] bytes=new byte[32];new SecureRandom().nextBytes(bytes);return Base64.encodeToString(bytes,B64);
@@ -160,58 +147,75 @@ final class DriveArchive {
         }
     }
 
-    void startSignIn(Context ui,String rawFolder,String rawClientId,boolean auto,boolean wifi,AuthListener listener){
-        String folder,cid=rawClientId==null?"":rawClientId.trim();
-        if(cid.isEmpty())cid=clientId();
-        try{folder=DriveConfig.folderName(rawFolder);}
-        catch(IllegalArgumentException e){listener.onAuthDone(e.getMessage());return;}
-        if(cid.isEmpty()){
-            listener.onAuthDone("Enter a Google OAuth Desktop/Installed Client ID to sign in with Google.");
-            return;
+    void startSignIn(Context ui,String rawFolder,boolean auto,boolean wifi,AuthListener listener){
+        String cid=clientId();
+        if(cid.isEmpty()){listener.onAuthDone("Google Drive OAuth is not configured in this build.");return;}
+        String folder,redirect;
+        try{
+            folder=DriveConfig.folderName(rawFolder);
+            redirect=DriveConfig.redirectUri(cid);
+        }catch(IllegalArgumentException e){listener.onAuthDone(e.getMessage());return;}
+
+        try{
+            String verifier=randomToken(),state=randomToken();
+            String challenge=Base64.encodeToString(MessageDigest.getInstance("SHA-256")
+                .digest(verifier.getBytes(StandardCharsets.US_ASCII)),B64);
+            synchronized(this){
+                JSONObject next=new JSONObject(record.toString());
+                next.put("pendingVerifier",verifier)
+                    .put("pendingState",state)
+                    .put("pendingFolder",folder)
+                    .put("pendingAuto",auto)
+                    .put("pendingWifi",wifi);
+                save(next);
+            }
+            pendingListener=listener;
+            String url=AUTH_URL+"?"+form(
+                "client_id",cid,"redirect_uri",redirect,"response_type","code",
+                "scope",DriveConfig.SCOPE,"access_type","offline","prompt","consent",
+                "code_challenge",challenge,"code_challenge_method","S256","state",state);
+            Intent intent=new Intent(Intent.ACTION_VIEW,Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ui.startActivity(intent);
+        }catch(Exception e){
+            pendingListener=null;
+            listener.onAuthDone("Could not open browser for Google sign-in.");
         }
-        final String effectiveCid=cid;
-        cancelSignIn();
+    }
+
+    /** Handles the com.googleusercontent.apps.<id>:/oauth2redirect callback delivered to MainActivity. */
+    boolean handleRedirect(Uri uri,AuthListener fallbackListener){
+        if(uri==null||uri.getScheme()==null)return false;
+        String cid=clientId();
+        if(cid.isEmpty())return false;
+        String expectedScheme;
+        try{expectedScheme=DriveConfig.redirectScheme(cid);}
+        catch(IllegalArgumentException e){return false;}
+        if(!expectedScheme.equals(uri.getScheme())||!"/oauth2redirect".equals(uri.getPath()))return false;
+
+        AuthListener listener=pendingListener!=null?pendingListener:fallbackListener;
+        pendingListener=null;
+        String code=uri.getQueryParameter("code");
+        String returnedState=uri.getQueryParameter("state");
+        String authError=uri.getQueryParameter("error");
+
         worker.execute(()->{
-            ServerSocket server=null;
             try{
-                server=new ServerSocket(0,1,InetAddress.getLoopbackAddress());
-                server.setSoTimeout(180000);
-                pending=server;
-                int port=server.getLocalPort();
-                String redirect="http://127.0.0.1:"+port+"/callback";
-                String verifier=randomToken(),state=randomToken();
-                String challenge=Base64.encodeToString(MessageDigest.getInstance("SHA-256")
-                    .digest(verifier.getBytes(StandardCharsets.US_ASCII)),B64);
-                String url=AUTH_URL+"?"+form(
-                    "client_id",effectiveCid,"redirect_uri",redirect,"response_type","code",
-                    "scope",DriveConfig.SCOPE,"access_type","offline","prompt","consent",
-                    "code_challenge",challenge,"code_challenge_method","S256","state",state);
-                Intent intent=new Intent(Intent.ACTION_VIEW,Uri.parse(url));
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ui.startActivity(intent);
-
-                String code=null,returnedState=null,authError=null;
-                try(Socket sock=server.accept()){
-                    sock.setSoTimeout(10000);
-                    BufferedReader r=new BufferedReader(new InputStreamReader(sock.getInputStream(),StandardCharsets.US_ASCII));
-                    String line=r.readLine();
-                    if(line!=null&&line.startsWith("GET ")){
-                        String target=line.split(" ")[1];
-                        Uri parsed=Uri.parse("http://127.0.0.1"+target);
-                        code=parsed.getQueryParameter("code");
-                        returnedState=parsed.getQueryParameter("state");
-                        authError=parsed.getQueryParameter("error");
-                    }
-                    String html="<html><body style='font-family:sans-serif;padding:24px'><h3>Rangebook</h3><p>"+
-                        (code!=null?"Google Drive connected. Return to Rangebook.":"Sign-in cancelled. Return to Rangebook.")+"</p></body></html>";
-                    OutputStream out=sock.getOutputStream();
-                    out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n"+html).getBytes(StandardCharsets.UTF_8));
-                    out.flush();
-                }
                 if(authError!=null)throw invalid("Google sign-in declined ("+authError+").");
-                if(code==null||!state.equals(returnedState))throw invalid("Sign-in state mismatch. Try again.");
-
-                String body=form("grant_type","authorization_code","code",code,"client_id",effectiveCid,
+                String verifier,expectedState,folder;
+                boolean auto,wifi;
+                synchronized(this){
+                    verifier=record.optString("pendingVerifier","");
+                    expectedState=record.optString("pendingState","");
+                    folder=record.optString("pendingFolder",DriveConfig.DEFAULT_FOLDER);
+                    auto=record.optBoolean("pendingAuto",true);
+                    wifi=record.optBoolean("pendingWifi",true);
+                }
+                if(code==null||verifier.isEmpty()||expectedState.isEmpty()||!expectedState.equals(returnedState)){
+                    throw invalid("Sign-in session expired. Tap Sign in with Google again.");
+                }
+                String redirect=DriveConfig.redirectUri(cid);
+                String body=form("grant_type","authorization_code","code",code,"client_id",cid,
                     "redirect_uri",redirect,"code_verifier",verifier);
                 HttpsURLConnection c=open(TOKEN_URL,"POST",null,20000);
                 JSONObject tok;
@@ -223,7 +227,10 @@ final class DriveArchive {
                     try(OutputStream out=c.getOutputStream()){out.write(bytes);}
                     int status=c.getResponseCode();
                     String resp=readBody(status/100==2?c.getInputStream():c.getErrorStream(),65536);
-                    if(status/100!=2)throw invalid("Google token exchange failed (HTTP "+status+").");
+                    if(status/100!=2){
+                        String detail=extractOAuthError(resp);
+                        throw invalid("Google sign-in failed (HTTP "+status+")"+(detail.isEmpty()?"":": "+detail));
+                    }
                     tok=new JSONObject(resp);
                 }finally{c.disconnect();}
 
@@ -234,22 +241,29 @@ final class DriveArchive {
                 synchronized(this){
                     JSONObject next=new JSONObject(record.toString());
                     if(!folder.equals(record.optString("folderName",DriveConfig.DEFAULT_FOLDER)))next.remove("folderId");
-                    next.put("folderName",folder).put("clientId",effectiveCid)
-                        .put("autoArchive",auto).put("wifiOnly",wifi)
+                    next.remove("pendingVerifier");next.remove("pendingState");
+                    next.remove("pendingFolder");next.remove("pendingAuto");next.remove("pendingWifi");
+                    next.put("folderName",folder).put("autoArchive",auto).put("wifiOnly",wifi)
                         .put("accessToken",access).put("expiresAt",expiresAt);
                     if(!accountEmail.isEmpty())next.put("email",accountEmail);
                     if(!tok.optString("refresh_token","").isEmpty())next.put("refreshToken",tok.getString("refresh_token"));
                     save(next);
                 }
-                listener.onAuthDone(null);
+                if(listener!=null)listener.onAuthDone(null);
             }catch(Exception e){
-                String msg=e instanceof PhoneLibrary.RejectedMessage?e.getMessage():"Google sign-in timed out or failed.";
-                listener.onAuthDone(msg);
-            }finally{
-                if(pending==server)pending=null;
-                if(server!=null)try{server.close();}catch(IOException ignored){}
+                String msg=e instanceof PhoneLibrary.RejectedMessage?e.getMessage():"Google sign-in failed. Check internet connection.";
+                if(listener!=null)listener.onAuthDone(msg);
             }
         });
+        return true;
+    }
+
+    private static String extractOAuthError(String raw){
+        try{
+            JSONObject o=new JSONObject(raw);
+            String desc=o.optString("error_description","");
+            return !desc.isEmpty()?desc:o.optString("error","");
+        }catch(Exception ignored){return "";}
     }
 
     private String fetchEmail(String token){
@@ -267,12 +281,11 @@ final class DriveArchive {
     }
 
     private String ensureToken()throws Exception{
-        String token,refresh,cid;
+        String token,refresh,cid=clientId();
         long expiresAt;
         synchronized(this){
             token=record.optString("accessToken","");
             refresh=record.optString("refreshToken","");
-            cid=clientId();
             expiresAt=record.optLong("expiresAt",0L);
         }
         if(!token.isEmpty()&&(refresh.isEmpty()||expiresAt==0L||expiresAt>System.currentTimeMillis()+60_000L)){
@@ -313,7 +326,6 @@ final class DriveArchive {
         }
         if(!existing.isEmpty())return existing;
 
-        // 1. Look for existing Rangebook folder created by this app
         HttpsURLConnection search=open(DriveConfig.findFolderUrl(name),"GET",token,15000);
         try{
             int status=search.getResponseCode();
@@ -329,7 +341,6 @@ final class DriveArchive {
             }
         }finally{search.disconnect();}
 
-        // 2. Create folder in Drive root
         JSONObject meta=new JSONObject().put("name",name).put("mimeType",DriveConfig.FOLDER_MIME);
         byte[] bytes=meta.toString().getBytes(StandardCharsets.UTF_8);
         HttpsURLConnection create=open(DriveConfig.FILES_URL,"POST",token,15000);
@@ -365,7 +376,7 @@ final class DriveArchive {
     void testConnection(AuthListener listener){
         worker.execute(()->{
             try{
-                if(!configured())throw invalid("Sign in with Google or paste a Bearer token first.");
+                if(!configured())throw invalid("Sign in with Google first.");
                 String token=ensureToken();
                 HttpsURLConnection c=open(DriveConfig.ABOUT_URL,"GET",token,15000);
                 try{
@@ -380,8 +391,8 @@ final class DriveArchive {
                         listener.onAuthDone(null);
                         return;
                     }
-                    if(status==401)throw invalid("Google Drive token expired or invalid (HTTP 401).");
-                    if(status==403)throw invalid("Google Drive access denied (HTTP 403). Enable Google Drive API in your Google Cloud project.");
+                    if(status==401)throw invalid("Google Drive sign-in expired (HTTP 401). Sign in again.");
+                    if(status==403)throw invalid("Google Drive access denied (HTTP 403). Make sure Google Drive API is enabled.");
                     throw invalid("Google Drive returned HTTP "+status+".");
                 }finally{c.disconnect();}
             }catch(Exception e){

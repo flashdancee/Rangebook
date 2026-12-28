@@ -320,6 +320,26 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         voice();
         restore();
         if(golfers.isEmpty())phoneSettings.welcome();
+        handleOAuthIntent(getIntent());
+    }
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleOAuthIntent(intent);
+    }
+    private void handleOAuthIntent(Intent intent){
+        if(intent==null||intent.getData()==null)return;
+        phone.drive.handleRedirect(intent.getData(),err->main.post(()->{
+            if(isDestroyed())return;
+            if(err!=null){
+                new AlertDialog.Builder(this).setTitle("Google Drive").setMessage(err).setPositiveButton("OK",null).show();
+                return;
+            }
+            String who=phone.drive.email();
+            Toast.makeText(this,"Google Drive connected"+(who.isEmpty()?"":" ("+who+")"),Toast.LENGTH_LONG).show();
+            localStatus();
+            syncCloud(false);
+        }));
     }
     private void goBack(){if(!hub.back())finish();}
     @Override public void onBackPressed(){goBack();}
