@@ -24,9 +24,10 @@ final class GeminiAccount {
     private static final String GENERATE_PREFIX="https://generativelanguage.googleapis.com/v1beta/models/";
     private static final String ALIAS="rangebook.gemini.v1";
     private static final int B64=Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING;
-    static final String DEFAULT_MODEL="gemini-helium";
-    static final String[] DEFAULT_MODELS={"gemini-helium","gemini-4-hydrogen","gemini-3.8-flash","gemini-3.5-flash-lite","gemini-4-neon","gemini-4-carbon"};
-    private static final String[] FALLBACK_CHAIN={"gemini-helium","gemini-4-hydrogen","gemini-3.8-flash","gemini-3.5-flash-lite"};
+    static final String DEFAULT_MODEL="gemini-4-hydrogen";
+    static final String[] DEFAULT_MODELS={"gemini-4-hydrogen","gemini-3.8-flash","gemini-3.6-flash","gemini-3.5-flash-lite","gemini-helium","gemini-4-neon","gemini-4-carbon"};
+    private static final String[] FALLBACK_CHAIN={"gemini-4-hydrogen","gemini-3.8-flash","gemini-3.6-flash","gemini-3.5-flash-lite"};
+    private static final String INTERACTIONS_REVISION="2026-05-20";
 
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final SharedPreferences vault;
@@ -116,7 +117,7 @@ final class GeminiAccount {
         return c;
     }
 
-    /** Validates the API key via models.list, updates available models, and runs a quick inference check. */
+    /** Validates the API key via models.list, updates available models, and tests the selected model without silently changing it. */
     String testConnection()throws Exception{
         String apiKey,chosen;
         synchronized(this){
@@ -134,27 +135,17 @@ final class GeminiAccount {
             save(next);
         }
 
-        // 2. Quick end-to-end inference check (40s timeout, minimal thinking so it returns fast)
+        // 2. End-to-end inference check on the selected model:
+        // Use thinking_level="low" (supported on ALL Gemini 4 & 3.8/3.6/3.5 models; "minimal" is rejected by Gemini 4 & 3.8)
+        // and max_output_tokens=1024 so thinking tokens never exhaust the output budget.
         try{
-            inferSingleModel(apiKey,resolved,"Reply with OK.","Ping",null,128,40000,"minimal");
+            inferSingleModel(apiKey,resolved,"Reply with OK.","Ping",null,1024,40000,"low");
             lastUsedModel=resolved;
             return resolved;
         }catch(Exception e){
-            String msg=e.getMessage()==null?"":e.getMessage();
+            String msg=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();
             if(msg.contains("HTTP 503")||e instanceof java.net.SocketTimeoutException){
-                // API key already passed models.list; try fast free-tier fallback models
-                for(String alt:FALLBACK_CHAIN){
-                    if(alt.equals(resolved))continue;
-                    if(!discovered.isEmpty()&&!discovered.contains(alt))continue;
-                    try{
-                        inferSingleModel(apiKey,alt,"Reply with OK.","Ping",null,128,35000,"minimal");
-                        synchronized(this){
-                            save(new JSONObject(record.toString()).put("model",alt));
-                        }
-                        lastUsedModel=alt;
-                        return alt+" (auto-selected; "+resolved+" was busy)";
-                    }catch(Exception ignored){}
-                }
+                throw invalid(resolved+" is temporarily busy ("+msg+"). Try gemini-4-hydrogen, gemini-3.8-flash, or gemini-3.6-flash.");
             }
             throw e;
         }
@@ -275,8 +266,8 @@ final class GeminiAccount {
         InteractionsFallback(boolean retryWithoutThinking){this.retryWithoutThinking=retryWithoutThinking;}
     }
 
-    private String callInteractions(String apiKey,String activeModel,String systemInstruction,String textInput,
-                                    List<String> base64Jpegs,int maxTokens,int readTimeoutMs,String thinkingLevel)throws Exception{
+    static JSONObject buildInteractionsBody(String activeModel,String systemInstruction,String textInput,
+                                            List<String> base64Jpegs,int maxTokens,String thinkingLevel)throws JSONException{
         JSONArray input=new JSONArray();
         if(textInput!=null&&!textInput.isEmpty()){
             input.put(new JSONObject().put("type","text").put("text",textInput));
@@ -286,7 +277,7 @@ final class GeminiAccount {
                 input.put(new JSONObject().put("type","image").put("mime_type","image/jpeg").put("data",b64));
             }
         }
-        JSONObject genCfg=new JSONObject().put("max_output_tokens",maxTokens);
+        JSONObject genCfg=new JSONObject().put("max_output_tokens",Math.max(maxTokens,1024));
         if(thinkingLevel!=null&&!thinkingLevel.isEmpty())genCfg.put("thinking_level",thinkingLevel);
         JSONObject body=new JSONObject()
             .put("model",activeModel)
@@ -296,8 +287,15 @@ final class GeminiAccount {
         if(systemInstruction!=null&&!systemInstruction.isEmpty()){
             body.put("system_instruction",systemInstruction);
         }
+        return body;
+    }
+
+    private String callInteractions(String apiKey,String activeModel,String systemInstruction,String textInput,
+                                    List<String> base64Jpegs,int maxTokens,int readTimeoutMs,String thinkingLevel)throws Exception{
+        JSONObject body=buildInteractionsBody(activeModel,systemInstruction,textInput,base64Jpegs,maxTokens,thinkingLevel);
 
         HttpsURLConnection c=open(INTERACTIONS_URL,"POST",apiKey,readTimeoutMs);
+        c.setRequestProperty("Api-Revision",INTERACTIONS_REVISION);
         try{
             byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);
             c.setDoOutput(true);
@@ -321,8 +319,8 @@ final class GeminiAccount {
         }finally{c.disconnect();}
     }
 
-    private String callGenerateContent(String apiKey,String activeModel,String systemInstruction,String textInput,
-                                       List<String> base64Jpegs,int maxTokens,int readTimeoutMs,String thinkingLevel)throws Exception{
+    static JSONObject buildGenerateContentBody(String systemInstruction,String textInput,
+                                               List<String> base64Jpegs,int maxTokens,String thinkingLevel)throws JSONException{
         JSONArray parts=new JSONArray();
         if(textInput!=null&&!textInput.isEmpty()){
             parts.put(new JSONObject().put("text",textInput));
@@ -333,7 +331,7 @@ final class GeminiAccount {
                     .put("mime_type","image/jpeg").put("data",b64)));
             }
         }
-        JSONObject genCfg=new JSONObject().put("maxOutputTokens",maxTokens);
+        JSONObject genCfg=new JSONObject().put("maxOutputTokens",Math.max(maxTokens,1024));
         if(thinkingLevel!=null&&!thinkingLevel.isEmpty()){
             genCfg.put("thinkingConfig",new JSONObject().put("thinkingLevel",thinkingLevel.toUpperCase(Locale.ROOT)));
         }
@@ -344,6 +342,12 @@ final class GeminiAccount {
             body.put("system_instruction",new JSONObject().put("parts",
                 new JSONArray().put(new JSONObject().put("text",systemInstruction))));
         }
+        return body;
+    }
+
+    private String callGenerateContent(String apiKey,String activeModel,String systemInstruction,String textInput,
+                                       List<String> base64Jpegs,int maxTokens,int readTimeoutMs,String thinkingLevel)throws Exception{
+        JSONObject body=buildGenerateContentBody(systemInstruction,textInput,base64Jpegs,maxTokens,thinkingLevel);
 
         HttpsURLConnection c=open(GENERATE_PREFIX+activeModel+":generateContent","POST",apiKey,readTimeoutMs);
         try{

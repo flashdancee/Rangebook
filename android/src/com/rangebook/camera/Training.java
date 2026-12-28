@@ -405,9 +405,9 @@ final class Training {
             String required=str(step,"club");
             hero.addView(a.text((fixed?"Required":"Suggested")+"   ·   "+club(required)+
                 (length.isEmpty()||length.equals("Full")?"":"   ·   "+length),15,GREEN));
-            if(fixed&&a.squareConnected()&&!required.equals(Square.CLUBS[a.club()]))
+            if(fixed&&a.lmConnected()&&!required.equals(Square.CLUBS[a.club()]))
                 hero.addView(a.text(Arrays.asList(Square.CLUBS).contains(required)?
-                    "Change your club in hand to count Square shots.":"Square has no matching club here. Disconnect to enter shots by hand.",14,0xffffd1ac));
+                    "Change your club in hand to count launch monitor shots.":"Launch monitor has no matching club here. Disconnect to enter shots by hand.",14,0xffffd1ac));
             hero.addView(a.text(str(step,"tip"),14,INK));
         }
         if(s.optInt("count")>0)hero.addView(a.text(str(s,"summary"),15,GREEN));
@@ -422,10 +422,10 @@ final class Training {
         a.add(controls,manual,1,48);
         a.add(controls,a.button("End session",SURFACE2,()->forms.end(s)),1,48);
         feed.addView(controls);
-        feed.addView(a.text(monitorOnly?"Nine Windows needs full monitor launch and spin axis readings.":a.squareConnected()?
-            "Square advances this session when a matching shot is saved on this phone.":
+        feed.addView(a.text(monitorOnly?"Nine Windows needs full monitor launch and spin axis readings.":a.lmConnected()?
+            "Launch monitor advances this session when a matching shot is saved on this phone.":
             "Monitor readings count automatically. Use Add shot only without a monitor.",13,MUTED));
-        action(feed,a.recording()?"Back to Practice":"Set up camera & Square",SURFACE2,hub::practice);
+        action(feed,a.recording()?"Back to Practice":"Set up camera & LM",SURFACE2,hub::practice);
         JSONArray points=array(s,"points");
         if(points.length()>0){
             LinearLayout previous=card(feed,SAGE);

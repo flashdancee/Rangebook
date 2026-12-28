@@ -9,9 +9,9 @@ import org.json.JSONObject;
 import java.nio.*;
 import java.util.*;
 
-/** Square Home. Keep protocol, units and timing aligned with web/square.js. */
+/** Square Home Edition & Omni BLE driver. */
 @SuppressLint("MissingPermission")
-final class Square extends BluetoothGattCallback {
+final class Square extends BluetoothGattCallback implements LaunchMonitor {
     private static UUID id(String code){return UUID.fromString("8660"+code+"-6b7e-439a-bdd1-489a3213e9bb");}
     private static final UUID SERVICE=id("1001"), COMMAND=id("2101"), DATA=id("2102");
     private static final UUID CCC=UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
@@ -66,15 +66,7 @@ final class Square extends BluetoothGattCallback {
         return level;
     }
 
-    interface Events {
-        void bluetooth(String state,boolean connected);
-        void shot(JSONObject data,int club,boolean left);
-        void battery(int percent);
-        void paired(String address,String name);
-        int club();
-        boolean left();
-    }
-    private final Events events;
+    private final LaunchMonitor.Events events;
     private final Activity activity;
     private final Handler main=new Handler(Looper.getMainLooper());
     private BluetoothLeScanner scanner;
@@ -91,9 +83,11 @@ final class Square extends BluetoothGattCallback {
     private int pendingClub=-1;
     private boolean pendingLeft,pendingClubQuery;
     private final Runnable emitPending=this::flushPendingShot;
-    private final Runnable timeout=()->stop("Square timed out. Close other Square apps and retry.");
+    private final Runnable timeout=()->stop("Launch monitor timed out. Close other LM apps and retry.");
 
-    Square(Activity activity,Events events){this.activity=activity;this.events=events;}
+    Square(Activity activity,LaunchMonitor.Events events){this.activity=activity;this.events=events;}
+    @Override public String driverId(){return DRIVER_SQUARE;}
+    @Override public void start(String savedAddress){scan(savedAddress);}
     void scan(){scan(null);}
     void scan(String savedAddress){
         try{
@@ -102,7 +96,7 @@ final class Square extends BluetoothGattCallback {
                 stop("Turn Bluetooth on, then try again.");return;
             }
             if(savedAddress!=null&&!savedAddress.isEmpty()&&BluetoothAdapter.checkBluetoothAddress(savedAddress)){
-                events.bluetooth("Reconnecting to Square…",true);
+                events.bluetooth("Reconnecting to LM…",true);
                 main.postDelayed(timeout,14000);
                 try{
                     BluetoothDevice d=adapter.getRemoteDevice(savedAddress);
@@ -112,7 +106,7 @@ final class Square extends BluetoothGattCallback {
                     main.removeCallbacks(timeout);
                 }
             }
-            events.bluetooth("Searching for Square…",true);
+            events.bluetooth("Searching for LM…",true);
             if((scanner=adapter.getBluetoothLeScanner())==null){
                 stop("Turn Bluetooth on, then try again.");return;
             }
@@ -139,50 +133,50 @@ final class Square extends BluetoothGattCallback {
         try{
             scanner.stopScan(results);
             scanner=null;
-            if(devices.isEmpty()){stop("No Square found. Check power and disconnect other apps.");return;}
+            if(devices.isEmpty()){stop("No launch monitor found. Check power and disconnect other apps.");return;}
             String[] names=new String[devices.size()];
             for(int i=0;i<names.length;i++){
                 BluetoothDevice d=devices.get(i);
-                names[i]=(d.getName()==null?"Square":d.getName())+"   ·   "+d.getAddress().substring(12);
+                names[i]=(d.getName()==null?"Launch monitor":d.getName())+"   ·   "+d.getAddress().substring(12);
             }
-            picker=new AlertDialog.Builder(activity).setTitle("Connect to Square").setItems(names,(dialog,index)->{
+            picker=new AlertDialog.Builder(activity).setTitle("Connect Launch Monitor").setItems(names,(dialog,index)->{
                 events.bluetooth("Connecting…",true);
                 main.postDelayed(timeout,18000);
                 try{gatt=devices.get(index).connectGatt(activity,false,this,BluetoothDevice.TRANSPORT_LE);}
                 catch(RuntimeException e){stop("Connection failed. Try again.");}
-            }).setOnCancelListener(d->stop("Square disconnected")).show();
+            }).setOnCancelListener(d->stop("LM disconnected")).show();
         }catch(RuntimeException e){stop("Unable to scan. Check Bluetooth permissions.");}
     }
     private void dispatch(Runnable r){
         main.post(()->{
             if(closed)return;
-            try{r.run();}catch(RuntimeException e){stop("Square connection failed. Reconnect to try again.");}
+            try{r.run();}catch(RuntimeException e){stop("LM connection failed. Reconnect to try again.");}
         });
     }
     public void onConnectionStateChange(BluetoothGatt g,int status,int state){
         dispatch(()->{
-            if(status!=0||state!=BluetoothProfile.STATE_CONNECTED||!g.discoverServices())stop("Square disconnected");
+            if(status!=0||state!=BluetoothProfile.STATE_CONNECTED||!g.discoverServices())stop("LM disconnected");
         });
     }
     public void onServicesDiscovered(BluetoothGatt g,int status){
         dispatch(()->{
             BluetoothGattService service=g.getService(SERVICE);
-            if(status!=0||service==null){stop("Square service unavailable");return;}
+            if(status!=0||service==null){stop("Launch monitor service unavailable");return;}
             command=service.getCharacteristic(COMMAND);
             BluetoothGattCharacteristic data=service.getCharacteristic(DATA);
             if(command==null||data==null||!g.setCharacteristicNotification(data,true)){
-                stop("Square notifications unavailable");return;
+                stop("Launch monitor notifications unavailable");return;
             }
             BluetoothGattDescriptor descriptor=data.getDescriptor(CCC);
             descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-            if(!g.writeDescriptor(descriptor)){stop("Square setup failed");return;}
+            if(!g.writeDescriptor(descriptor)){stop("Launch monitor setup failed");return;}
             BluetoothDevice dev=g.getDevice();
-            if(dev!=null&&dev.getAddress()!=null)events.paired(dev.getAddress(),dev.getName()==null?"Square":dev.getName());
+            if(dev!=null&&dev.getAddress()!=null)events.paired(DRIVER_SQUARE,dev.getAddress(),dev.getName()==null?"Square":dev.getName());
         });
     }
     public void onDescriptorWrite(BluetoothGatt g,BluetoothGattDescriptor d,int status){
         dispatch(()->{
-            if(status!=0){stop("Square setup failed");return;}
+            if(status!=0){stop("Launch monitor setup failed");return;}
             beat(()->main.postDelayed(this::drive,2000));
         });
     }
@@ -190,7 +184,7 @@ final class Square extends BluetoothGattCallback {
         dispatch(()->{
             main.removeCallbacks(timeout);
             if(next==null)return; // fire-and-forget (e.g. 0x87 club metrics query)
-            if(status!=0){stop("Square write failed");return;}
+            if(status!=0){stop("LM write failed");return;}
             Runnable done=next;
             next=null;
             done.run();
@@ -212,7 +206,7 @@ final class Square extends BluetoothGattCallback {
         if(batt>=0){events.battery(batt);return;}
         if(applied<0)return;
         if(data.length>=5 && data[0]==0x11 && data[1]==1){
-            if(rearm==0)events.bluetooth((data[3]==1||data[3]==2)&&data[4]==1?"Square ready":"Waiting for ball",true);
+            if(rearm==0)events.bluetooth((data[3]==1||data[3]==2)&&data[4]==1?"LM ready":"Waiting for ball",true);
             return;
         }
         if(data.length>=19 && data[0]==0x11 && data[1]==0x07){
@@ -236,7 +230,7 @@ final class Square extends BluetoothGattCallback {
         last=reading.toString();
         lastAt=now;
         rearm=now+3000;
-        events.bluetooth("Square rearming…",true);
+        events.bluetooth("LM rearming…",true);
         pendingShot=reading;
         pendingClub=applied;
         pendingLeft=left;
@@ -276,7 +270,7 @@ final class Square extends BluetoothGattCallback {
         command.setWriteType((command.getProperties()&BluetoothGattCharacteristic.PROPERTY_WRITE)!=0?
             BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT:BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
         command.setValue(packet);
-        if(!gatt.writeCharacteristic(command))stop("Square command failed");
+        if(!gatt.writeCharacteristic(command))stop("LM command failed");
     }
     private void beat(Runnable done){
         nextHeartbeat=SystemClock.elapsedRealtime()+5000;
@@ -307,7 +301,7 @@ final class Square extends BluetoothGattCallback {
             write(0x81,this::drive,1,0x11,0,0,0,0);
         }else main.postDelayed(this::drive,180);
     });}
-    void stop(String text){
+    @Override public void stop(String text){
         if(closed)return;
         flushPendingShot();
         closed=true;

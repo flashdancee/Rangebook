@@ -83,36 +83,55 @@ final class PhoneSettings {
     }
     void connectivityDialog(){
         LinearLayout v=panel();
-        boolean sqOn=a.squareConnected();
-        String savedName=a.savedSquareName();
-        String savedAddr=a.savedSquareAddress();
-        String sqDesc=sqOn
-            ?"● Connected  ·  "+a.squareStatusText()+"\nStays connected across golfer switches (LH/RH updates automatically) and short app switches."
-            :!savedAddr.isEmpty()
-                ?"Last paired: "+(savedName.isEmpty()?"Square monitor":savedName)+"\nTap Reconnect for 1-tap direct pairing without scanning."
-                :"Connect your Square Home / Omni launch monitor over Bluetooth to auto-record ball & club-sticker stats and trigger slow-mo clips.";
-        section(v,"Square launch monitor",sqDesc);
+        boolean lmOn=a.lmConnected();
+        String drv=a.lmDriver();
+        String savedName=a.savedLmName();
+        String savedAddr=a.savedLmAddress();
+        int drvIdx=0;
+        for(int i=0;i<LaunchMonitor.DRIVER_IDS.length;i++)if(LaunchMonitor.DRIVER_IDS[i].equals(drv))drvIdx=i;
+        String driverHint=LaunchMonitor.DRIVER_GARMIN_R10.equals(drv)
+            ?"Direct BLE for Garmin Approach R10. Pair R10 in Android Bluetooth settings first; reports ball + club data."
+            :LaunchMonitor.DRIVER_OPEN_CONNECT.equals(drv)
+                ?"Listens on Wi-Fi TCP "+OpenConnectMonitor.localIpAddress()+":"+OpenConnectMonitor.PORT+" for GSPro Open Connect v1 JSON (Rapsodo MLM2PRO, FlightScope Mevo+, SkyTrak, Bushnell LP / GC3, Uneekor, SC4)."
+                :"Direct BLE for Square Home Edition & Omni (ball + club-sticker delivery + battery).";
+        String lmDesc=lmOn
+            ?"● Connected ("+LaunchMonitor.label(drv)+")  ·  "+a.lmStatusText()+"\nStays connected across golfer switches and short app switches."
+            :!savedAddr.isEmpty()&&LaunchMonitor.needsBluetooth(drv)
+                ?"Last paired: "+(savedName.isEmpty()?LaunchMonitor.label(drv):savedName)+"\n"+driverHint
+                :driverHint;
+        section(v,"Launch monitor",lmDesc);
         AlertDialog d=dialog("Connectivity",v);
-        String primaryLabel=sqOn?"Disconnect Square"
-            :(!savedAddr.isEmpty()?"Reconnect "+(savedName.isEmpty()?"Square":savedName):"Connect Square launch monitor");
-        a.add(v,a.button(primaryLabel,sqOn?SURFACE2:GREEN,()->{
+        if(!lmOn){
+            Button drvBtn=a.button("LM type  ·  "+LaunchMonitor.DRIVER_LABELS[drvIdx]+"  ▾",SURFACE2,()->{});
+            int curIdx=drvIdx;
+            drvBtn.setOnClickListener(view->a.choose("Select launch monitor",LaunchMonitor.DRIVER_LABELS,curIdx,i->{
+                a.setLmDriver(LaunchMonitor.DRIVER_IDS[i]);
+                d.dismiss();
+                connectivityDialog();
+            }));
+            a.add(v,drvBtn,0,48);
+        }
+        String primaryLabel=lmOn?"Disconnect Launch Monitor"
+            :LaunchMonitor.DRIVER_OPEN_CONNECT.equals(drv)?"Start Open Connect listener (:"+OpenConnectMonitor.PORT+")"
+            :(!savedAddr.isEmpty()?"Reconnect "+(savedName.isEmpty()?LaunchMonitor.label(drv):savedName):"Connect Launch Monitor");
+        a.add(v,a.button(primaryLabel,lmOn?SURFACE2:GREEN,()->{
             d.dismiss();
-            a.toggleSquare();
+            a.toggleLm();
         }),0,50);
-        if(!sqOn&&!savedAddr.isEmpty()){
+        if(!lmOn&&!savedAddr.isEmpty()&&LaunchMonitor.needsBluetooth(drv)){
             a.add(v,a.button("Scan for a different monitor",SURFACE2,()->{
                 d.dismiss();
-                a.scanNewSquare();
+                a.scanNewLm();
             }),0,46);
         }
-        section(v,"Capture preferences","Square saves 3 seconds each side by default. Manual saves use 10 seconds.");
+        section(v,"Capture preferences","Launch monitor triggers save 3 seconds each side by default. Manual saves use 10 seconds.");
         CheckBox longer=new CheckBox(a),voice=new CheckBox(a);
-        longer.setText("Long Square clips · 10 s each side");
+        longer.setText("Long LM clips · 10 s each side");
         longer.setTextColor(INK);
         longer.setChecked(!prefs.getBoolean("shortSquare",true));
         longer.setEnabled(!a.recording());
         longer.setOnCheckedChangeListener((b,on)->prefs.edit().putBoolean("shortSquare",!on).apply());
-        voice.setText("Speak Square shots · offline English");
+        voice.setText("Speak LM shots · offline English");
         voice.setTextColor(INK);
         voice.setChecked(prefs.getBoolean("speak",false));
         voice.setOnCheckedChangeListener((b,on)->{prefs.edit().putBoolean("speak",on).apply();a.voice();});
@@ -195,9 +214,9 @@ final class PhoneSettings {
         LinearLayout v=panel();
         AlertDialog d=dialog("Settings",v);
 
-        boolean sqOn=a.squareConnected();
-        String sqSub=sqOn?"● Square · "+a.squareStatusText():"Square not connected · Tap to connect";
-        a.add(v,hubRow("Connectivity",sqSub,sqOn,()->{d.dismiss();connectivityDialog();}),0,-2);
+        boolean lmOn=a.lmConnected();
+        String lmSub=lmOn?"● LM · "+a.lmStatusText():"Launch monitor off · "+LaunchMonitor.label(a.lmDriver());
+        a.add(v,hubRow("Connectivity",lmSub,lmOn,()->{d.dismiss();connectivityDialog();}),0,-2);
 
         String golferSub="Manage name & hand (LH / RH)";
         try{

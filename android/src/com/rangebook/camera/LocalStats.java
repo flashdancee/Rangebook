@@ -176,7 +176,7 @@ final class LocalStats {
     }
     static String advice(JSONArray points){
         List<Group> groups=groups(points,"");
-        if(groups.isEmpty())return "Hit five shots with the same club using Square, or enter five landings in Club gapping. Your first group will show carry and direction.";
+        if(groups.isEmpty())return "Hit five shots with the same club using a launch monitor, or enter five landings in Club gapping. Your first group will show carry and direction.";
         Group g=groups.get(0);
         String heading=g.label()+" · "+(g.monitor?"Estimated landings":"Entered landings");
         if(g.recent.size()<5)return heading+"\n"+g.coaching();

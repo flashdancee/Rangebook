@@ -551,9 +551,9 @@ final class Coach {
     }
 
     private void promptStartSession(){
-        if(a.squareConnected()){startSessionDialog();return;}
+        if(a.lmConnected()){startSessionDialog();return;}
         new AlertDialog.Builder(a).setTitle("Launch monitor not connected")
-            .setMessage("Your Square launch monitor isn’t connected. Connect it once in Settings → Connectivity to auto-record shots, or continue with camera video only.")
+            .setMessage("Your launch monitor isn’t connected. Connect it once in Settings → Connectivity to auto-record shots, or continue with camera video only.")
             .setPositiveButton("Open Connectivity",(d,i)->a.openConnectivity())
             .setNeutralButton("Continue video-only",(d,i)->startSessionDialog())
             .setNegativeButton("Cancel",null).show();
@@ -890,7 +890,7 @@ final class Coach {
         System.arraycopy(a.clubs,0,clubOptions,0,a.clubs.length);
         clubOptions[a.clubs.length]="All clubs";
         int cur="ALL".equals(sessionClub)?a.clubs.length:Math.max(0,clubIndexForCode(sessionClub));
-        a.choose("Club for session & Square",clubOptions,cur,i->{
+        a.choose("Club for session & LM",clubOptions,cur,i->{
             if(i==a.clubs.length){
                 sessionClub="ALL";
             }else{
@@ -904,7 +904,7 @@ final class Coach {
 
     private void startSessionDialog(){
         LinearLayout form=hub.panel();
-        form.addView(a.text("Choose the club you are hitting — this updates Practice, Square, and video tagging together so everything stays in sync.",14,MUTED));
+        form.addView(a.text("Choose the club you are hitting — this updates Practice, Launch Monitor, and video tagging together so everything stays in sync.",14,MUTED));
 
         String[] clubOptions=new String[a.clubs.length+1];
         System.arraycopy(a.clubs,0,clubOptions,0,a.clubs.length);

@@ -125,7 +125,7 @@ final class AppUpdates {
         });
     }
     private void download(GitHubRelease release){
-        if(a.recording()||busy){note("Stop the camera and disconnect Square before updating.");return;}
+        if(a.recording()||busy){note("Stop the camera and disconnect the launch monitor before updating.");return;}
         busy=true;
         AlertDialog dialog=progress("Downloading and verifying…");
         Future<?> job=network.submit(()->{

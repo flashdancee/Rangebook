@@ -229,7 +229,7 @@ final class PhoneLibrary extends SQLiteOpenHelper {
                 JSONObject entry=new JSONObject().put("id",id).put("key",id).put("added",added)
                     .put("date",t.toLocalDate().toString()).put("time",t.format(DateTimeFormatter.ofPattern("HH:mm:ss")))
                     .put("club",m.getString("club")).put("hand",m.getString("hand")).put("view",m.getString("view"))
-                    .put("source",m.has("reading")?"Square":"Phone camera").put("fps",numbersOnly?0:m.getDouble("fps"))
+                    .put("source",m.has("reading")?m.getJSONObject("reading").optString("source","Launch monitor"):"Phone camera").put("fps",numbersOnly?0:m.getDouble("fps"))
                     .put("size",numbersOnly?0:movie.length()).put("shared",1).put("numbersOnly",numbersOnly)
                     .put("number",number(db,"SELECT count(*) FROM local_swings WHERE owner=?",""+owner)+1);
                 if(m.has("reading")){

@@ -20,7 +20,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.json.*;
 
-public final class MainActivity extends Activity implements Capture.Events, Square.Events, TextureView.SurfaceTextureListener {
+public final class MainActivity extends Activity implements Capture.Events, LaunchMonitor.Events, TextureView.SurfaceTextureListener {
     static final int PAPER=0xff0b1310, SURFACE=0xff13201b, SURFACE2=0xff1b2d26, BORDER=0xff263d33,
         INK=0xfff2f6f3, MUTED=0xff8fa89c, GREEN=0xffc8f558, DARK_TXT=0xff0b1310,
         EMERALD=0xff1d4f3a, BADGE_BG=0xff193428, AMBER=0xfff5b841, WARN=0xffff8c66;
@@ -81,7 +81,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             pendingSpeechPrompt=prompt;
             pendingSpeechExisting=existing;
             speechCallback=onResult;
-            askingPermission=square!=null||active!=null;
+            askingPermission=monitor!=null||active!=null;
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},MIC_PERMISSION);
             return;
         }
@@ -110,8 +110,8 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     private List<Capture.Mode> modes=new ArrayList<>();
     private Capture.Mode mode;
     private Capture active;
-    private Square square;
-    private int squareBatt=-1;
+    private LaunchMonitor monitor;
+    private int lmBatt=-1;
     private OrientationEventListener orientation;
     private TextureView texture;
     private FrameLayout stage;
@@ -249,7 +249,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);
         cp.setMargins(0,0,dp(5),0);
         header.addView(camChip,cp);
-        sqChip=chip("○ Square",false,this::openConnectivity);
+        sqChip=chip("○ LM",false,this::openConnectivity);
         LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-2,-2);
         sp.setMargins(0,0,dp(6),0);
         header.addView(sqChip,sp);
@@ -273,7 +273,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         texture=new TextureView(this);
         texture.setSurfaceTextureListener(this);
         stage.addView(texture);
-        empty=text("Start the camera to record 120/240 fps swings.\nConnect Square in Settings → Connectivity.",14,MUTED);
+        empty=text("Start the camera to record 120/240 fps swings.\nConnect a launch monitor in Settings → Connectivity.",14,MUTED);
         empty.setGravity(Gravity.CENTER);
         stage.addView(empty,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
         rate=text("CAMERA OFF",12,GREEN);
@@ -485,8 +485,11 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     private int owner(){return golfers.isEmpty()?0:golfers.get(golferIndex).optInt("id");}
     public boolean left(){return !golfers.isEmpty()&&"LH".equals(golfers.get(golferIndex).optString("hand"));}
     public int club(){return clubIndex;}
-    boolean recording(){return active!=null||square!=null;}
-    boolean squareConnected(){return square!=null;}
+    boolean recording(){return active!=null||monitor!=null;}
+    boolean lmConnected(){return monitor!=null;}
+    boolean squareConnected(){return monitor!=null;}
+    String lmDriver(){return prefs.getString("lmDriver",LaunchMonitor.DRIVER_SQUARE);}
+    void setLmDriver(String driver){prefs.edit().putString("lmDriver",driver).apply();}
     boolean cameraAvailable(){
         if(!getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))return false;
         try{
@@ -503,18 +506,26 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         if(!ready)return "Starting camera…";
         return mode!=null?"Recording ready · "+mode.fps()+" fps":"Recording ready";
     }
-    String squareStatusText(){
-        if(square==null)return "Not connected";
-        String base=ble!=null?ble.getText().toString().replaceFirst("^● Square · ",""):"Connected";
-        return squareBatt>=0?base+" · "+squareBatt+"% battery":base;
+    String lmStatusText(){
+        if(monitor==null)return "Not connected";
+        String base=ble!=null?ble.getText().toString().replaceFirst("^● LM · ",""):"Connected";
+        return lmBatt>=0?base+" · "+lmBatt+"% battery":base;
     }
-    int squareBattery(){return squareBatt;}
-    String savedSquareName(){return prefs.getString("lastSquareName","");}
-    String savedSquareAddress(){return prefs.getString("lastSquareAddr","");}
-    void forgetSquare(){prefs.edit().remove("lastSquareAddr").remove("lastSquareName").apply();}
-    void scanNewSquare(){
-        if(square!=null)square.stop("Scanning for Square…");
-        connectSquare(false);
+    String squareStatusText(){return lmStatusText();}
+    int lmBattery(){return lmBatt;}
+    String savedLmName(){
+        String cur=prefs.getString("lastLmName_"+lmDriver(),"");
+        if(!cur.isEmpty())return cur;
+        return LaunchMonitor.DRIVER_SQUARE.equals(lmDriver())?prefs.getString("lastSquareName",""):"";
+    }
+    String savedLmAddress(){
+        String cur=prefs.getString("lastLmAddr_"+lmDriver(),"");
+        if(!cur.isEmpty())return cur;
+        return LaunchMonitor.DRIVER_SQUARE.equals(lmDriver())?prefs.getString("lastSquareAddr",""):"";
+    }
+    void scanNewLm(){
+        if(monitor!=null)monitor.stop("Scanning for LM…");
+        connectLm(false);
     }
     String cameraLensLabel(){
         return mode!=null?(mode.front?"Front ":"Rear ")+mode.id+" · "+mode.fps()+" fps":"Choose camera";
@@ -542,7 +553,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         active=null;
         ready=false;
         if(c!=null)camera.post(c::close);
-        if(square==null)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(monitor==null)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(start!=null)controls();
     }
     Bitmap previewFrame(Bitmap reuse,int maxSide){
@@ -555,7 +566,8 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             ?reuse:Bitmap.createBitmap(bw,bh,Bitmap.Config.ARGB_8888);
         return texture.getBitmap(buf);
     }
-    void toggleSquare(){connectSquare(true);}
+    void toggleLm(){connectLm(true);}
+    void toggleSquare(){connectLm(true);}
     void saveManualClip(){shot(null,clubIndex,left());}
     boolean autoReplayReady(){
         return foreground&&active!=null&&remaining==0&&!finishThenStop&&autoReplay.isChecked()&&hasWindowFocus();
@@ -604,7 +616,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     private boolean permission(String permission){return checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;}
     private boolean discover(int request){
         if(!permission(Manifest.permission.CAMERA)){
-            askingPermission=square!=null;
+            askingPermission=monitor!=null;
             requestPermissions(new String[]{Manifest.permission.CAMERA},request);
             return false;
         }
@@ -643,7 +655,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         super.onRequestPermissionsResult(code,permissions,grants);
         askingPermission=false;
         for(int result:grants)if(result!=PackageManager.PERMISSION_GRANTED){
-            message(code==3?"Allow Nearby devices to use Square."
+            message(code==3?"Allow Nearby devices to connect a Bluetooth launch monitor."
                 :code==MIC_PERMISSION?"Allow microphone access in Android Settings for voice notes."
                 :"Allow camera access in Android Settings.");
             if(code==MIC_PERMISSION)speechCallback=null;
@@ -651,7 +663,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         }
         if(grants.length==0)return;
         main.post(()->{
-            if(code==3)connectSquare();
+            if(code==3)connectLm(true);
             else if(code==2)selectCamera();
             else if(code==MIC_PERMISSION){
                 java.util.function.Consumer<String> cb=speechCallback;
@@ -663,33 +675,33 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     }
     private void controls(){
         boolean running=active!=null;
-        if(running)active.shortSquare=square!=null&&shortSquare();
+        if(running)active.shortSquare=monitor!=null&&shortSquare();
         hub.identity(owner(),golfer());
-        hub.capture(!running&&square!=null?ble.getText().toString():running?(square==null?"Camera on":ble.getText().toString()):"Camera off",remaining>0?"Saving · "+remaining+"s":auto?(running?"Auto-save on":"Readings only"):running?"Manual":"");
+        hub.capture(!running&&monitor!=null?ble.getText().toString():running?(monitor==null?"Camera on":ble.getText().toString()):"Camera off",remaining>0?"Saving · "+remaining+"s":auto?(running?"Auto-save on":"Readings only"):running?"Manual":"");
         if(camChip!=null){
             camChip.setText(running?(mode!=null?"● "+mode.fps()+"fps":"● Cam"):"○ Cam");
             styleChip(camChip,running);
         }
         if(sqChip!=null){
-            String sqLabel=square!=null?(squareBatt>=0&&squareBatt<=20?"● Square "+squareBatt+"%":"● Square"):"○ Square";
+            String sqLabel=monitor!=null?(lmBatt>=0&&lmBatt<=20?"● LM "+lmBatt+"%":"● LM"):"○ LM";
             sqChip.setText(sqLabel);
-            styleChip(sqChip,square!=null);
-            if(square!=null&&squareBatt>=0&&squareBatt<=20)sqChip.setTextColor(AMBER);
+            styleChip(sqChip,monitor!=null);
+            if(monitor!=null&&lmBatt>=0&&lmBatt<=20)sqChip.setTextColor(AMBER);
         }
         profile.setText((owner()==0?"Choose golfer":golfers.get(golferIndex).optString("name")+" · "+golfers.get(golferIndex).optString("hand"))+"  ▾");
         start.setText(finishThenStop?"Stop now":running?"Stop camera":"Start camera");
         format.setEnabled(!running);
         if(mode!=null)format.setText((mode.front?"Front ":"Rear ")+mode.id+"  ·  "+mode.fps()+" fps  ▾");
-        save.setEnabled(running&&ready&&owner()>0&&square==null&&remaining==0);
+        save.setEnabled(running&&ready&&owner()>0&&monitor==null&&remaining==0);
         save.setText(remaining>0?(finishThenStop?"Stopping":"Saving")+" · "+remaining+"s":
-            square!=null?(auto?(running?"Auto-save on":"Square ready"):"Connecting…"):"Save manually");
-        save.setAlpha(save.isEnabled()||remaining>0||square!=null?1:.5f);
+            monitor!=null?(auto?(running?"Auto-save on":"LM ready"):"Connecting…"):"Save manually");
+        save.setAlpha(save.isEnabled()||remaining>0||monitor!=null?1:.5f);
         empty.setVisibility(running?View.GONE:View.VISIBLE);
         texture.setAlpha(running?1:0);
         if(!running){
-            rate.setText(square==null?"CAMERA OFF":"SQUARE · DATA ONLY");
-            empty.setText(square!=null?"Square connected (data only)\nTap Start camera to record swing videos.":
-                "Tap Start camera to record slow-mo swings.\nConnect Square in Settings → Connectivity.");
+            rate.setText(monitor==null?"CAMERA OFF":"LM · DATA ONLY");
+            empty.setText(monitor!=null?"Launch monitor connected (data only)\nTap Start camera to record swing videos.":
+                "Tap Start camera to record slow-mo swings.\nConnect a launch monitor in Settings → Connectivity.");
         }
     }
     private static String id(){return UUID.randomUUID().toString().replace("-","");}
@@ -709,7 +721,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         session=id();
         ready=false;
         rate.setText("Starting…");
-        info.setText(square!=null?"Wait for Ready. Each Square shot will save a video.":"Wait for Ready. Connect Square or save with a volume key.");
+        info.setText(monitor!=null?"Wait for Ready. Each LM shot will save a video.":"Wait for Ready. Connect a launch monitor or save with a volume key.");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         Capture c=new Capture(mode,camera,files,phone.folder,this);
         SurfaceTexture surface=texture.getSurfaceTexture();
@@ -721,7 +733,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         hub.cancelPendingReplay();
         finishThenStop=false;
         remaining=0;
-        if(square!=null)square.stop("Square disconnected");
+        if(monitor!=null)monitor.stop("LM disconnected");
         Capture c=active;
         active=null;
         ready=false;
@@ -741,10 +753,10 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         main.post(()->{if(c==active){stop();message(text);}});
     }
     public void message(String text){main.post(()->info.setText(text));}
-    private void connectSquare(){connectSquare(true);}
-    private void connectSquare(boolean allowSaved){
-        if(square!=null){square.stop("Square disconnected");return;}
-        if(!permission(Manifest.permission.BLUETOOTH_CONNECT)||!permission(Manifest.permission.BLUETOOTH_SCAN)){
+    private void connectLm(boolean allowSaved){
+        if(monitor!=null){monitor.stop("LM disconnected");return;}
+        String drv=lmDriver();
+        if(LaunchMonitor.needsBluetooth(drv)&&(!permission(Manifest.permission.BLUETOOTH_CONNECT)||!permission(Manifest.permission.BLUETOOTH_SCAN))){
             askingPermission=true;
             requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT},3);
             return;
@@ -753,39 +765,43 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             session=id();clipCount=0;
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
-        squareBatt=-1;
-        square=new Square(this,this);
-        String saved=allowSaved?prefs.getString("lastSquareAddr",""):"";
-        square.scan(saved);
+        lmBatt=-1;
+        if(LaunchMonitor.DRIVER_GARMIN_R10.equals(drv))monitor=new GarminR10(this,this);
+        else if(LaunchMonitor.DRIVER_OPEN_CONNECT.equals(drv))monitor=new OpenConnectMonitor(this);
+        else monitor=new Square(this,this);
+        String saved=allowSaved?savedLmAddress():"";
+        monitor.start(saved);
     }
     public void battery(int percent){
-        squareBatt=percent;
+        lmBatt=percent;
         controls();
     }
-    public void paired(String address,String name){
-        prefs.edit().putString("lastSquareAddr",address).putString("lastSquareName",name).apply();
+    public void paired(String driver,String address,String name){
+        prefs.edit()
+            .putString("lastLmAddr_"+driver,address)
+            .putString("lastLmName_"+driver,name).apply();
     }
     public void bluetooth(String text,boolean connected){
         if(!connected){
             if(active!=null&&active.shortSquare)ready=false;
-            square=null;
-            squareBatt=-1;
+            monitor=null;
+            lmBatt=-1;
             if(active==null)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
-        auto=connected&&(text.equals("Waiting for ball")||text.equals("Square ready")||
-            text.equals("Square rearming…")||auto);
-        ble.setText(connected?"● Square · "+text:"Launch monitor: "+text+" · Tap to open Connectivity");
+        auto=connected&&(text.equals("Waiting for ball")||text.startsWith("LM ready")||
+            text.equals("LM rearming…")||text.startsWith("Listening on ")||auto);
+        ble.setText(connected?"● LM · "+text:"Launch monitor: "+text+" · Tap to open Connectivity");
         if(auto&&clipCount==0&&remaining==0)info.setText(active==null?"Launch readings count toward training. No video is being saved.":"Each shot saves automatically. Keep the camera open.");
         controls();
     }
     public void shot(JSONObject reading,int selected,boolean hand){
         Capture c=active;
-        if(owner()==0||finishThenStop||reading==null&&square!=null)return;
-        if(c==null&&(square==null||reading==null))return;
+        if(owner()==0||finishThenStop||reading==null&&monitor!=null)return;
+        if(c==null&&(monitor==null||reading==null))return;
         boolean low=phone.folder.getUsableSpace()<192L*1024*1024;
         if(low&&reading==null){message("Low phone storage. Free space before saving.");return;}
         if(reading!=null){
-            info.setText("Square detected a shot. Keep the app open while saving.");
+            info.setText("Launch monitor detected a shot. Keep the app open while saving.");
             if(voiceReady&&speech!=null)speech.speak(String.format(Locale.US,
                 "Ball speed %.1f miles per hour. Launch %.1f degrees.",reading.optDouble("speed")/.44704,reading.optDouble("vla")),
                 TextToSpeech.QUEUE_FLUSH,null,"shot");
@@ -801,7 +817,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
                         phone.reading(meta);
                         main.post(()->{
                             if(!isDestroyed()&&owner()==meta.optInt("owner")){
-                                info.setText(low?"Low storage. Saved launch readings only.":"Square reading saved on phone.");
+                                info.setText(low?"Low storage. Saved launch readings only.":"Launch monitor reading saved on phone.");
                                 localChanged();
                             }
                         });
@@ -825,7 +841,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
                 if(session!=null&&session.equals(meta.optString("session"))&&active!=null&&autoReplay.isChecked())
                     hub.captured(meta.optString("id"),before);
                 int goal=meta.optInt("window",10);
-                info.setText((meta.has("reading")?"Square":"Manual")+" #"+(++clipCount)+" saved  ·  "+
+                info.setText((meta.has("reading")?"LM":"Manual")+" #"+(++clipCount)+" saved  ·  "+
                      String.format(Locale.US,"%.1fs before / %.1fs after",before,after)+
                      (before<goal||after<goal?" (short)":""));
                 localChanged();

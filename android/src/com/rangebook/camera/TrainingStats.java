@@ -135,7 +135,7 @@ final class TrainingStats {
         JSONArray all=t.rows("points");
         if(all.length()==0){
             feed.addView(hub.title("Shot dispersion",21));
-            feed.addView(a.text("No readings yet. Record shots with Square or enter landings in a drill to see carry and direction.",14,MUTED));return;
+            feed.addView(a.text("No readings yet. Record shots with a launch monitor or enter landings in a drill to see carry and direction.",14,MUTED));return;
         }
         Map<String,Integer> counts=new LinkedHashMap<>();
         int estimated=0;
@@ -220,7 +220,7 @@ final class TrainingStats {
         if(!clip.isEmpty()&&(groups.isEmpty()||!groups.get(0).pinned))
             feed.addView(a.text("This swing has no matching reading in the latest 300 shots.",14,CLAY));
         if(groups.isEmpty()){
-            feed.addView(a.text("Start with five shots using one club. Square adds launch angles and ball speed. Manual entries show landing patterns.",15,INK));
+            feed.addView(a.text("Start with five shots using one club. A launch monitor adds launch angles and ball speed. Manual entries show landing patterns.",15,INK));
             if(t.active()==null)t.action(feed,"Start Club gapping",INK,()->t.forms.start("gapping",t.filter(),""));
             return;
         }
@@ -231,7 +231,7 @@ final class TrainingStats {
         LinearLayout card=t.card(parent,group.pinned?SAGE:Color.WHITE);
         int n=group.recent.size();
         boolean compare=group.prior.size()==5;
-        card.addView(hub.caption((group.pinned?"SELECTED GROUP   ·   ":"")+(group.monitor?"SQUARE   ·   ESTIMATED LANDINGS":"ENTERED LANDINGS")));
+        card.addView(hub.caption((group.pinned?"SELECTED GROUP   ·   ":"")+(group.monitor?"LAUNCH MONITOR   ·   ESTIMATED LANDINGS":"ENTERED LANDINGS")));
         card.addView(hub.title(group.label(),19));
         if(n>=3){
             LinearLayout size=a.line(true);
@@ -252,7 +252,7 @@ final class TrainingStats {
             boolean hasClub=group.hasField("path")||group.hasField("faceToPath")||group.hasField("attack")||group.hasField("smash");
             if(hasClub){
                 t.separator(card);
-                card.addView(hub.caption("CLUB DELIVERY (STICKER)"));
+                card.addView(hub.caption("CLUB DELIVERY"));
                 if(group.hasField("path"))metric(card,group,"Club path","path","°",compare);
                 if(group.hasField("faceToPath"))metric(card,group,"Face to path","faceToPath","°",compare);
                 if(group.hasField("attack"))metric(card,group,"Attack angle","attack","°",compare);

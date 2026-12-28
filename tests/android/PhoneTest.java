@@ -30,6 +30,7 @@ public final class PhoneTest extends Instrumentation {
             check(context.getPackageName().equals("com.rangebook.phoneqa"),"Must run in test sandbox");
             LocalTrainingTest.main(new String[0]);
             UpdateTest.run(context);
+            protocols();
             library(context);
             results.putString("result","PHONE_TESTS_PASSED");
             finish(Activity.RESULT_OK,results);
@@ -112,5 +113,69 @@ public final class PhoneTest extends Instrumentation {
         check(copy.count()==1&&!copy.file(last).exists(),"delete");
         check(copy.request(one,"training",null).getJSONArray("points").length()==99,"delete removes reading");
         copy.close();
+    }
+
+    private static void protocols()throws Exception{
+        // 1. GeminiAccount thinking_level & token budget checks
+        JSONObject ib=GeminiAccount.buildInteractionsBody("gemini-4-hydrogen","Reply with OK.","Ping",null,128,"low");
+        JSONObject igc=ib.getJSONObject("generation_config");
+        check(igc.getInt("max_output_tokens")>=1024,"interactions token floor");
+        check("low".equals(igc.getString("thinking_level")),"interactions thinking_level low");
+        JSONObject gb=GeminiAccount.buildGenerateContentBody("Reply with OK.","Ping",null,128,"low");
+        JSONObject ggc=gb.getJSONObject("generationConfig");
+        check(ggc.getInt("maxOutputTokens")>=1024,"generateContent token floor");
+        check("LOW".equals(ggc.getJSONObject("thinkingConfig").getString("thinkingLevel")),"generateContent thinkingLevel LOW");
+        check("OK".equals(GeminiAccount.extractText("{\"steps\":[{\"type\":\"model_output\",\"content\":[{\"type\":\"text\",\"text\":\"OK\"}]}]}")),"extractText steps");
+        check("Hi".equals(GeminiAccount.extractText("{\"outputs\":[{\"type\":\"text\",\"text\":\"Hi\"}]}")),"extractText outputs");
+
+        // 2. GarminR10 CRC-16/ARC, COBS, and Protobuf ShotReadout decode
+        byte[] vec="123456789".getBytes(StandardCharsets.US_ASCII);
+        check(GarminR10.crc16(vec,0,vec.length)==0xBB3D,"Garmin R10 CRC-16/ARC");
+        byte[] raw=new byte[]{0x11,0x00,0x22,0x00,0x33};
+        byte[] enc=GarminR10.cobsEncode(raw);
+        check(Arrays.equals(raw,GarminR10.cobsDecode(enc,0,enc.length)),"Garmin R10 COBS roundtrip");
+        // Build synthetic Envelope -> alerts(30) -> notification(3) -> monitor(1001) -> shot(2) -> ball(3) + club(4)
+        java.nio.ByteBuffer ball=java.nio.ByteBuffer.allocate(25).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        ball.put((byte)((1<<3)|5)).putFloat(13.5f);   // vla
+        ball.put((byte)((2<<3)|5)).putFloat(-1.2f);   // hla
+        ball.put((byte)((3<<3)|5)).putFloat(65.0f);   // speed m/s
+        ball.put((byte)((4<<3)|5)).putFloat(4.5f);    // spin_tilt (R10 negated -> -4.5 axis)
+        ball.put((byte)((5<<3)|5)).putFloat(2400f);   // spin rpm
+        java.nio.ByteBuffer club=java.nio.ByteBuffer.allocate(20).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        club.put((byte)((1<<3)|5)).putFloat(45.0f);   // club head speed m/s
+        club.put((byte)((2<<3)|5)).putFloat(1.5f);    // face
+        club.put((byte)((3<<3)|5)).putFloat(-2.5f);   // path
+        club.put((byte)((4<<3)|5)).putFloat(2.0f);    // attack
+        ByteArrayOutputStream shot=new ByteArrayOutputStream();
+        shot.write(0x08);shot.write(7); // shot_number=7
+        shot.write(0x10);shot.write(1); // kind=REGULAR
+        shot.write((3<<3)|2);shot.write(ball.array().length);shot.write(ball.array());
+        shot.write((4<<3)|2);shot.write(club.array().length);shot.write(club.array());
+        ByteArrayOutputStream report=new ByteArrayOutputStream();
+        report.write((2<<3)|2);report.write(shot.size());report.write(shot.toByteArray());
+        ByteArrayOutputStream notif=new ByteArrayOutputStream();
+        // field 1001 wire type 2: (1001<<3)|2 = 8010 = 0xCA 0x3E
+        notif.write(0xCA);notif.write(0x3E);notif.write(report.size());notif.write(report.toByteArray());
+        ByteArrayOutputStream alerts=new ByteArrayOutputStream();
+        alerts.write((3<<3)|2);alerts.write(notif.size());alerts.write(notif.toByteArray());
+        ByteArrayOutputStream env=new ByteArrayOutputStream();
+        // field 30 wire type 2: (30<<3)|2 = 242 -> 2-byte varint 0xF2 0x01
+        env.write(0xF2);env.write(0x01);env.write(alerts.size());env.write(alerts.toByteArray());
+        byte[] pb=env.toByteArray();
+        GarminR10.DecodedEvent ev=GarminR10.decodeEnvelope(pb,0,pb.length);
+        check(ev.shotNumber==7&&ev.shot!=null,"Garmin R10 protobuf shot");
+        check(Math.abs(ev.shot.getDouble("speed")-65.0)<0.05&&Math.abs(ev.shot.getDouble("axis")+4.5)<0.05,"Garmin R10 ball fields");
+        check(Math.abs(ev.shot.getDouble("faceToPath")-4.0)<0.05&&Math.abs(ev.shot.getDouble("smash")-1.44)<0.02,"Garmin R10 club fields");
+
+        // 3. OpenConnectMonitor JSON parser
+        String oc="{\"DeviceID\":\"MLM2PRO\",\"BallData\":{\"Speed\":145.0,\"VLA\":13.2,\"HLA\":1.4,\"TotalSpin\":2500,\"SpinAxis\":-6.5},"
+            +"\"ClubData\":{\"Speed\":100.0,\"AngleOfAttack\":2.1,\"Path\":-3.0,\"FaceToTarget\":-1.0,\"Loft\":11.5}}";
+        JSONObject ocShot=OpenConnectMonitor.parseShotJson(oc);
+        check(ocShot!=null&&"MLM2PRO".equals(ocShot.getString("source")),"OpenConnect source");
+        check(Math.abs(ocShot.getDouble("speed")-145.0*0.44704)<0.1&&Math.abs(ocShot.getDouble("faceToPath")-2.0)<0.05,"OpenConnect ball+club");
+        check(Math.abs(ocShot.getDouble("smash")-1.45)<0.02,"OpenConnect smash");
+        JSONObject bsOnly=OpenConnectMonitor.parseShotJson("{\"BallData\":{\"Speed\":120,\"VLA\":16,\"HLA\":0,\"BackSpin\":5000,\"SideSpin\":-500}}");
+        check(bsOnly!=null&&bsOnly.getInt("spin")>5000&&bsOnly.getDouble("axis")<0,"OpenConnect back/side spin");
+        check(OpenConnectMonitor.parseShotJson("{\"ShotDataOptions\":{\"ContainsBallData\":false}}")==null,"OpenConnect heartbeat ignored");
     }
 }
