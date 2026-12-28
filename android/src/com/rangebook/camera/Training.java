@@ -11,7 +11,7 @@ import java.util.function.IntConsumer;
 import org.json.*;
 import static com.rangebook.camera.MainActivity.*;
 
-/** Per-golfer training snapshot from the selected phone or studio library. */
+/** Per-golfer local training state, drills, dispersion and bag gapping. */
 final class Training {
     static final int SAGE=0xff193428, CLAY=0xffff8c66, BORDER=0xff263d33;
     private static final int DRILLS_TAB=0, STATS=1, BAG=2;
@@ -30,9 +30,8 @@ final class Training {
     private String detailId;
     private int section,drillSub,request;
     private long libraryRev=-1;
-    private boolean loading,saving,pulsing,rankings,recording,square;
+    private boolean loading,saving,rankings,recording,square;
     private String error="",filter="",loadedFilter="";
-    private final Runnable pulse=this::check;
     JSONObject data;
     int scope;
 
@@ -87,12 +86,11 @@ final class Training {
     void reset(){
         ++scope;
         ++request;
-        hub.main.removeCallbacks(pulse);
         prompt.removeAllViews();
         data=null;
         libraryRev=-1;
         scroll=null;feed=null;
-        loading=saving=pulsing=rankings=false;
+        loading=saving=rankings=false;
         section=drillSub=0;
         filter=loadedFilter=error="";
         stats.reset();
@@ -108,33 +106,8 @@ final class Training {
     }
     void resume(){if(visible())refresh();}
     void visibility(){
-        hub.main.removeCallbacks(pulse);
         if(!visible())return;
         if(!loading&&!saving&&(data==null||hub.trainingVisible()||active()!=null))refresh();
-        else schedule();
-    }
-    private void schedule(){
-        hub.main.removeCallbacks(pulse);
-        if(visible())hub.main.postDelayed(pulse,!error.isEmpty()?9000:
-            active()!=null?1750:hub.trainingVisible()||a.recording()?4000:12000);
-    }
-    private void check(){
-        if(!visible())return;
-        if(loading||saving||pulsing){schedule();return;}
-        if(data==null||!error.isEmpty()){refresh();return;}
-        int token=request;
-        pulsing=true;
-        hub.call("training/pulse",null,signal->{
-            pulsing=false;
-            if(token!=request||!visible()){schedule();return;}
-            if(!signal.optString("seq").equals(data.optString("seq"))||
-               signal.optLong("rev")!=data.optLong("rev")||
-               !signal.optString("latest").equals(data.optString("latest")))refresh();
-            else schedule();
-        },e->{
-            pulsing=false;
-            if(token==request)failed(e,false);
-        });
     }
     String filter(){return filter;}
     void filter(String code){
@@ -191,7 +164,6 @@ final class Training {
         }
         banner();
         render(false);
-        schedule();
     }
     private void apply(JSONObject response,String selected,String op){
         if(response.optJSONArray("drills")==null||response.optJSONObject("profile")==null){
@@ -220,7 +192,6 @@ final class Training {
         if(visible()&&data.optLong("rev")>libraryRev)hub.refresh();
         banner();
         render(started||finished);
-        schedule();
     }
 
     void show(LinearLayout parent){
@@ -397,9 +368,9 @@ final class Training {
             block.addView(a.text(str(item,"why"),14,MUTED));
             String id=str(item,"drill");
             if(session==null&&find(rows("drills"),"id",id)!=null)
-                action(block,done?"Repeat drill":"Start "+drillName(id),done?Color.WHITE:INK,()->forms.start(id,"",""));
+                action(block,done?"Repeat drill":"Start "+drillName(id),done?SURFACE2:INK,()->forms.start(id,"",""));
         }
-        action(feed,"Edit training profile",Color.WHITE,forms::profile);
+        action(feed,"Edit training profile",SURFACE2,forms::profile);
     }
     private String progress(JSONObject session){return session.optInt("count")+" / "+session.optInt("total");}
     private void live(JSONObject s){
@@ -449,12 +420,12 @@ final class Training {
         manual.setEnabled(!saving&&!a.squareConnected()&&!monitorOnly);
         manual.setAlpha(manual.isEnabled()?1:.55f);
         a.add(controls,manual,1,48);
-        a.add(controls,a.button("End session",Color.WHITE,()->forms.end(s)),1,48);
+        a.add(controls,a.button("End session",SURFACE2,()->forms.end(s)),1,48);
         feed.addView(controls);
         feed.addView(a.text(monitorOnly?"Nine Windows needs full monitor launch and spin axis readings.":a.squareConnected()?
             "Square advances this session when a matching shot is saved on this phone.":
             "Monitor readings count automatically. Use Add shot only without a monitor.",13,MUTED));
-        action(feed,a.recording()?"Back to Practice":"Set up camera & Square",Color.WHITE,hub::practice);
+        action(feed,a.recording()?"Back to Practice":"Set up camera & Square",SURFACE2,hub::practice);
         JSONArray points=array(s,"points");
         if(points.length()>0){
             LinearLayout previous=card(feed,SAGE);
@@ -462,7 +433,7 @@ final class Training {
             point(previous,points.optJSONObject(points.length()-1));
         }
         blocks(feed,s);
-        if(points.length()>1)action(feed,"View all "+points.length()+" shots",Color.WHITE,()->detail(s));
+        if(points.length()>1)action(feed,"View all "+points.length()+" shots",SURFACE2,()->detail(s));
     }
     void cameraChanged(){
         if(recording==a.recording()&&square==a.squareConnected())return;
@@ -515,7 +486,7 @@ final class Training {
         if(!p.isNull("start"))values.add(number(p,"start","° start"));
         if(!str(p,"length").isEmpty())values.add(str(p,"length"));
         if(!values.isEmpty())parent.addView(a.text(String.join("   ·   ",values),13,MUTED));
-        if(!clip.isEmpty())action(parent,"Replay swing",Color.WHITE,()->{
+        if(!clip.isEmpty())action(parent,"▶  Replay swing",SURFACE2,()->{
             if(dialog!=null)dialog.dismiss();
             hub.trainingReplay(clip);
         });

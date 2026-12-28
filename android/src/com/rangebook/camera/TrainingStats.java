@@ -110,7 +110,7 @@ final class TrainingStats {
             consistency=i==1;clip="";limit=8;t.render(true);
         });
         feed.addView(bar);
-        t.action(feed,"Club   ·   "+(t.filter().isEmpty()?"All clubs":t.club(t.filter()))+"  ▾",Color.WHITE,this::chooseClub);
+        t.action(feed,"Club   ·   "+(t.filter().isEmpty()?"All clubs":t.club(t.filter()))+"  ▾",SURFACE2,this::chooseClub);
         if(pointsReady&&consistency)consistency(feed);
         else if(pointsReady)dispersion(feed);
         else feed.addView(a.text("Waiting for club readings…",14,MUTED));
@@ -249,6 +249,16 @@ final class TrainingStats {
             metric(card,group,"Launch","launch","°",compare);
             metric(card,group,"Start","start","°",compare);
             metric(card,group,"Spin axis","axis","°",compare);
+            boolean hasClub=group.hasField("path")||group.hasField("faceToPath")||group.hasField("attack")||group.hasField("smash");
+            if(hasClub){
+                t.separator(card);
+                card.addView(hub.caption("CLUB DELIVERY (STICKER)"));
+                if(group.hasField("path"))metric(card,group,"Club path","path","°",compare);
+                if(group.hasField("faceToPath"))metric(card,group,"Face to path","faceToPath","°",compare);
+                if(group.hasField("attack"))metric(card,group,"Attack angle","attack","°",compare);
+                if(group.hasField("clubSpeed"))metric(card,group,"Club speed","clubSpeed"," mph",compare);
+                if(group.hasField("smash"))metric(card,group,"Smash","smash","",compare);
+            }
             card.addView(a.text("Positive start and spin axis point right. Negative values point left.",12,MUTED));
         }
         if(n>=3){

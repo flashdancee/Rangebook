@@ -38,9 +38,19 @@ final class LocalStats {
         String shape=Math.abs(axis)<12?curve:axis*sign>0?"Slice":"Hook";
         if(Math.abs(start)>2)shape=(start*sign>0?"Push":"Pull")+(shape.equals("Straight")?"":" "+shape.toLowerCase(Locale.US));
         String id=m.opt("id") instanceof String?m.optString("id"):"";
-        return obj("id",id.isEmpty()?clip:id,"hand",hand,"club",club,"at",at,"carry",end[0],"side",end[1],
+        JSONObject out=obj("id",id.isEmpty()?clip:id,"hand",hand,"club",club,"at",at,"carry",end[0],"side",end[1],
             "speed",tenth(speed/.44704),"axis",axis,"launch",launch,"start",start,"estimated",true,"shape",shape,
             "curve",curve,"length","Full","target",0,"score",null,"hit",null,"miss",null);
+        try{
+            if(m.opt("path") instanceof Number)out.put("path",tenth(m.optDouble("path")));
+            if(m.opt("face") instanceof Number)out.put("face",tenth(m.optDouble("face")));
+            if(m.opt("faceToPath") instanceof Number)out.put("faceToPath",tenth(m.optDouble("faceToPath")));
+            if(m.opt("attack") instanceof Number)out.put("attack",tenth(m.optDouble("attack")));
+            if(m.opt("loft") instanceof Number)out.put("loft",tenth(m.optDouble("loft")));
+            if(m.opt("clubSpeed") instanceof Number)out.put("clubSpeed",tenth(m.optDouble("clubSpeed")/.44704));
+            if(m.opt("smash") instanceof Number)out.put("smash",Math.round(m.optDouble("smash")*100.)/100.);
+        }catch(JSONException ignored){}
+        return out;
     }
 
     static double median(List<JSONObject> points,String field){
@@ -100,12 +110,17 @@ final class LocalStats {
             return CLUBS.getOrDefault(club,club)+(hand.isEmpty()?"":" · "+hand)+" · "+length+
                 (target>0?" · "+format(target)+" yd":"");
         }
+        boolean hasField(String field){
+            return Double.isFinite(median(recent,field))||Double.isFinite(median(prior,field));
+        }
         String metric(String field,String unit,boolean previous){
             List<JSONObject> points=previous?prior:recent;
             if(points.isEmpty()||previous&&points.size()<5)return "—";
             double value=median(points,field);
             if(!Double.isFinite(value))return "—";
-            return field.equals("side")?side(tenth(value)):format(tenth(value))+unit;
+            if(field.equals("side"))return side(tenth(value));
+            if(field.equals("smash"))return String.format(Locale.US,"%.2f",value);
+            return format(tenth(value))+unit;
         }
         String spread(String field,String unit){
             double center=median(recent,field);

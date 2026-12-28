@@ -25,11 +25,13 @@ final class GeminiAccount {
     private static final String ALIAS="rangebook.gemini.v1";
     private static final int B64=Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING;
     static final String DEFAULT_MODEL="gemini-helium";
-    static final String[] DEFAULT_MODELS={"gemini-helium","gemini-4-neon","gemini-4-carbon","gemini-3.5-flash-lite"};
+    static final String[] DEFAULT_MODELS={"gemini-helium","gemini-4-hydrogen","gemini-3.8-flash","gemini-3.5-flash-lite","gemini-4-neon","gemini-4-carbon"};
+    private static final String[] FALLBACK_CHAIN={"gemini-helium","gemini-4-hydrogen","gemini-3.8-flash","gemini-3.5-flash-lite"};
 
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final SharedPreferences vault;
     private JSONObject record=new JSONObject();
+    private volatile String lastUsedModel=DEFAULT_MODEL;
 
     GeminiAccount(Context context){
         vault=context.getApplicationContext().getSharedPreferences("gemini_ai",Context.MODE_PRIVATE);
@@ -73,6 +75,7 @@ final class GeminiAccount {
         String m=record.optString("model",DEFAULT_MODEL);
         return m.isEmpty()?DEFAULT_MODEL:m;
     }
+    String lastUsedModel(){return lastUsedModel==null||lastUsedModel.isEmpty()?model():lastUsedModel;}
     synchronized String session(){return record.optString("session","");}
     synchronized String[] availableModels(){
         JSONArray saved=record.optJSONArray("models");
@@ -131,9 +134,30 @@ final class GeminiAccount {
             save(next);
         }
 
-        // 2. Quick end-to-end inference check (25s timeout, low thinking effort)
-        inferWithTimeout("Reply with OK.","Ping",null,256,25000);
-        return resolved;
+        // 2. Quick end-to-end inference check (40s timeout, minimal thinking so it returns fast)
+        try{
+            inferSingleModel(apiKey,resolved,"Reply with OK.","Ping",null,128,40000,"minimal");
+            lastUsedModel=resolved;
+            return resolved;
+        }catch(Exception e){
+            String msg=e.getMessage()==null?"":e.getMessage();
+            if(msg.contains("HTTP 503")||e instanceof java.net.SocketTimeoutException){
+                // API key already passed models.list; try fast free-tier fallback models
+                for(String alt:FALLBACK_CHAIN){
+                    if(alt.equals(resolved))continue;
+                    if(!discovered.isEmpty()&&!discovered.contains(alt))continue;
+                    try{
+                        inferSingleModel(apiKey,alt,"Reply with OK.","Ping",null,128,35000,"minimal");
+                        synchronized(this){
+                            save(new JSONObject(record.toString()).put("model",alt));
+                        }
+                        lastUsedModel=alt;
+                        return alt+" (auto-selected; "+resolved+" was busy)";
+                    }catch(Exception ignored){}
+                }
+            }
+            throw e;
+        }
     }
 
     private List<String> listModels(String apiKey)throws Exception{
@@ -197,31 +221,52 @@ final class GeminiAccount {
     }
 
     String infer(String systemInstruction,String textInput,List<String> base64Jpegs,int maxTokens)throws Exception{
-        return inferWithTimeout(systemInstruction,textInput,base64Jpegs,Math.max(maxTokens,1400),60000);
-    }
-
-    private String inferWithTimeout(String systemInstruction,String textInput,List<String> base64Jpegs,
-                                    int maxTokens,int readTimeoutMs)throws Exception{
-        String apiKey,activeModel;
+        String apiKey,primary;
+        List<String> discovered;
         synchronized(this){
             apiKey=record.optString("apiKey","");
-            activeModel=model();
+            primary=model();
+            discovered=Arrays.asList(availableModels());
         }
-        if(apiKey.isEmpty())throw invalid("Connect your Gemini API key in Coach or Settings.");
+        if(apiKey.isEmpty())throw invalid("Connect your Gemini API key in Settings → AI Coach.");
+        int tokens=Math.max(maxTokens,1400);
+        try{
+            String out=inferSingleModel(apiKey,primary,systemInstruction,textInput,base64Jpegs,tokens,75000,"low");
+            lastUsedModel=primary;
+            return out;
+        }catch(Exception firstErr){
+            String msg=firstErr.getMessage()==null?"":firstErr.getMessage();
+            boolean transientErr=msg.contains("HTTP 503")||msg.contains("HTTP 500")||
+                firstErr instanceof java.net.SocketTimeoutException;
+            if(!transientErr)throw firstErr;
+            // Automatic fallback on transient 503 high-demand / timeout so range sessions never stall
+            for(String alt:FALLBACK_CHAIN){
+                if(alt.equals(primary))continue;
+                if(!discovered.isEmpty()&&!discovered.contains(alt))continue;
+                try{
+                    String out=inferSingleModel(apiKey,alt,systemInstruction,textInput,base64Jpegs,tokens,60000,"low");
+                    lastUsedModel=alt;
+                    return out;
+                }catch(Exception ignored){}
+            }
+            throw firstErr;
+        }
+    }
 
+    private String inferSingleModel(String apiKey,String activeModel,String systemInstruction,String textInput,
+                                    List<String> base64Jpegs,int maxTokens,int readTimeoutMs,String thinkingLevel)throws Exception{
         // 1. Primary path: modern Interactions API (v1beta/interactions)
         try{
-            return callInteractions(apiKey,activeModel,systemInstruction,textInput,base64Jpegs,maxTokens,readTimeoutMs,true);
+            return callInteractions(apiKey,activeModel,systemInstruction,textInput,base64Jpegs,maxTokens,readTimeoutMs,thinkingLevel);
         }catch(InteractionsFallback fallback){
-            // Fallback for keys/models not yet enabled on Interactions or rejecting thinking_level
-            if(fallback.retryWithoutThinking){
+            if(fallback.retryWithoutThinking&&thinkingLevel!=null){
                 try{
-                    return callInteractions(apiKey,activeModel,systemInstruction,textInput,base64Jpegs,maxTokens,readTimeoutMs,false);
+                    return callInteractions(apiKey,activeModel,systemInstruction,textInput,base64Jpegs,maxTokens,readTimeoutMs,null);
                 }catch(InteractionsFallback second){
-                    return callGenerateContent(apiKey,activeModel,systemInstruction,textInput,base64Jpegs,maxTokens,readTimeoutMs);
+                    return callGenerateContent(apiKey,activeModel,systemInstruction,textInput,base64Jpegs,maxTokens,readTimeoutMs,thinkingLevel);
                 }
             }
-            return callGenerateContent(apiKey,activeModel,systemInstruction,textInput,base64Jpegs,maxTokens,readTimeoutMs);
+            return callGenerateContent(apiKey,activeModel,systemInstruction,textInput,base64Jpegs,maxTokens,readTimeoutMs,thinkingLevel);
         }
     }
 
@@ -231,7 +276,7 @@ final class GeminiAccount {
     }
 
     private String callInteractions(String apiKey,String activeModel,String systemInstruction,String textInput,
-                                    List<String> base64Jpegs,int maxTokens,int readTimeoutMs,boolean withThinking)throws Exception{
+                                    List<String> base64Jpegs,int maxTokens,int readTimeoutMs,String thinkingLevel)throws Exception{
         JSONArray input=new JSONArray();
         if(textInput!=null&&!textInput.isEmpty()){
             input.put(new JSONObject().put("type","text").put("text",textInput));
@@ -242,7 +287,7 @@ final class GeminiAccount {
             }
         }
         JSONObject genCfg=new JSONObject().put("max_output_tokens",maxTokens);
-        if(withThinking)genCfg.put("thinking_level","low");
+        if(thinkingLevel!=null&&!thinkingLevel.isEmpty())genCfg.put("thinking_level",thinkingLevel);
         JSONObject body=new JSONObject()
             .put("model",activeModel)
             .put("store",false)
@@ -261,7 +306,7 @@ final class GeminiAccount {
             int status=c.getResponseCode();
             String resp=readAll(status/100==2?c.getInputStream():c.getErrorStream(),512*1024);
             if(status==404)throw new InteractionsFallback(false);
-            if(status==400&&withThinking&&resp.toLowerCase(Locale.ROOT).contains("thinking"))
+            if(status==400&&thinkingLevel!=null&&resp.toLowerCase(Locale.ROOT).contains("thinking"))
                 throw new InteractionsFallback(true);
             if(status/100!=2){
                 String detail=extractError(resp);
@@ -277,7 +322,7 @@ final class GeminiAccount {
     }
 
     private String callGenerateContent(String apiKey,String activeModel,String systemInstruction,String textInput,
-                                       List<String> base64Jpegs,int maxTokens,int readTimeoutMs)throws Exception{
+                                       List<String> base64Jpegs,int maxTokens,int readTimeoutMs,String thinkingLevel)throws Exception{
         JSONArray parts=new JSONArray();
         if(textInput!=null&&!textInput.isEmpty()){
             parts.put(new JSONObject().put("text",textInput));
@@ -288,9 +333,13 @@ final class GeminiAccount {
                     .put("mime_type","image/jpeg").put("data",b64)));
             }
         }
+        JSONObject genCfg=new JSONObject().put("maxOutputTokens",maxTokens);
+        if(thinkingLevel!=null&&!thinkingLevel.isEmpty()){
+            genCfg.put("thinkingConfig",new JSONObject().put("thinkingLevel",thinkingLevel.toUpperCase(Locale.ROOT)));
+        }
         JSONObject body=new JSONObject()
             .put("contents",new JSONArray().put(new JSONObject().put("role","user").put("parts",parts)))
-            .put("generationConfig",new JSONObject().put("maxOutputTokens",maxTokens));
+            .put("generationConfig",genCfg);
         if(systemInstruction!=null&&!systemInstruction.isEmpty()){
             body.put("system_instruction",new JSONObject().put("parts",
                 new JSONArray().put(new JSONObject().put("text",systemInstruction))));
@@ -304,6 +353,9 @@ final class GeminiAccount {
             try(OutputStream out=c.getOutputStream()){out.write(bytes);}
             int status=c.getResponseCode();
             String resp=readAll(status/100==2?c.getInputStream():c.getErrorStream(),512*1024);
+            if(status==400&&thinkingLevel!=null&&resp.toLowerCase(Locale.ROOT).contains("thinking")){
+                return callGenerateContent(apiKey,activeModel,systemInstruction,textInput,base64Jpegs,maxTokens,readTimeoutMs,null);
+            }
             if(status/100!=2){
                 String detail=extractError(resp);
                 if(status==401||status==403)throw invalid("Gemini rejected the API key (HTTP "+status+")"+(detail.isEmpty()?"":": "+detail));

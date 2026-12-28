@@ -29,7 +29,6 @@ public final class PhoneTest extends Instrumentation {
             Context context=getTargetContext();
             check(context.getPackageName().equals("com.rangebook.phoneqa"),"Must run in test sandbox");
             LocalTrainingTest.main(new String[0]);
-            auth();
             UpdateTest.run(context);
             library(context);
             results.putString("result","PHONE_TESTS_PASSED");
@@ -39,31 +38,6 @@ public final class PhoneTest extends Instrumentation {
             results.putString("failure",writer.toString());
             finish(Activity.RESULT_CANCELED,results);
         }
-    }
-    private static String encode(byte[] value){return Base64.encodeToString(value,Base64.NO_WRAP|Base64.NO_PADDING|Base64.URL_SAFE);}
-    private static void auth()throws Exception{
-        String addr="127.0.0.1:5555",line="GET /auth/callback?state=test&code=demo&client_id=oaiapp_test HTTP/1.1";
-        check("oaiapp_test demo".equals(PlanAccount.callback(line,addr,addr,"test","dynamic_agent_client")),"dynamic client");
-        check(PlanAccount.callback(line,addr,addr,"wrong","dynamic_agent_client")==null,"state");
-        check(PlanAccount.callback(line,addr,addr,"test","another")==null,"registration");
-        check(PlanAccount.callback(line,"other",addr,"test","dynamic_agent_client")==null,"host");
-        String stream="data: {\"type\":\"response.output_text.delta\",\"delta\":\"Sample advice\"}\n";
-        reject(()->PlanAccount.readReview(new BufferedReader(new StringReader(stream))));
-        check(PlanAccount.readReview(new BufferedReader(new StringReader(stream+"data: {\"type\":\"response.completed\"}\n"))).equals("Sample advice"),"complete response");
-        KeyPairGenerator gen=KeyPairGenerator.getInstance("RSA");
-        gen.initialize(2048);
-        KeyPair keys=gen.generateKeyPair();
-        RSAPublicKey pub=(RSAPublicKey)keys.getPublic();
-        JSONArray jwks=new JSONArray().put(obj("kty","RSA","kid","one","n",encode(pub.getModulus().toByteArray()),"e",encode(pub.getPublicExponent().toByteArray())));
-        String data=encode(obj("alg","RS256","kid","one").toString().getBytes(StandardCharsets.UTF_8))+"."+
-            encode(obj("iss","https://auth.openai.com","nonce","challenge","exp",300,"aud","client","sub","subject").toString().getBytes(StandardCharsets.UTF_8));
-        Signature signer=Signature.getInstance("SHA256withRSA");
-        signer.initSign(keys.getPrivate());signer.update(data.getBytes(StandardCharsets.US_ASCII));
-        String jwt=data+"."+encode(signer.sign());
-        check(PlanAccount.verify(jwt,"client","challenge",jwks,200).getString("sub").equals("subject"),"ID token");
-        reject(()->PlanAccount.verify(jwt,"client","different",jwks,200));
-        reject(()->PlanAccount.verify(jwt,"client","challenge",jwks,300));
-        reject(()->PlanAccount.verify(jwt,"other","challenge",jwks,200));
     }
     private static void library(Context c)throws Exception{
         PhoneLibrary lib=new PhoneLibrary(c);
@@ -114,7 +88,8 @@ public final class PhoneTest extends Instrumentation {
         reject(()->lib.request(one,"coach",obj("op","confirm","confirmed",true,"ticket",preview.getString("ticket"))));
         check(lib.request(one,"coach",request.put("useProfile",true)).getString("training").contains("Practice"),"opt-in profile");
         check(lib.request(one,"coach/history",null).getString("advice").contains("median"),"statistical coaching");
-        new TestPlan().run(c,lib,one,request);
+        lib.getWritableDatabase().execSQL("INSERT INTO local_reviews VALUES(?,?,?)",
+            new Object[]{"rev1",one,obj("id","rev1","focus","Balance","review","Keep tempo steady.","provider","Google Gemini","model","gemini-helium").toString()});
         ByteArrayOutputStream archive=new ByteArrayOutputStream();
         PhoneBackup.write(lib,archive);
         lib.close();
@@ -125,7 +100,7 @@ public final class PhoneTest extends Instrumentation {
         reject(()->PhoneBackup.read(copy,new ByteArrayInputStream(Arrays.copyOf(archive.toByteArray(),120))));
         check(copy.profiles().length()==0,"restore rollback");
         PhoneBackup.read(copy,new ByteArrayInputStream(archive.toByteArray()));
-        check(copy.reviews(one).length()==1&&!copy.account.ready(),"saved reviews and credentials excluded");
+        check(copy.reviews(one).length()==1&&!copy.gemini.ready(),"saved reviews and credentials excluded");
         check(copy.profiles().length()==2&&copy.count()==2&&copy.limit()==2,"restore");
         check(Arrays.equals(mp4,Files.readAllBytes(copy.file(ids.getString(100)).toPath())),"movie intact");
         reject(()->PhoneBackup.read(copy,new ByteArrayInputStream(archive.toByteArray())));

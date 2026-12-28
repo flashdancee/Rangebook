@@ -46,7 +46,7 @@ final class PhoneSettings {
         a.add(v,flag,0,75);
         section(v,"Your range, in your pocket","Record, replay and train on this phone, even without Wi-Fi. Keep your favorite swings pinned on-device and optionally back up your archive to Google Drive.");
         a.add(v,a.button("Get started on this phone",INK,()->golfer(null)),0,52);
-        a.add(v,a.button("Restore a phone backup",Color.WHITE,()->document(false)),0,48);
+        a.add(v,a.button("Restore a phone backup",SURFACE2,()->document(false)),0,48);
         welcome=dialog("Rangebook",v);
         welcome.setCanceledOnTouchOutside(false);
         welcome.setOnCancelListener(d->a.finish());
@@ -58,7 +58,7 @@ final class PhoneSettings {
         a.localProfile(id);
     }
     void golfer(JSONObject existing){
-        if(a.recording()){note("Stop the camera before editing golfers.");return;}
+        if(a.cameraRunning()){note("Stop the camera before editing golfers.");return;}
         LinearLayout v=panel();
         EditText name=new EditText(a);
         name.setSingleLine();name.setHint("Golfer name");
@@ -84,14 +84,27 @@ final class PhoneSettings {
     void connectivityDialog(){
         LinearLayout v=panel();
         boolean sqOn=a.squareConnected();
-        section(v,"Square launch monitor",sqOn
-            ?"● Connected  ·  "+a.squareStatusText()+"\nShots automatically save launch metrics and trigger swing video capture when the camera is on."
-            :"Connect your Square Home Edition launch monitor over Bluetooth to auto-record shot stats and trigger slow-mo swing clips.");
+        String savedName=a.savedSquareName();
+        String savedAddr=a.savedSquareAddress();
+        String sqDesc=sqOn
+            ?"● Connected  ·  "+a.squareStatusText()+"\nStays connected across golfer switches (LH/RH updates automatically) and short app switches."
+            :!savedAddr.isEmpty()
+                ?"Last paired: "+(savedName.isEmpty()?"Square monitor":savedName)+"\nTap Reconnect for 1-tap direct pairing without scanning."
+                :"Connect your Square Home / Omni launch monitor over Bluetooth to auto-record ball & club-sticker stats and trigger slow-mo clips.";
+        section(v,"Square launch monitor",sqDesc);
         AlertDialog d=dialog("Connectivity",v);
-        a.add(v,a.button(sqOn?"Disconnect Square":"Connect Square launch monitor",sqOn?SURFACE2:GREEN,()->{
+        String primaryLabel=sqOn?"Disconnect Square"
+            :(!savedAddr.isEmpty()?"Reconnect "+(savedName.isEmpty()?"Square":savedName):"Connect Square launch monitor");
+        a.add(v,a.button(primaryLabel,sqOn?SURFACE2:GREEN,()->{
             d.dismiss();
             a.toggleSquare();
         }),0,50);
+        if(!sqOn&&!savedAddr.isEmpty()){
+            a.add(v,a.button("Scan for a different monitor",SURFACE2,()->{
+                d.dismiss();
+                a.scanNewSquare();
+            }),0,46);
+        }
         section(v,"Capture preferences","Square saves 3 seconds each side by default. Manual saves use 10 seconds.");
         CheckBox longer=new CheckBox(a),voice=new CheckBox(a);
         longer.setText("Long Square clips · 10 s each side");
@@ -147,19 +160,6 @@ final class PhoneSettings {
         d.setButton(AlertDialog.BUTTON_NEGATIVE,"Done",(DialogInterface.OnClickListener)null);
         d.show();
     }
-    private void aiCoachDialog(){
-        LinearLayout v=panel();
-        String aiStatus=store.coach.connected()
-            ?"Active: "+store.coach.providerName()+" ("+store.coach.activeModel()+")"
-            :"Connect Google Gemini (API key) or ChatGPT for swing reviews and voice-guided Active Coach Sessions.";
-        section(v,"AI Coach",aiStatus);
-        AlertDialog d=dialog("AI Coach",v);
-        a.add(v,a.button(store.gemini.ready()?"Manage Google Gemini":"Connect Google Gemini",
-            store.gemini.ready()?SURFACE2:GREEN,()->{d.dismiss();a.geminiOptions();}),0,48);
-        a.add(v,a.button(store.account.ready()?"Manage ChatGPT":"Connect ChatGPT",SURFACE2,()->{d.dismiss();a.accountOptions();}),0,48);
-        d.setButton(AlertDialog.BUTTON_NEGATIVE,"Done",(DialogInterface.OnClickListener)null);
-        d.show();
-    }
     private void storageDriveDialog(){
         LinearLayout v=panel();
         AlertDialog d=dialog("Storage & Google Drive",v);
@@ -212,8 +212,8 @@ final class PhoneSettings {
 
         String aiSub=store.coach.connected()
             ?store.coach.providerName()+" · "+store.coach.activeModel()
-            :"Connect Google Gemini or ChatGPT";
-        a.add(v,hubRow("AI Coach",aiSub,store.coach.connected(),()->{d.dismiss();aiCoachDialog();}),0,-2);
+            :"Connect Google Gemini API key";
+        a.add(v,hubRow("AI Coach",aiSub,store.coach.connected(),()->{d.dismiss();a.geminiOptions();}),0,-2);
 
         DriveArchive drive=store.drive;
         String storageSub=store.count()+"/"+store.limit()+" videos · "+store.pinnedCount()+" ★"
@@ -230,7 +230,7 @@ final class PhoneSettings {
         GeminiAccount gem=store.gemini;
         LinearLayout v=panel();
         v.addView(a.text("Connect Google AI Studio with a Gemini API key. Keys are encrypted with Android Keystore and never leave this phone except to call Google’s Gemini API.",13,MUTED));
-        a.add(v,a.button("Get a Gemini API key (Google AI Studio)",Color.WHITE,()->{
+        a.add(v,a.button("Get a Gemini API key (Google AI Studio)",SURFACE2,()->{
             try{a.startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://aistudio.google.com/apikey")));}
             catch(ActivityNotFoundException e){note("Open https://aistudio.google.com/apikey in your browser.");}
         }),0,46);
@@ -243,7 +243,7 @@ final class PhoneSettings {
         String[] modelChoices=gem.availableModels();
         int[] modelIdx={0};
         for(int i=0;i<modelChoices.length;i++)if(modelChoices[i].equals(gem.model()))modelIdx[0]=i;
-        Button modelBtn=a.button("Model  ·  "+modelChoices[modelIdx[0]]+"  ▾",Color.WHITE,()->{});
+        Button modelBtn=a.button("Model  ·  "+modelChoices[modelIdx[0]]+"  ▾",SURFACE2,()->{});
         modelBtn.setOnClickListener(view->a.choose("Gemini model",modelChoices,modelIdx[0],i->{
             modelIdx[0]=i;
             modelBtn.setText("Model  ·  "+modelChoices[i]+"  ▾");
@@ -254,7 +254,6 @@ final class PhoneSettings {
         a.add(v,a.button("Test & save Gemini",INK,()->{
             try{
                 gem.configure(keyField.getText().toString(),modelChoices[modelIdx[0]]);
-                store.coach.setPreferredProvider("gemini");
             }catch(Exception e){note(e.getMessage()!=null?e.getMessage():"Check your Gemini API key.");return;}
             AlertDialog wait=new AlertDialog.Builder(a).setTitle("Testing Gemini…")
                 .setMessage("Checking API key and available models…")
@@ -285,13 +284,7 @@ final class PhoneSettings {
             wait.setOnDismissListener(dw->{if(!job.isDone())job.cancel(true);});
         }),0,48);
         if(gem.ready()){
-            a.add(v,a.button("Use Gemini as default AI",GREEN,()->{
-                store.coach.setPreferredProvider("gemini");
-                dialog.dismiss();
-                note("Switched active AI coach to Google Gemini.");
-                if(changed!=null)changed.run();
-            }),0,46);
-            a.add(v,a.button("Disconnect Gemini",Color.WHITE,()->{
+            a.add(v,a.button("Disconnect Gemini",SURFACE2,()->{
                 gem.disconnect();
                 dialog.dismiss();
                 note("Google Gemini disconnected.");
@@ -342,7 +335,7 @@ final class PhoneSettings {
                 dialog.dismiss();
                 a.syncCloud(true);
             }),0,48);
-            a.add(v,a.button("Test connection",Color.WHITE,()->{
+            a.add(v,a.button("Test connection",SURFACE2,()->{
                 note("Checking Google Drive…");
                 drive.testConnection(err->a.runOnUiThread(()->{
                     if(a.isDestroyed())return;

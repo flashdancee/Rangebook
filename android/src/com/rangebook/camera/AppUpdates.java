@@ -34,7 +34,7 @@ final class AppUpdates {
         });
         form.addView(daily);
         a.add(form,a.button(available()?"Update available · Check GitHub":"Check GitHub for updates",
-            available()?GREEN:Color.WHITE,this::check),0,48);
+            available()?GREEN:SURFACE2,this::check),0,48);
     }
     static boolean due(long now,long previous){
         return previous==0||previous>now||now-previous>=TimeUnit.DAYS.toMillis(1);

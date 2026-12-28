@@ -3,7 +3,6 @@ package com.rangebook.camera;
 import android.app.AlertDialog;
 import android.graphics.*;
 import android.text.TextUtils;
-import android.util.Base64;
 import android.view.*;
 import android.widget.*;
 import java.text.DateFormat;
@@ -11,10 +10,8 @@ import java.util.*;
 import org.json.*;
 import static com.rangebook.camera.MainActivity.*;
 
-/** The only path to confirmation is a displayed, complete studio preview. */
+/** Active Coach Session, history accordion, follow-up Q&A, and Gemini coaching orchestration. */
 final class Coach {
-    private static final String[] GOALS={"General improvement","Contact","Direction","Distance and power",
-        "Slice or hook","Balance","Tempo"};
     private final ReviewHub hub;
     private final MainActivity a;
     private final Set<String> watching=new HashSet<>();
@@ -22,7 +19,7 @@ final class Coach {
     private JSONObject progress;
     private ScrollView scroll;
     private LinearLayout feed;
-    private int generation;
+    private int generation,sessionOwner;
     private boolean loading,loaded;
     private String error="",advice="";
     private final Runnable poll=this::fetch;
@@ -31,7 +28,7 @@ final class Coach {
     private boolean hardwareExpanded=false,cueExpanded=false,statsExpanded=false;
     private final Set<String> expandedReviews=new HashSet<>();
     private String lastSessionReviewId="";
-    // Active Coach Session state (multi-block coaching with voice-to-text feel)
+    // Active Coach Session state (persisted per golfer across restarts)
     private boolean sessionActive,sessionBusy;
     private int sessionNumber=1,sessionBlock=1,sessionTarget=10;
     private long sessionBlockStart;
@@ -39,7 +36,7 @@ final class Coach {
     private CoachPhysics.BlockSummary priorBlockSummary;
     private boolean sessionUseRecent;
     // Live mini camera alignment preview in Coach tab
-    private AlignmentPreview alignmentView;
+    private CoachReviewDialog.AlignmentPreview alignmentView;
     private Bitmap previewBuffer;
     private final Runnable previewTick=new Runnable(){
         public void run(){
@@ -55,11 +52,71 @@ final class Coach {
     };
 
     Coach(ReviewHub hub){this.hub=hub;a=hub.a;}
+    boolean isLoaded(){return loaded;}
+    JSONArray savedReviews(){return reviews;}
+    void fetchNow(){fetch();}
+    void watchJob(String id){
+        ++generation;loading=false;
+        watching.add(id);
+        hub.note("Review queued. Keep practising or open Coach.");
+        fetch();
+    }
+    private String sessionKey(int owner){return "active_session_"+owner;}
+    private void saveSession(){
+        if(hub.owner<=0)return;
+        if(!sessionActive){
+            a.phone.aiPrefs.edit().remove(sessionKey(hub.owner)).apply();
+            return;
+        }
+        try{
+            JSONObject s=new JSONObject()
+                .put("sessionNumber",sessionNumber)
+                .put("sessionBlock",sessionBlock)
+                .put("sessionTarget",sessionTarget)
+                .put("sessionBlockStart",sessionBlockStart)
+                .put("sessionClub",sessionClub)
+                .put("sessionSport",sessionSport)
+                .put("sessionFeel",sessionFeel)
+                .put("sessionCue",sessionCue)
+                .put("lastSessionReviewId",lastSessionReviewId)
+                .put("sessionUseRecent",sessionUseRecent);
+            a.phone.aiPrefs.edit().putString(sessionKey(hub.owner),s.toString()).apply();
+        }catch(Exception ignored){}
+    }
+    private void restoreSession(){
+        if(hub.owner<=0||sessionOwner==hub.owner)return;
+        sessionOwner=hub.owner;
+        String raw=a.phone.aiPrefs.getString(sessionKey(hub.owner),"");
+        if(raw.isEmpty()){
+            sessionActive=false;sessionBusy=false;
+            return;
+        }
+        try{
+            JSONObject s=new JSONObject(raw);
+            sessionActive=true;
+            sessionBusy=false;
+            sessionNumber=Math.max(1,s.optInt("sessionNumber",1));
+            sessionBlock=Math.max(1,s.optInt("sessionBlock",1));
+            sessionTarget=s.optInt("sessionTarget",10)==5?5:10;
+            sessionBlockStart=s.optLong("sessionBlockStart",System.currentTimeMillis());
+            sessionClub=s.optString("sessionClub","ALL");
+            sessionSport=s.optString("sessionSport","None");
+            sessionFeel=s.optString("sessionFeel","");
+            sessionCue=s.optString("sessionCue","");
+            lastSessionReviewId=s.optString("lastSessionReviewId","");
+            sessionUseRecent=s.optBoolean("sessionUseRecent",false);
+            priorBlockSummary=null;
+        }catch(Exception e){
+            sessionActive=false;
+            a.phone.aiPrefs.edit().remove(sessionKey(hub.owner)).apply();
+        }
+    }
     void reset(){
         watching.clear();
         stopPreview();
         if(previewBuffer!=null&&!previewBuffer.isRecycled())previewBuffer.recycle();
         previewBuffer=null;
+        sessionOwner=0;
         sessionActive=false;sessionBusy=false;sessionFeel="";sessionCue="";lastSessionReviewId="";priorBlockSummary=null;
         subTab=0;hardwareExpanded=false;cueExpanded=false;statsExpanded=false;expandedReviews.clear();
         invalidate();
@@ -77,7 +134,7 @@ final class Coach {
         hub.main.removeCallbacks(previewTick);
         alignmentView=null;
     }
-    private void startPreview(AlignmentPreview view){
+    private void startPreview(CoachReviewDialog.AlignmentPreview view){
         hub.main.removeCallbacks(previewTick);
         alignmentView=view;
         if(view!=null&&hub.historyVisible()&&hub.foreground&&a.cameraRunning()){
@@ -90,6 +147,7 @@ final class Coach {
     }
     void hardwareChanged(){if(hub.historyVisible())render();}
     void show(LinearLayout parent){
+        restoreSession();
         feed=hub.panel();
         scroll=hub.scroll(feed);
         parent.addView(scroll,-1,-1);
@@ -172,22 +230,6 @@ final class Coach {
         if(field.equals("speed"))return ReviewHub.fmt(value)+" mph";
         return ReviewHub.fmt(Math.abs(value))+"°"+(value==0?"":value>0?" R":" L");
     }
-    private void snapshot(){
-        // The studio groups and deduplicates the practice readings, including shots without video.
-        if(progress==null||progress.optJSONObject("recent")==null)return;
-        JSONObject recent=progress.optJSONObject("recent"),prior=progress.optJSONObject("prior");
-        LinearLayout card=hub.panel();
-        android.graphics.drawable.GradientDrawable background=new android.graphics.drawable.GradientDrawable();
-        background.setCornerRadius(a.dp(14));
-        background.setColor(0xffe8efda);
-        card.setBackground(background);
-        card.addView(hub.caption("LOCAL PRACTICE   ·   "+progress.optString("club")+"   ·   "+progress.optString("hand")));
-        progressRow(card,"Median","Latest 5","Previous 5",true);
-        progressRow(card,"Ball speed",reading(recent,"speed"),reading(prior,"speed"),false);
-        progressRow(card,"Spin axis",reading(recent,"axis"),reading(prior,"axis"),false);
-        card.addView(a.text("From practice readings only. No AI used.",12,MUTED));
-        a.add(feed,card,0,-2);
-    }
     private static String shortDate(JSONObject r){
         return DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT)
             .format(new Date(r.optLong("created")*1000));
@@ -224,8 +266,6 @@ final class Coach {
     }
     private void renderProviderFooter(){
         PhoneCoach phoneCoach=a.phone.coach;
-        GeminiAccount gem=a.phone.gemini;
-        PlanAccount account=a.phone.account;
         LinearLayout row=a.line(true);
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
         bg.setCornerRadius(a.dp(13));
@@ -235,23 +275,13 @@ final class Coach {
         row.setPadding(a.dp(12),a.dp(8),a.dp(8),a.dp(8));
         row.setGravity(Gravity.CENTER_VERTICAL);
         String label=phoneCoach.connected()
-            ?"AI: "+phoneCoach.providerName()+" · "+phoneCoach.activeModel()
-            :"AI coach: Not connected";
+            ?"Gemini · "+phoneCoach.activeModel()
+            :"Google Gemini: Not connected";
         TextView info=a.text(label,13,phoneCoach.connected()?MUTED:WARN);
         info.setMaxLines(1);
         info.setEllipsize(TextUtils.TruncateAt.END);
         a.add(row,info,1,-2);
-        Button btn=a.button(phoneCoach.connected()?"Switch":"Connect",phoneCoach.connected()?SURFACE2:GREEN,()->{
-            ArrayList<String> opts=new ArrayList<>();
-            opts.add(gem.ready()?"Google Gemini settings":"Connect Google Gemini");
-            opts.add(account.ready()?"ChatGPT settings":account.active()?"ChatGPT (signing in…)":"Connect ChatGPT");
-            if(account.ready())opts.add("Manage ChatGPT usage");
-            a.choose("AI coach provider",opts.toArray(new String[0]),phoneCoach.useGemini()?0:1,i->{
-                if(i==0)a.geminiOptions();
-                else if(i==1)a.accountOptions();
-                else if(i==2)new PlanMenu(a,()->{}).manage();
-            });
-        });
+        Button btn=a.button(phoneCoach.connected()?"Model":"Connect",phoneCoach.connected()?SURFACE2:GREEN,a::geminiOptions);
         row.addView(btn,a.dp(86),a.dp(34));
         a.add(feed,row,0,-2);
     }
@@ -435,7 +465,6 @@ final class Coach {
         String handBadge=a.left()?"LH":"RH";
         hTitle.addView(hub.caption(hub.golfer+"   ·   "+handBadge+"   ·   "+reviews.length()+" SAVED"));
         a.add(header,hTitle,1,-2);
-        header.addView(a.button("Refresh",Color.WHITE,()->{hub.refresh();fetch();}),a.dp(84),a.dp(42));
         feed.addView(header);
         renderSubTabs();
         if(!error.isEmpty())feed.addView(a.text(error,14,INK));
@@ -449,241 +478,8 @@ final class Coach {
         }
         if(y>0)scroll.post(()->scroll.scrollTo(0,y));
     }
-    private Button pick(String name,String[] values,int[] choices,int field){
-        Button b=a.button(name+"  ·  "+values[choices[field]]+"   ▾",Color.WHITE,()->{});
-        b.setOnClickListener(v->a.choose(name,values,choices[field],index->{
-            choices[field]=index;
-            b.setText(name+"  ·  "+values[index]+"   ▾");
-        }));
-        return b;
-    }
-    private int match(String[] values,String text){
-        for(int i=1;i<values.length;i++)if(values[i].equalsIgnoreCase(text))return i;
-        return 0;
-    }
     void setup(JSONObject[] shots,double[] hits){
-        LinearLayout form=hub.panel();
-        form.addView(hub.caption(hub.golfer+"   ·   PHONE PREVIEW"));
-        form.addView(a.text("Choose what to work on. No frames go to an AI provider until you confirm the preview.",14,MUTED));
-        int[] goal={0};
-        a.add(form,pick("Focus",GOALS,goal,0),0,52);
-        CheckBox training=new CheckBox(a);
-        training.setText("Include training goals, cues and progress");
-        training.setTextColor(INK);
-        training.setTextSize(14);
-        training.setMinHeight(a.dp(48));
-        form.addView(training);
-        form.addView(a.text("Optional for this review only. Check the exact details with the frames before sending.",13,MUTED));
-        String[] previous={""};
-        Button context=a.button("Previous review  ·  None   ▾",Color.WHITE,()->{});
-        TextView quote=a.text("",13,MUTED);
-        context.setOnClickListener(v->{
-            if(!loaded){fetch();hub.note("Loading history. Try again shortly.");return;}
-            if(reviews.length()==0){hub.note("No previous reviews for this golfer.");return;}
-            JSONArray items=reviews;
-            String[] labels=new String[items.length()+1];
-            labels[0]="None";
-            int selected=0;
-            for(int i=0;i<items.length();i++){
-                JSONObject r=items.optJSONObject(i);
-                labels[i+1]=r.optString("focus")+"\n"+label(r);
-                if(r.optString("id").equals(previous[0]))selected=i+1;
-            }
-            a.choose("Include one previous review",labels,selected,i->{
-                JSONObject r=i==0?null:items.optJSONObject(i-1);
-                previous[0]=r==null?"":r.optString("id");
-                context.setText("Previous review  ·  "+(r==null?"None":r.optString("focus"))+"   ▾");
-                quote.setText(r==null?"":r.optString("review"));
-            });
-        });
-        a.add(form,context,0,52);
-        form.addView(quote);
-        String[] hands={"Omit","RH","LH"},views={"Omit","Face on","Down the line"};
-        String[] clubs=new String[a.clubs.length+1];
-        clubs[0]="Omit";
-        System.arraycopy(a.clubs,0,clubs,1,a.clubs.length);
-        int[][] fields=new int[shots.length][3];
-        for(int i=0;i<shots.length;i++){
-            JSONObject shot=shots[i];
-            form.addView(hub.title((shots.length>1?(i==0?"A   ·   ":"B   ·   "):"")+ReviewHub.date(shot),17));
-            int[] f=fields[i];
-            f[0]=match(clubs,shot.optString("club"));
-            if(f[0]==0)f[0]=Arrays.asList(Square.CLUBS).indexOf(shot.optString("club"))+1;
-            f[1]=match(hands,shot.optString("hand"));
-            if(f[1]==0)f[1]=a.left()?2:1;
-            f[2]=match(views,shot.optString("view"));
-            a.pair(form,pick("Club",clubs,f,0),pick("Hand",hands,f,1));
-            a.add(form,pick("View",views,f,2),0,48);
-            form.addView(a.text(hits[i]<0?"Even spacing across the clip":String.format(Locale.US,"Impact cue   ·   %.3f s",hits[i]),13,MUTED));
-        }
-        int owner=hub.owner;
-        new AlertDialog.Builder(a).setTitle("Swing review").setView(hub.scroll(form))
-            .setNegativeButton("Cancel",null).setPositiveButton("Preview frames",(d,which)->{
-                if(owner!=hub.owner)return;
-                try{
-                    JSONArray clips=new JSONArray();
-                    for(int i=0;i<shots.length;i++){
-                        int[] f=fields[i];
-                        clips.put(new JSONObject().put("id",shots[i].getString("id")).put("key",shots[i].getString("key"))
-                            .put("impact",hits[i]>=0?hits[i]:JSONObject.NULL)
-                            .put("club",f[0]==0?"":Square.CLUBS[f[0]-1]).put("view",f[2]==0?"":views[f[2]])
-                            .put("hand",f[1]==0?"":hands[f[1]]));
-                    }
-                    JSONObject body=new JSONObject().put("op","preview").put("focus",GOALS[goal[0]]).put("clips",clips);
-                    if(training.isChecked())body.put("useProfile",true);
-                    if(!previous[0].isEmpty())body.put("previous",previous[0]);
-                    preview(body,shots.length);
-                }catch(JSONException e){hub.note("Refresh Swings first.");}
-            }).show();
-        fetch();
-    }
-    private void preview(JSONObject body,int count){
-        AlertDialog wait=new AlertDialog.Builder(a).setTitle("Preparing frames…")
-            .setMessage("Selecting six frames on this phone. Nothing has been sent.")
-            .setNegativeButton("Cancel",null).show();
-        hub.call("coach",body,data->{
-            if(!wait.isShowing())return;
-            wait.dismiss();
-            try{consent(data,count);}
-            catch(Exception e){hub.note("Preview incomplete. No review was sent.");}
-        },e->{
-            if(!wait.isShowing())return;
-            wait.dismiss();
-            hub.note(ReviewHub.problem(e));
-        });
-    }
-    private String readings(JSONObject launch) throws JSONException {
-        ArrayList<String> parts=new ArrayList<>();
-        String[] names={"hand","club","view","speed","vla","hla","axis","spin","path","face","faceToPath","attack","loft","smash"};
-        String[] units={"","",""," m/s ball speed","° launch","° start","° spin axis"," rpm","° path","° face","° face-to-path","° AoA","° loft"," smash"};
-        for(int i=0;i<names.length;i++)if(launch.has(names[i]))parts.add(launch.getString(names[i])+units[i]);
-        return parts.isEmpty()?"No launch data or club details":String.join("   ·   ",parts);
-    }
-    private void consent(JSONObject data,int count)throws Exception{
-        String ticket=data.getString("ticket"),provider=data.getString("destination");
-        JSONArray sheets=data.getJSONArray("sheets");
-        if(sheets.length()!=count||ticket.isEmpty()||provider.isEmpty())throw new JSONException("Incomplete preview");
-        LinearLayout form=hub.panel();
-        form.addView(hub.title(data.getString("focus"),20));
-        form.addView(a.text(provider+"   ·   "+data.getString("model"),14,INK));
-        form.addView(a.text(data.optBoolean("connected")
-            ?"Using "+provider+"   ·   "+data.optString("model")
-            :"Connect Google Gemini or ChatGPT in Coach to send a review.",14,MUTED));
-        for(int i=0;i<count;i++){
-            JSONObject sheet=sheets.getJSONObject(i);
-            byte[] jpeg=Base64.decode(sheet.getString("image"),Base64.DEFAULT);
-            BitmapFactory.Options options=new BitmapFactory.Options();
-            options.inJustDecodeBounds=true;
-            BitmapFactory.decodeByteArray(jpeg,0,jpeg.length,options);
-            if(options.outWidth<=0||options.outHeight<=0||options.outWidth>2304||options.outHeight>1600)throw new JSONException("Unexpected sheet size");
-            Bitmap bitmap=BitmapFactory.decodeByteArray(jpeg,0,jpeg.length);
-            if(bitmap==null)throw new JSONException("Missing image");
-            form.addView(hub.caption((i==0?"A":"B")+"   ·   SIX FRAMES   ·   TAP TO ENLARGE"));
-            ImageView image=new ImageView(a);
-            image.setImageBitmap(bitmap);
-            image.setAdjustViewBounds(true);
-            image.setContentDescription("Six swing frames in time order. Tap to enlarge.");
-            image.setOnClickListener(v->{
-                ImageView large=new ImageView(a);
-                large.setImageBitmap(bitmap);
-                large.setAdjustViewBounds(true);
-                HorizontalScrollView strip=new HorizontalScrollView(a);
-                strip.addView(large,a.dp(768),a.dp(Math.round(768f*bitmap.getHeight()/bitmap.getWidth())));
-                ScrollView vertical=new ScrollView(a);
-                vertical.addView(strip);
-                new AlertDialog.Builder(a).setView(vertical).setNegativeButton("Back",null).show();
-            });
-            a.add(form,image,0,-2);
-            form.addView(a.text(readings(sheet.getJSONObject("launch")),14,INK));
-            JSONArray offsets=sheet.optJSONArray("offsets");
-            form.addView(a.text(offsets==null?"Even spacing across the clip":"Seconds from impact   "+offsets.join(", "),13,MUTED));
-        }
-        String training=data.optString("training","");
-        if(!training.isEmpty()){
-            form.addView(hub.caption("INCLUDED TRAINING DETAILS"));
-            form.addView(a.text(training,14,INK));
-        }
-        String context=data.optString("context","");
-        if(!context.isEmpty()){
-            form.addView(hub.caption("INCLUDED PREVIOUS REVIEW"));
-            form.addView(a.text(context,14,INK));
-        }
-        form.addView(a.text("Share these frames, details, focus and any displayed context with "+provider+
-            "? Get permission from everyone pictured. The full video stays in your library. Preview expires in three minutes.",14,INK));
-        int owner=hub.owner;
-        if(!data.optBoolean("connected")){
-            new AlertDialog.Builder(a).setTitle("Local preview").setView(hub.scroll(form))
-                .setPositiveButton("Connect Gemini",(d,i)->a.geminiOptions())
-                .setNeutralButton("ChatGPT",(d,i)->a.accountOptions())
-                .setNegativeButton("Close",null).show();
-            return;
-        }
-        Button send=a.button("Send to "+provider,INK,()->{});
-        a.add(form,send,0,52);
-        AlertDialog dialog=new AlertDialog.Builder(a).setTitle("Confirm AI review").setView(hub.scroll(form))
-            .setNegativeButton("Cancel",null).show();
-        send.setOnClickListener(v->{
-            send.setEnabled(false);
-            dialog.dismiss();
-            if(owner!=hub.owner)return;
-            try{
-                JSONObject confirmation=new JSONObject().put("op","confirm").put("confirmed",true)
-                    .put("ticket",ticket).put("background",true);
-                hub.call("coach",confirmation,result->{
-                    String id=result.optString("job");
-                    if(id.isEmpty()){hub.note("Check Coach history for your result.");return;}
-                    ++generation;loading=false;
-                    watching.add(id);
-                    hub.note("Review queued. Keep practising or open Coach.");
-                    fetch();
-                },e->hub.note(ReviewHub.problem(e)+" Check Coach before retrying."));
-            }catch(JSONException e){hub.note("Open a new preview.");}
-        });
-    }
-
-    private static final class AlignmentPreview extends View {
-        private Bitmap frame;
-        private final Paint imgPaint=new Paint(Paint.FILTER_BITMAP_FLAG);
-        private final Paint guidePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint badgeBg=new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint badgeText=new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF dst=new RectF();
-        private final float density;
-
-        AlignmentPreview(MainActivity a){
-            super(a);
-            density=a.getResources().getDisplayMetrics().density;
-            setBackgroundColor(0xff081f19);
-            guidePaint.setStyle(Paint.Style.STROKE);
-            guidePaint.setColor(0x99d6f879);
-            guidePaint.setStrokeWidth(1.5f*density);
-            guidePaint.setPathEffect(new DashPathEffect(new float[]{8f*density,6f*density},0));
-            badgeBg.setColor(0xb8103a29);
-            badgeText.setColor(GREEN);
-            badgeText.setTextSize(11f*density);
-            badgeText.setTypeface(Typeface.DEFAULT_BOLD);
-        }
-        void setFrame(Bitmap b){frame=b;invalidate();}
-        @Override protected void onDraw(Canvas c){
-            int w=getWidth(),h=getHeight();
-            if(w<1||h<1)return;
-            if(frame!=null&&!frame.isRecycled()){
-                float scale=Math.min(w/(float)frame.getWidth(),h/(float)frame.getHeight());
-                float dw=frame.getWidth()*scale,dh=frame.getHeight()*scale;
-                float left=(w-dw)/2f,top=(h-dh)/2f;
-                dst.set(left,top,left+dw,top+dh);
-                c.drawBitmap(frame,null,dst,imgPaint);
-            }
-            // Subtle alignment guides: vertical center line + ball/feet baseline
-            c.drawLine(w/2f,h*.08f,w/2f,h*.92f,guidePaint);
-            c.drawLine(w*.12f,h*.78f,w*.88f,h*.78f,guidePaint);
-            // Small live badge
-            float pad=6f*density;
-            String label="ALIGNMENT PREVIEW · TAP TO ENLARGE";
-            float tw=badgeText.measureText(label);
-            c.drawRoundRect(pad,pad,pad*3+tw,pad*3+12f*density,6f*density,6f*density,badgeBg);
-            c.drawText(label,pad*2,pad*2+10f*density,badgeText);
-        }
+        CoachReviewDialog.setup(this,hub,shots,hits);
     }
 
     private LinearLayout kpiTile(String label,String value,String sub,boolean accentSub){
@@ -713,19 +509,28 @@ final class Coach {
         return tile;
     }
 
-    private void renderTelemetryGrid(LinearLayout card,CoachPhysics.BlockSummary s,int count,int target){
+    private void renderTelemetryGrid(LinearLayout card,CoachPhysics.BlockSummary s,List<CoachPhysics.Shot> shots,int count,int target){
+        int fairways=0,tracked=0;
+        for(CoachPhysics.Shot sh:shots){
+            if(Double.isFinite(sh.offlineYds)){tracked++;if(Math.abs(sh.offlineYds)<=15.0)fairways++;}
+        }
+        boolean speedBest=Double.isFinite(s.bestSpeed)&&count>1;
         String speedVal=Double.isFinite(s.medSpeed)?String.format(Locale.US,"%.1f mph",s.medSpeed):"—";
-        String speedSub=Double.isFinite(s.bestSpeed)&&count>1?String.format(Locale.US,"Best %.1f mph",s.bestSpeed):count==0?"Waiting for shot":"1 shot recorded";
+        String speedSub=speedBest?String.format(Locale.US,"★ Best %.1f mph",s.bestSpeed)
+            :count==0?"Waiting for shot":"1 shot recorded";
+        boolean inFairway=Double.isFinite(s.medOffline)&&Math.abs(s.medOffline)<=15.0;
         String carryVal=Double.isFinite(s.medCarry)?String.format(Locale.US,"%.0f yd",s.medCarry):"—";
-        String carrySub=Double.isFinite(s.medOffline)?TrainingMath.side(s.medOffline)+(Math.abs(s.medOffline)<=15?" · Fairway":"")
+        String carrySub=tracked>0
+            ?(inFairway?"✓ "+fairways+"/"+tracked+" Fairway · ":"")+TrainingMath.side(s.medOffline)
+                +(Double.isFinite(s.bestCarry)&&count>1?String.format(Locale.US," · ★ %.0f",s.bestCarry):"")
             :(s.videoCount>0?s.videoCount+" video"+(s.videoCount==1?"":"s"):"No launch data");
         String spinVal=Double.isFinite(s.medSpin)?Math.round(s.medSpin)+" rpm":"—";
         String spinSub=(Double.isFinite(s.medVla)?String.format(Locale.US,"Launch %.1f°",s.medVla):"Launch —")
             +(Double.isFinite(s.medAxis)?String.format(Locale.US," · %.0f°",s.medAxis):"");
 
         LinearLayout row1=a.line(true);
-        a.add(row1,kpiTile("BALL SPEED",speedVal,speedSub,Double.isFinite(s.medSpeed)),1,-2);
-        a.add(row1,kpiTile("CARRY / OFFLINE",carryVal,carrySub,Double.isFinite(s.medOffline)&&Math.abs(s.medOffline)<=15),1,-2);
+        a.add(row1,kpiTile("BALL SPEED",speedVal,speedSub,speedBest||Double.isFinite(s.medSpeed)),1,-2);
+        a.add(row1,kpiTile("CARRY / WINDOW",carryVal,carrySub,inFairway),1,-2);
         card.addView(row1);
 
         LinearLayout row2=a.line(true);
@@ -808,7 +613,7 @@ final class Coach {
                 a.button(a.cameraLensLabel()+"  ▾",SURFACE2,a::chooseCameraFromCoach));
         }else{
             box.addView(a.text("● Video ON  ·  "+a.cameraStatusText(),12,MUTED));
-            AlignmentPreview preview=new AlignmentPreview(a);
+            CoachReviewDialog.AlignmentPreview preview=new CoachReviewDialog.AlignmentPreview(a);
             preview.setContentDescription("Live camera alignment preview. Tap to open full viewfinder.");
             preview.setOnClickListener(v->hub.practice());
             a.add(box,preview,0,188);
@@ -874,6 +679,7 @@ final class Coach {
                     int idx=clubIndexForCode(latestClub);
                     if(idx>=0)a.setClub(idx);
                     sessionClub=latestClub;
+                    saveSession();
                     render();
                 }),0,42);
             }
@@ -938,7 +744,7 @@ final class Coach {
         }
 
         // 4-Tile Telemetry Metric Grid
-        renderTelemetryGrid(card,summary,shots.size(),sessionTarget);
+        renderTelemetryGrid(card,summary,shots,shots.size(),sessionTarget);
         if(!summary.flags.isEmpty()){
             StringBuilder flagText=new StringBuilder();
             for(String f:summary.flags)flagText.append("• ").append(f).append('\n');
@@ -959,7 +765,7 @@ final class Coach {
         if(!sessionFeel.isEmpty()){
             View gap=new View(a);
             feelRow.addView(gap,a.dp(4),1);
-            Button clrBtn=a.button("×",PAPER,()->{sessionFeel="";render();});
+            Button clrBtn=a.button("×",PAPER,()->{sessionFeel="";saveSession();render();});
             feelRow.addView(clrBtn,a.dp(32),a.dp(32));
         }
         card.addView(feelRow);
@@ -968,6 +774,7 @@ final class Coach {
         Button mic=a.button("🎤  Speak how it felt",GREEN,()->a.listenForSpeech(
             "How did those "+Math.max(1,shots.size())+" shots feel?",sessionFeel,spoken->{
                 sessionFeel=spoken;
+                saveSession();
                 render();
             }));
         mic.setTextSize(15);
@@ -988,10 +795,12 @@ final class Coach {
                 sessionBlockStart=System.currentTimeMillis();
                 sessionUseRecent=false;
                 sessionFeel="";
+                saveSession();
                 render();
             }),
             a.button("End session",PAPER,()->{
                 sessionActive=false;sessionBusy=false;sessionFeel="";sessionCue="";lastSessionReviewId="";priorBlockSummary=null;
+                saveSession();
                 render();
             }));
         a.add(feed,card,0,-2);
@@ -1008,10 +817,9 @@ final class Coach {
     private void openFollowUpById(String reviewId,String subtitle){
         if(reviewId==null||reviewId.isEmpty()){hub.note("Save an AI review first.");return;}
         if(!a.phone.coach.connected()){
-            new AlertDialog.Builder(a).setTitle("Connect AI coach")
-                .setMessage("Connect Google Gemini or ChatGPT to ask follow-up questions.")
+            new AlertDialog.Builder(a).setTitle("Connect Google Gemini")
+                .setMessage("Connect your Google Gemini API key to ask follow-up questions.")
                 .setPositiveButton("Connect Gemini",(d,i)->a.geminiOptions())
-                .setNeutralButton("ChatGPT",(d,i)->a.accountOptions())
                 .setNegativeButton("Cancel",null).show();
             return;
         }
@@ -1089,6 +897,7 @@ final class Coach {
                 a.setClub(i);
                 sessionClub=Square.CLUBS[i];
             }
+            saveSession();
             render();
         });
     }
@@ -1110,7 +919,7 @@ final class Coach {
         int[] blockSizes={10,5};
         String[] blockLabels={"10 shots per block","5 shots per block"};
         int[] sizeChoice={0};
-        Button sizeBtn=a.button(blockLabels[0]+"  ▾",Color.WHITE,()->{});
+        Button sizeBtn=a.button(blockLabels[0]+"  ▾",SURFACE2,()->{});
         sizeBtn.setOnClickListener(v->a.choose("Block size",blockLabels,sizeChoice[0],i->{
             sizeChoice[0]=i;sizeBtn.setText(blockLabels[i]+"  ▾");
         }));
@@ -1119,7 +928,7 @@ final class Coach {
         String savedSport=a.phone.aiPrefs.getString("sport_"+hub.owner,"None");
         int[] sportChoice={0};
         for(int i=0;i<CoachPhysics.SPORTS.length;i++)if(CoachPhysics.SPORTS[i].equals(savedSport))sportChoice[0]=i;
-        Button sportBtn=a.button("Sport background  ·  "+CoachPhysics.SPORTS[sportChoice[0]]+"  ▾",Color.WHITE,()->{});
+        Button sportBtn=a.button("Sport background  ·  "+CoachPhysics.SPORTS[sportChoice[0]]+"  ▾",SURFACE2,()->{});
         sportBtn.setOnClickListener(v->a.choose("Rotational sport background",CoachPhysics.SPORTS,sportChoice[0],i->{
             sportChoice[0]=i;sportBtn.setText("Sport background  ·  "+CoachPhysics.SPORTS[i]+"  ▾");
         }));
@@ -1154,6 +963,7 @@ final class Coach {
                 priorBlockSummary=null;
                 sessionActive=true;
                 sessionBusy=false;
+                saveSession();
                 render();
             }).show();
     }
@@ -1168,10 +978,12 @@ final class Coach {
             .setNegativeButton("Cancel",null)
             .setNeutralButton("🎤 Speak",(d,i)->a.listenForSpeech("How did those shots feel?",input.getText().toString().trim(),spoken->{
                 sessionFeel=spoken;
+                saveSession();
                 render();
             }))
             .setPositiveButton("Save",(d,i)->{
                 sessionFeel=input.getText().toString().trim();
+                saveSession();
                 render();
             }).show();
     }
@@ -1199,7 +1011,7 @@ final class Coach {
         if(!summary.flags.isEmpty()){
             StringBuilder fb=new StringBuilder("Physics checks:\n");
             for(String f:summary.flags)fb.append("• ").append(f).append('\n');
-            form.addView(a.text(fb.toString().trim(),13,0xff7a3418));
+            form.addView(a.text(fb.toString().trim(),13,WARN));
         }
         CheckBox attachVideo=new CheckBox(a);
         attachVideo.setText("Include 6-frame swing video stills (latest clip in block)");
@@ -1242,6 +1054,7 @@ final class Coach {
                                 sessionBlockStart=System.currentTimeMillis();
                                 sessionUseRecent=false;
                                 sessionFeel="";
+                                saveSession();
                                 hub.note("Block coaching ready!");
                             }
                             render();

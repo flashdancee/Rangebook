@@ -38,7 +38,6 @@ final class PhoneLibrary extends SQLiteOpenHelper {
         return instance;
     }
     final File folder;
-    final PlanAccount account;
     final GeminiAccount gemini;
     final PhoneCoach coach;
     final DriveArchive drive;
@@ -48,7 +47,6 @@ final class PhoneLibrary extends SQLiteOpenHelper {
         folder=new File(c.getFilesDir(),"recordings");
         folder.mkdirs();
         aiPrefs=c.getApplicationContext().getSharedPreferences("ai_provider",Context.MODE_PRIVATE);
-        account=new PlanAccount(c);
         gemini=new GeminiAccount(c);
         coach=new PhoneCoach(this);
         drive=new DriveArchive(c);
@@ -485,6 +483,6 @@ final class PhoneLibrary extends SQLiteOpenHelper {
             return localRequest(owner,path,body);
         }catch(Rejected|RejectedMessage e){throw e;}
         catch(IllegalArgumentException e){throw invalid(e.getMessage()==null?"Check your selections.":e.getMessage());}
-        catch(Exception e){throw invalid("Couldn’t complete this phone action. Refresh and try again.");}
+        catch(Exception e){throw invalid("Couldn’t complete this phone action. Try again.");}
     }
 }

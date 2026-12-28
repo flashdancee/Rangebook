@@ -133,11 +133,11 @@ final class ReviewHub {
         if(e instanceof PhoneLibrary.RejectedMessage)return e.getMessage();
         if(e instanceof PhoneLibrary.Rejected){
             int code=((PhoneLibrary.Rejected)e).status;
-            if(code==409)return "Swings changed. Select them again from the refreshed list.";
-            if(code==404)return "Swing unavailable. Refresh Swings.";
+            if(code==409)return "Swings changed. Select them again.";
+            if(code==404)return "That swing is no longer available.";
             if(code==400)return "Check the selected swings and their timing, then try again.";
         }
-        return "Couldn’t complete that action. Refresh and try again.";
+        return "Couldn’t complete that action. Try again.";
     }
     void note(String text){Toast.makeText(a,text,Toast.LENGTH_LONG).show();}
     void refresh(){
@@ -214,8 +214,8 @@ final class ReviewHub {
     void train(){show(TRAIN);}
     void trainingReplay(String clip){
         JSONObject shot=byId(clip);
-        if(shot==null){refresh();note("Refreshing swings. Try the replay again.");}
-        else play(shot);
+        if(shot==null){refresh();note("Loading swings… tap replay again.");}
+        else playPopup(shot);
     }
     void cancelPendingReplay(){pending.clear();}
     void captured(String id,double lead){
@@ -431,11 +431,9 @@ final class ReviewHub {
         hLeft.addView(title("Swings",22));
         hLeft.addView(a.text(golfer+" · "+swings.size()+" total · "+a.phone.pinnedCount()+" ★ favorited",12,MUTED));
         a.add(heading,hLeft,1,-2);
-        heading.addView(a.button("↻",SURFACE2,this::refresh),a.dp(40),a.dp(38));
-        View hGap=new View(a);heading.addView(hGap,a.dp(6),1);
         heading.addView(a.button(choosing?"Done":"Compare",choosing?GREEN:SURFACE2,()->{
             choosing=!choosing;chosen.clear();library();
-        }),a.dp(88),a.dp(38));
+        }),a.dp(92),a.dp(38));
         controls.addView(heading);
 
         // Filter chips: All | ★ Favorites | per-club chips

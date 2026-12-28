@@ -37,7 +37,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         update.setVisibility(updates.available()?View.VISIBLE:View.GONE);
     }
     void localProfile(int id){
-        if(recording())stop();
+        if(cameraRunning())stopCameraOnly();
         prefs.edit().putInt("phoneProfile",id).apply();
         restore();
         refresh();
@@ -73,9 +73,6 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     private static final int VOICE_INPUT=804, MIC_PERMISSION=4;
     private java.util.function.Consumer<String> speechCallback;
     private String pendingSpeechPrompt, pendingSpeechExisting;
-    void accountOptions(){
-        phoneSettings.verify(()->new PlanMenu(this,()->{if(!isDestroyed())hub.accountChanged();}).show());
-    }
     void geminiOptions(){
         phoneSettings.verify(()->phoneSettings.geminiDialog(()->{if(!isDestroyed())hub.accountChanged();}));
     }
@@ -114,6 +111,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     private Capture.Mode mode;
     private Capture active;
     private Square square;
+    private int squareBatt=-1;
     private OrientationEventListener orientation;
     private TextureView texture;
     private FrameLayout stage;
@@ -147,7 +145,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     private TextView rate,info,sync,ble,empty;
     private int golferIndex,clubIndex,viewIndex;
     private final String[] views={"Down the line","Face on","Other"};
-    final String[] clubs={"Driver","3 wood","5 wood","7 wood","4 iron","5 iron","6 iron","7 iron","8 iron","9 iron","Pitching wedge","Sand wedge","Lob wedge","Putter"};
+    final String[] clubs={"Driver","3 wood","5 wood","7 wood","4 iron","5 iron","6 iron","7 iron","8 iron","9 iron","Pitching wedge","Gap wedge","Sand wedge","Lob wedge","Putter"};
 
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     LinearLayout line(boolean horizontal){
@@ -364,7 +362,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     public void onSurfaceTextureAvailable(SurfaceTexture s,int w,int h){fit();}
     public void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h){}
     public void onSurfaceTextureUpdated(SurfaceTexture s){}
-    public boolean onSurfaceTextureDestroyed(SurfaceTexture s){stop();return true;}
+    public boolean onSurfaceTextureDestroyed(SurfaceTexture s){stopCameraOnly();return true;}
 
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
@@ -428,11 +426,12 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         orientation.disable();
         hub.pause();
         if(speech!=null)speech.stop();
-        if(!askingPermission)stop();
+        // Keep Square BLE connected across quick app switches; only release the camera.
+        if(!askingPermission&&active!=null)stopCameraOnly();
         super.onPause();
     }
     public void onStop(){
-        stop();
+        if(!askingPermission&&active!=null)stopCameraOnly();
         super.onStop();
     }
     public boolean onKeyDown(int key,KeyEvent event){
@@ -443,6 +442,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         return super.onKeyDown(key,event);
     }
     public void onDestroy(){
+        stop();
         main.removeCallbacksAndMessages(null);
         hub.close();
         phone.drive.cancelSignIn();
@@ -505,7 +505,16 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
     }
     String squareStatusText(){
         if(square==null)return "Not connected";
-        return ble!=null?ble.getText().toString():"Connected";
+        String base=ble!=null?ble.getText().toString().replaceFirst("^● Square · ",""):"Connected";
+        return squareBatt>=0?base+" · "+squareBatt+"% battery":base;
+    }
+    int squareBattery(){return squareBatt;}
+    String savedSquareName(){return prefs.getString("lastSquareName","");}
+    String savedSquareAddress(){return prefs.getString("lastSquareAddr","");}
+    void forgetSquare(){prefs.edit().remove("lastSquareAddr").remove("lastSquareName").apply();}
+    void scanNewSquare(){
+        if(square!=null)square.stop("Scanning for Square…");
+        connectSquare(false);
     }
     String cameraLensLabel(){
         return mode!=null?(mode.front?"Front ":"Rear ")+mode.id+" · "+mode.fps()+" fps":"Choose camera";
@@ -546,7 +555,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             ?reuse:Bitmap.createBitmap(bw,bh,Bitmap.Config.ARGB_8888);
         return texture.getBitmap(buf);
     }
-    void toggleSquare(){connectSquare();}
+    void toggleSquare(){connectSquare(true);}
     void saveManualClip(){shot(null,clubIndex,left());}
     boolean autoReplayReady(){
         return foreground&&active!=null&&remaining==0&&!finishThenStop&&autoReplay.isChecked()&&hasWindowFocus();
@@ -584,7 +593,8 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         names[names.length-1]="+ Add golfer";
         choose("Golfer",names,golferIndex,i->{
             if(i==golfers.size()){phoneSettings.golfer(null);return;}
-            if(golferIndex!=i && recording())stop();
+            // Keep Square connected when switching golfers; Square.drive() updates LH/RH automatically.
+            if(golferIndex!=i && active!=null)stopCameraOnly();
             golferIndex=i;
             prefs.edit().putInt("phoneProfile",owner()).apply();
             controls();
@@ -661,8 +671,10 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             styleChip(camChip,running);
         }
         if(sqChip!=null){
-            sqChip.setText(square!=null?"● Square":"○ Square");
+            String sqLabel=square!=null?(squareBatt>=0&&squareBatt<=20?"● Square "+squareBatt+"%":"● Square"):"○ Square";
+            sqChip.setText(sqLabel);
             styleChip(sqChip,square!=null);
+            if(square!=null&&squareBatt>=0&&squareBatt<=20)sqChip.setTextColor(AMBER);
         }
         profile.setText((owner()==0?"Choose golfer":golfers.get(golferIndex).optString("name")+" · "+golfers.get(golferIndex).optString("hand"))+"  ▾");
         start.setText(finishThenStop?"Stop now":running?"Stop camera":"Start camera");
@@ -685,10 +697,9 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         if(active!=null){
             if(remaining>0&&!finishThenStop){
                 finishThenStop=true;
-                if(square!=null)square.stop("Finishing the current recording");
                 info.setText("Keep the app open. Stop now saves a shorter clip.");
                 controls();
-            }else stop();
+            }else stopCameraOnly();
             return;
         }
         if(owner()==0){phoneSettings.welcome();return;}
@@ -730,7 +741,8 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         main.post(()->{if(c==active){stop();message(text);}});
     }
     public void message(String text){main.post(()->info.setText(text));}
-    private void connectSquare(){
+    private void connectSquare(){connectSquare(true);}
+    private void connectSquare(boolean allowSaved){
         if(square!=null){square.stop("Square disconnected");return;}
         if(!permission(Manifest.permission.BLUETOOTH_CONNECT)||!permission(Manifest.permission.BLUETOOTH_SCAN)){
             askingPermission=true;
@@ -741,13 +753,23 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             session=id();clipCount=0;
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
+        squareBatt=-1;
         square=new Square(this,this);
-        square.scan();
+        String saved=allowSaved?prefs.getString("lastSquareAddr",""):"";
+        square.scan(saved);
+    }
+    public void battery(int percent){
+        squareBatt=percent;
+        controls();
+    }
+    public void paired(String address,String name){
+        prefs.edit().putString("lastSquareAddr",address).putString("lastSquareName",name).apply();
     }
     public void bluetooth(String text,boolean connected){
         if(!connected){
             if(active!=null&&active.shortSquare)ready=false;
             square=null;
+            squareBatt=-1;
             if(active==null)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
         auto=connected&&(text.equals("Waiting for ball")||text.equals("Square ready")||

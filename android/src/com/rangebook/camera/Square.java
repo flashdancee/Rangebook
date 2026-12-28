@@ -15,8 +15,8 @@ final class Square extends BluetoothGattCallback {
     private static UUID id(String code){return UUID.fromString("8660"+code+"-6b7e-439a-bdd1-489a3213e9bb");}
     private static final UUID SERVICE=id("1001"), COMMAND=id("2101"), DATA=id("2102");
     private static final UUID CCC=UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
-    static final String[] CLUBS="DR 3W 5W 7W 4I 5I 6I 7I 8I 9I PW SW LW PT".split(" ");
-    static final int[][] CODES={{2,4},{3,5},{5,5},{7,5},{4,6},{5,6},{6,6},{7,6},{8,6},{9,6},{10,6},{12,6},{11,6},{1,7}};
+    static final String[] CLUBS="DR 3W 5W 7W 4I 5I 6I 7I 8I 9I PW GW SW LW PT".split(" ");
+    static final int[][] CODES={{2,4},{3,5},{5,5},{7,5},{4,6},{5,6},{6,6},{7,6},{8,6},{9,6},{10,6},{11,6},{12,6},{11,6},{1,7}};
 
     static JSONObject decode(byte[] data){
         if(data.length<9 || data[0]!=0x11 || data[1]!=2)return null;
@@ -58,9 +58,19 @@ final class Square extends BluetoothGattCallback {
         }catch(Exception e){return null;}
     }
 
+    /** Decodes unsolicited Square BLE 0x91 battery notification (0-100, or -1 if unknown/external power). */
+    static int decodeBattery(byte[] data){
+        if(data==null || data.length<3 || (data[0]&0xff)!=0x91)return -1;
+        int level=data[1]&0xff,state=data[2]&0xff;
+        if(state==4||state==5||level>100)return -1;
+        return level;
+    }
+
     interface Events {
         void bluetooth(String state,boolean connected);
         void shot(JSONObject data,int club,boolean left);
+        void battery(int percent);
+        void paired(String address,String name);
         int club();
         boolean left();
     }
@@ -79,16 +89,31 @@ final class Square extends BluetoothGattCallback {
     private Runnable next;
     private JSONObject pendingShot;
     private int pendingClub=-1;
-    private boolean pendingLeft;
+    private boolean pendingLeft,pendingClubQuery;
     private final Runnable emitPending=this::flushPendingShot;
     private final Runnable timeout=()->stop("Square timed out. Close other Square apps and retry.");
 
     Square(Activity activity,Events events){this.activity=activity;this.events=events;}
-    void scan(){
-        events.bluetooth("Searching for Square…",true);
+    void scan(){scan(null);}
+    void scan(String savedAddress){
         try{
             BluetoothAdapter adapter=activity.getSystemService(BluetoothManager.class).getAdapter();
-            if(adapter==null || (scanner=adapter.getBluetoothLeScanner())==null){
+            if(adapter==null){
+                stop("Turn Bluetooth on, then try again.");return;
+            }
+            if(savedAddress!=null&&!savedAddress.isEmpty()&&BluetoothAdapter.checkBluetoothAddress(savedAddress)){
+                events.bluetooth("Reconnecting to Square…",true);
+                main.postDelayed(timeout,14000);
+                try{
+                    BluetoothDevice d=adapter.getRemoteDevice(savedAddress);
+                    gatt=d.connectGatt(activity,false,this,BluetoothDevice.TRANSPORT_LE);
+                    return;
+                }catch(RuntimeException ignored){
+                    main.removeCallbacks(timeout);
+                }
+            }
+            events.bluetooth("Searching for Square…",true);
+            if((scanner=adapter.getBluetoothLeScanner())==null){
                 stop("Turn Bluetooth on, then try again.");return;
             }
             scanner.startScan(results);
@@ -150,7 +175,9 @@ final class Square extends BluetoothGattCallback {
             }
             BluetoothGattDescriptor descriptor=data.getDescriptor(CCC);
             descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-            if(!g.writeDescriptor(descriptor))stop("Square setup failed");
+            if(!g.writeDescriptor(descriptor)){stop("Square setup failed");return;}
+            BluetoothDevice dev=g.getDevice();
+            if(dev!=null&&dev.getAddress()!=null)events.paired(dev.getAddress(),dev.getName()==null?"Square":dev.getName());
         });
     }
     public void onDescriptorWrite(BluetoothGatt g,BluetoothGattDescriptor d,int status){
@@ -167,6 +194,10 @@ final class Square extends BluetoothGattCallback {
             Runnable done=next;
             next=null;
             done.run();
+            if(pendingClubQuery&&next==null){
+                pendingClubQuery=false;
+                requestClubMetrics();
+            }
         });
     }
     public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c){
@@ -177,6 +208,8 @@ final class Square extends BluetoothGattCallback {
         dispatch(()->notifyData(value));
     }
     private void notifyData(byte[] data){
+        int batt=decodeBattery(data);
+        if(batt>=0){events.battery(batt);return;}
         if(applied<0)return;
         if(data.length>=5 && data[0]==0x11 && data[1]==1){
             if(rearm==0)events.bluetooth((data[3]==1||data[3]==2)&&data[4]==1?"Square ready":"Waiting for ball",true);
@@ -211,7 +244,8 @@ final class Square extends BluetoothGattCallback {
         main.postDelayed(emitPending,450);
     }
     private void requestClubMetrics(){
-        if(closed||gatt==null||command==null||next!=null)return;
+        if(closed||gatt==null||command==null)return;
+        if(next!=null){pendingClubQuery=true;return;}
         try{
             byte[] packet=new byte[]{0x11,(byte)0x87,(byte)(sequence++),0,0,0,0,0,0};
             command.setWriteType((command.getProperties()&BluetoothGattCharacteristic.PROPERTY_WRITE)!=0?

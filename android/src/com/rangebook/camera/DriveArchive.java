@@ -358,6 +358,14 @@ final class DriveArchive {
         }finally{create.disconnect();}
     }
 
+    private static final class FolderMissing extends Exception {}
+
+    private synchronized void clearFolderId()throws Exception{
+        JSONObject next=new JSONObject(record.toString());
+        next.remove("folderId");
+        save(next);
+    }
+
     private synchronized void cacheFolderId(String id)throws Exception{
         JSONObject next=new JSONObject(record.toString()).put("folderId",id);
         save(next);
@@ -425,7 +433,14 @@ final class DriveArchive {
                     File file=lib.file(id);
                     if(!file.isFile()||file.length()<8)continue;
                     token=ensureToken();
-                    String driveFileId=uploadMultipart(token,folderId,DriveConfig.fileName(ownerId,id),file);
+                    String driveFileId;
+                    try{
+                        driveFileId=uploadMultipart(token,folderId,DriveConfig.fileName(ownerId,id),file);
+                    }catch(FolderMissing stale){
+                        clearFolderId();
+                        folderId=ensureFolderId(token);
+                        driveFileId=uploadMultipart(token,folderId,DriveConfig.fileName(ownerId,id),file);
+                    }
                     lib.markArchived(id,driveFileId);
                     uploaded++;
                 }
@@ -465,6 +480,7 @@ final class DriveArchive {
             String resp=readBody(status/100==2?c.getInputStream():c.getErrorStream(),65536);
             if(status==401)throw invalid("Google Drive sign-in expired (HTTP 401). Sign in again in Settings.");
             if(status==403)throw invalid("Google Drive permission denied or quota full (HTTP 403).");
+            if(status==404)throw new FolderMissing();
             if(status/100!=2)throw invalid("Google Drive upload failed (HTTP "+status+").");
             String fileId=new JSONObject(resp).optString("id","");
             if(fileId.isEmpty())throw invalid("Google Drive did not return a file ID.");

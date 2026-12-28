@@ -10,10 +10,9 @@ import zipfile
 
 # Public SHA-256 fingerprint of the APK certificate. Never upload the key or password.
 SIGNER = "a5d65561fe749f31658920d2cf7c54bd5084636c42e8e1e56b76a7443664c625"
-HOSTS = {b"auth.openai.com", b"api.openai.com", b"chatgpt.com",
-         b"generativelanguage.googleapis.com", b"aistudio.google.com",
+HOSTS = {b"generativelanguage.googleapis.com", b"aistudio.google.com",
          b"accounts.google.com", b"oauth2.googleapis.com", b"www.googleapis.com",
-         b"127.0.0.1", b"github.com", b"api.github.com", b"schemas.android.com"}
+         b"github.com", b"api.github.com", b"schemas.android.com"}
 
 
 def require(ok, message):
@@ -45,7 +44,7 @@ def verify(apk, tools):
             if not entry.filename.endswith(".dex"):
                 data = data.replace(b"\0", b"")
             hosts = set(re.findall(rb"https?://([a-zA-Z0-9_.-]+)", data))
-            require(not hosts - HOSTS, "Unexpected embedded hostname. Rebuild without RANGEBOOK_URL.")
+            require(not hosts - HOSTS, "Unexpected embedded hostname in APK.")
     print(f"Validated APK SHA-256 {hashlib.sha256(apk.read_bytes()).hexdigest()}", file=sys.stderr)
     return f"android-v{version}-b{code}"
 

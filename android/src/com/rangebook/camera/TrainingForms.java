@@ -51,7 +51,7 @@ final class TrainingForms {
             this.labels=labels;
             this.name=name;
             selected=Math.max(0,Arrays.asList(codes).indexOf(initial));
-            button=t.action(panel,label(),Color.WHITE,this::choose);
+            button=t.action(panel,label(),SURFACE2,this::choose);
         }
         void choose(){
             a.choose(name,labels,selected,i->{selected=i;button.setText(label());});
@@ -148,7 +148,7 @@ final class TrainingForms {
         form.addView(a.text("Carry and gaps come from practice readings. Removing a club keeps its shots.",14,MUTED));
         if(item!=null){
             int scope=t.scope;
-            Button remove=t.action(form,"Remove from bag",Color.WHITE,()->new AlertDialog.Builder(a)
+            Button remove=t.action(form,"Remove from bag",SURFACE2,()->new AlertDialog.Builder(a)
                 .setTitle("Remove "+t.club(code)+"?").setMessage("Remove this equipment entry from "+hub.golfer+"’s bag?")
                 .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,i)->{
                     if(scope!=t.scope||!t.canWrite())return;
