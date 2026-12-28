@@ -18,15 +18,17 @@ final class ReviewHub {
     final MainActivity a;
     final LinearLayout nav,last;
     private final LinearLayout header,body,page,content;
-    private final TextView status,saving;
     final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService requests=Executors.newFixedThreadPool(3);
+    private final ExecutorService thumbs=Executors.newSingleThreadExecutor();
+    private final android.util.LruCache<String,Bitmap> thumbCache=new android.util.LruCache<>(60);
     private int screen,previous,epoch,listing;
     private long revision=-1;
     String golfer="";
     int owner;
     boolean enabled,foreground;
     private boolean changing,choosing,expanded;
+    private String swingFilter="ALL";
     private final ArrayList<JSONObject> swings=new ArrayList<>();
     private final LinkedHashMap<String,JSONObject> chosen=new LinkedHashMap<>();
     private final Coach coach;
@@ -39,7 +41,7 @@ final class ReviewHub {
     private ListView list;
     private LinearLayout actions;
     private String notice="";
-    private static final int ACCENT=0xffa23d1b;
+    private static final int ACCENT=0xff96cf78;
 
     ReviewHub(MainActivity a,LinearLayout header,FrameLayout workspace,LinearLayout body){
         this.a=a;
@@ -48,41 +50,40 @@ final class ReviewHub {
         coach=new Coach(this);
         training=new Training(this);
         nav=a.line(true);
-        nav.setPadding(a.dp(10),0,a.dp(10),a.dp(2));
+        nav.setBackgroundColor(0xff0e1915);
+        nav.setPadding(a.dp(8),a.dp(5),a.dp(8),a.dp(5));
         last=a.line(false);
         page=a.line(false);
         page.setBackgroundColor(PAPER);
         page.setClickable(true);
         page.setVisibility(View.GONE);
         workspace.addView(page);
-        LinearLayout bar=a.line(true);
-        bar.setPadding(a.dp(12),a.dp(3),a.dp(12),a.dp(3));
-        bar.setBackgroundColor(INK);
-        status=a.text("",12,PAPER);
-        saving=a.text("",12,GREEN);
-        a.add(bar,status,1,-2);
-        bar.addView(saving);
-        page.addView(bar);
         content=a.line(false);
         page.addView(content,new LinearLayout.LayoutParams(-1,0,1));
         tabs();
     }
     private void tabs(){
         nav.removeAllViews();
-        String[] labels={"Practice","Train","Swings","Coach"};
+        String[] labels={"◎\nPractice","▲\nTrain","▶\nSwings","✦\nCoach"};
         int[] pages={0,TRAIN,1,2};
         for(int i=0;i<labels.length;i++){
             int target=pages[i];
             boolean current=screen==target||screen==3&&target==1;
-            Button b=a.button(labels[i],current?INK:PAPER,()->show(target));
+            Button b=a.button(labels[i],current?BADGE_BG:0xff0e1915,()->show(target));
             b.setSelected(current);
-            b.setPadding(a.dp(2),0,a.dp(2),0);
-            b.setTextSize(13);
-            a.add(nav,b,1,44);
+            b.setPadding(a.dp(2),a.dp(2),a.dp(2),a.dp(2));
+            b.setTextSize(11);
+            b.setLineSpacing(a.dp(1),1);
+            b.setTextColor(current?GREEN:MUTED);
+            GradientDrawable bg=new GradientDrawable();
+            bg.setCornerRadius(a.dp(12));
+            bg.setColor(current?BADGE_BG:Color.TRANSPARENT);
+            if(current)bg.setStroke(a.dp(1),0xff2c5c46);
+            b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x30c8f558),bg,null));
+            a.add(nav,b,1,46);
         }
     }
     void capture(String state,String mode){
-        status.setText(state);saving.setText(mode);
         training.cameraChanged();
         coach.hardwareChanged();
     }
@@ -95,6 +96,8 @@ final class ReviewHub {
         enabled=changing=false;
         swings.clear();
         chosen.clear();
+        swingFilter="ALL";
+        thumbCache.evictAll();
         coach.reset();
         training.reset();
         show(0);
@@ -240,6 +243,8 @@ final class ReviewHub {
         if(replay!=null)replay.close();
         main.removeCallbacksAndMessages(null);
         requests.shutdownNow();
+        thumbs.shutdownNow();
+        thumbCache.evictAll();
     }
     private void fitHeader(){
         boolean wide=a.getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE;
@@ -260,7 +265,7 @@ final class ReviewHub {
     }
     void expand(boolean on){
         expanded=on;
-        for(View v:new View[]{header,nav,page.getChildAt(0)})v.setVisibility(on?View.GONE:View.VISIBLE);
+        for(View v:new View[]{header,nav})v.setVisibility(on?View.GONE:View.VISIBLE);
         WindowInsetsController bars=a.getWindow().getInsetsController();
         if(bars!=null){
             bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -304,52 +309,172 @@ final class ReviewHub {
         JSONObject shot=reading==null?swings.get(0):reading;
         LinearLayout tile=a.line(true);
         GradientDrawable bg=new GradientDrawable();
-        bg.setColor(INK);
+        bg.setColor(SURFACE);
+        bg.setStroke(a.dp(1),0xff2a5a44);
         bg.setCornerRadius(a.dp(15));
         tile.setBackground(bg);
-        tile.setPadding(a.dp(9),a.dp(5),a.dp(5),a.dp(5));
+        tile.setPadding(a.dp(10),a.dp(6),a.dp(6),a.dp(6));
         LinearLayout summary=a.line(false);
-        TextView label=caption("LAST SHOT  ·  "+String.format(Locale.US,"%02d",shot.optInt("number",1))+"  ·  "+shot.optString("club"));
+        TextView label=caption("LAST SHOT  ·  #"+String.format(Locale.US,"%02d",shot.optInt("number",1))+"  ·  "+shot.optString("club"));
         label.setTextColor(GREEN);
         summary.addView(label);
-        summary.addView(a.text(stat(shot),13,PAPER));
+        summary.addView(a.text(stat(shot),13,INK));
         a.add(tile,summary,1,-2);
         if(reading!=null){
-            tile.addView(a.button("Stats",GREEN,()->training.focusClip("")),a.dp(80),a.dp(46));
+            tile.addView(a.button("Stats",GREEN,()->training.focusClip("")),a.dp(78),a.dp(42));
             tile.setOnClickListener(v->training.focusClip(""));
             a.add(last,tile,0,-2);
             return;
         }
-        tile.addView(a.button("▶ Replay",GREEN,()->play(shot)),a.dp(82),a.dp(46));
+        tile.addView(a.button("▶ Replay",GREEN,()->play(shot)),a.dp(86),a.dp(42));
         Button more=more(shot,revision);
-        more.setBackgroundColor(INK);
-        more.setTextColor(PAPER);
-        tile.addView(more,a.dp(44),a.dp(46));
+        tile.addView(more,a.dp(40),a.dp(42));
         tile.setOnClickListener(v->play(shot));
         a.add(last,tile,0,-2);
+    }
+    void toggleFavorite(JSONObject shot,Consumer<Boolean> onDone){
+        if(shot==null)return;
+        String id=shot.optString("id");
+        if(id.isEmpty())return;
+        if(!shot.optBoolean("onDevice",true)){
+            note("Download this swing from Google Drive before favoriting it.");
+            return;
+        }
+        int person=owner;
+        requests.execute(()->{
+            try{
+                boolean pinned=a.phone.togglePin(person,id);
+                main.post(()->{
+                    if(a.isDestroyed()||owner!=person)return;
+                    try{shot.put("pinned",pinned);}catch(JSONException ignored){}
+                    a.localStatus();
+                    if(screen==1)library();
+                    note(pinned?"★ Favorited — stays saved on phone":"Removed from Favorites");
+                    if(onDone!=null)onDone.accept(pinned);
+                });
+            }catch(Exception e){
+                main.post(()->{if(!a.isDestroyed())note(problem(e));});
+            }
+        });
+    }
+    private List<JSONObject> filteredSwings(){
+        ArrayList<JSONObject> out=new ArrayList<>();
+        for(JSONObject s:swings){
+            if("ALL".equals(swingFilter))out.add(s);
+            else if("FAV".equals(swingFilter)){if(s.optBoolean("pinned"))out.add(s);}
+            else if(swingFilter.equalsIgnoreCase(s.optString("club")))out.add(s);
+        }
+        return out;
+    }
+    private void loadThumb(String id,double impact,ImageView target){
+        target.setTag(id);
+        Bitmap cached=thumbCache.get(id);
+        if(cached!=null&&!cached.isRecycled()){
+            target.setImageBitmap(cached);
+            return;
+        }
+        target.setImageDrawable(null);
+        thumbs.execute(()->{
+            Bitmap bmp=null;
+            try(android.media.MediaMetadataRetriever mmr=new android.media.MediaMetadataRetriever()){
+                mmr.setDataSource(a.phone.file(id).getAbsolutePath());
+                long us=Double.isFinite(impact)&&impact>0?Math.round(impact*1e6):1500000L;
+                Bitmap raw=mmr.getFrameAtTime(us,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                if(raw==null)raw=mmr.getFrameAtTime(0);
+                if(raw!=null){
+                    float scale=Math.min(130f/raw.getWidth(),150f/raw.getHeight());
+                    int w=Math.max(1,Math.round(raw.getWidth()*scale));
+                    int h=Math.max(1,Math.round(raw.getHeight()*scale));
+                    bmp=Bitmap.createScaledBitmap(raw,w,h,true);
+                    if(bmp!=raw)raw.recycle();
+                }
+            }catch(Exception ignored){}
+            if(bmp!=null){
+                thumbCache.put(id,bmp);
+                Bitmap readyBmp=bmp;
+                main.post(()->{
+                    if(!a.isDestroyed()&&id.equals(target.getTag()))target.setImageBitmap(readyBmp);
+                });
+            }
+        });
+    }
+    private static String shapeBadge(JSONObject shot){
+        JSONObject m=shot.optJSONObject("monitor");
+        if(m==null||!m.has("axis"))return "";
+        double axis=m.optDouble("axis",Double.NaN);
+        if(!Double.isFinite(axis))return "";
+        boolean lh="LH".equalsIgnoreCase(shot.optString("hand"));
+        double sliceAxis=lh?-axis:axis;
+        String label=Math.abs(sliceAxis)<6?"Straight":sliceAxis>0?(sliceAxis>18?"Slice":"Fade"):(sliceAxis<-18?"Hook":"Draw");
+        return label+" · "+fmt(Math.abs(axis))+"°";
     }
     private void library(){
         int first=list==null?0:list.getFirstVisiblePosition();
         int top=list==null||list.getChildCount()==0?0:list.getChildAt(0).getTop();
         content.removeAllViews();
         LinearLayout controls=panel(),heading=a.line(true);
-        a.add(heading,title(golfer+" · "+swings.size(),20),1,-2);
-        heading.addView(a.button("Refresh",PAPER,this::refresh),a.dp(78),a.dp(46));
-        heading.addView(a.button(choosing?"Done":"Select",INK,()->{
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout hLeft=a.line(false);
+        hLeft.addView(title("Swings",22));
+        hLeft.addView(a.text(golfer+" · "+swings.size()+" total · "+a.phone.pinnedCount()+" ★ favorited",12,MUTED));
+        a.add(heading,hLeft,1,-2);
+        heading.addView(a.button("↻",SURFACE2,this::refresh),a.dp(40),a.dp(38));
+        View hGap=new View(a);heading.addView(hGap,a.dp(6),1);
+        heading.addView(a.button(choosing?"Done":"Compare",choosing?GREEN:SURFACE2,()->{
             choosing=!choosing;chosen.clear();library();
-        }),a.dp(76),a.dp(46));
+        }),a.dp(88),a.dp(38));
         controls.addView(heading);
-        if(!notice.isEmpty())controls.addView(a.text(notice,13,ACCENT));
-        if(swings.isEmpty()&&notice.isEmpty())controls.addView(a.text(revision<0?"Checking saved swings…":"Your saved videos and Google Drive archive will appear here.",15,MUTED));
+
+        // Filter chips: All | ★ Favorites | per-club chips
+        int favCount=0;
+        LinkedHashSet<String> clubSet=new LinkedHashSet<>();
+        for(JSONObject s:swings){
+            if(s.optBoolean("pinned"))favCount++;
+            String cl=s.optString("club","");
+            if(!cl.isEmpty())clubSet.add(cl);
+        }
+        if(!"ALL".equals(swingFilter)&&!"FAV".equals(swingFilter)&&!clubSet.contains(swingFilter))swingFilter="ALL";
+        HorizontalScrollView chipScroll=new HorizontalScrollView(a);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout chipRow=a.line(true);
+        chipRow.setPadding(0,a.dp(4),0,a.dp(2));
+        ArrayList<String[]> chips=new ArrayList<>();
+        chips.add(new String[]{"ALL","All ("+swings.size()+")"});
+        chips.add(new String[]{"FAV","★ Favorites ("+favCount+")"});
+        for(String cl:clubSet)chips.add(new String[]{cl,cl});
+        for(String[] ch:chips){
+            boolean active=ch[0].equals(swingFilter);
+            TextView pill=a.chip(ch[1],active,()->{swingFilter=ch[0];library();});
+            pill.setTextSize(12);
+            pill.setPadding(a.dp(11),a.dp(6),a.dp(11),a.dp(6));
+            if(active&&"FAV".equals(ch[0]))pill.setTextColor(AMBER);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);
+            lp.setMargins(0,0,a.dp(6),0);
+            chipRow.addView(pill,lp);
+        }
+        chipScroll.addView(chipRow);
+        controls.addView(chipScroll);
+
+        if(!notice.isEmpty())controls.addView(a.text(notice,13,WARN));
+        List<JSONObject> visible=filteredSwings();
+        if(visible.isEmpty()&&notice.isEmpty()){
+            String emptyMsg=revision<0?"Checking saved swings…"
+                :"FAV".equals(swingFilter)?"No favorited swings yet. Tap ☆ on any swing to keep it permanently on your phone."
+                :"Your saved videos and Google Drive archive will appear here.";
+            controls.addView(a.text(emptyMsg,14,MUTED));
+        }
         actions=a.line(false);
         controls.addView(actions);
         content.addView(controls);
         toolbar();
         list=new ListView(a);
-        list.setDividerHeight(1);
+        list.setDivider(null);
+        list.setDividerHeight(0);
+        list.setPadding(a.dp(10),a.dp(2),a.dp(10),a.dp(8));
+        list.setClipToPadding(false);
         list.setAdapter(new BaseAdapter(){
-            public int getCount(){return swings.size();}
-            public JSONObject getItem(int pos){return swings.get(pos);}
+            public int getCount(){return visible.size();}
+            public JSONObject getItem(int pos){return visible.get(pos);}
             public long getItemId(int pos){return pos;}
             public View getView(int pos,View recycled,ViewGroup parent){return row(getItem(pos));}
         });
@@ -361,36 +486,119 @@ final class ReviewHub {
         if(!choosing)return;
         LinearLayout bar=a.line(true);
         JSONObject[] rows=chosen.values().toArray(new JSONObject[0]);
-        if(rows.length==0){actions.addView(a.text("Select two swings to compare, or any number to manage.",13,MUTED));return;}
+        if(rows.length==0){actions.addView(a.text("Tap two swings to compare side-by-side, or select any to manage.",13,MUTED));return;}
         if(rows.length==2&&!rows[0].optString("id").equals(rows[1].optString("id")))
-            a.add(bar,a.button("Compare",GREEN,()->play(rows)),1,46);
-        Button manage=a.button("Manage ("+rows.length+")",INK,()->{});
+            a.add(bar,a.button("Compare 2 swings",GREEN,()->play(rows)),1,44);
+        Button manage=a.button("Manage ("+rows.length+")",SURFACE2,()->{});
         manage.setOnClickListener(v->menu(v,rows,revision));
-        a.add(bar,manage,1,46);
+        a.add(bar,manage,1,44);
         actions.addView(bar);
     }
     private View row(JSONObject shot){
+        String id=shot.optString("id");
         String key=shot.optString("key");
         boolean onDevice=shot.optBoolean("onDevice",true);
         boolean pinned=shot.optBoolean("pinned");
         boolean archived=shot.optBoolean("archived");
-        LinearLayout row=a.line(true);
-        row.setPadding(a.dp(12),a.dp(8),a.dp(8),a.dp(8));
         boolean selected=chosen.containsKey(key);
-        row.setBackgroundColor(selected?0xffe3f2c9:PAPER);
-        TextView play=a.text(choosing?(selected?"☑":"☐"):(onDevice?"▶":"☁"),choosing?26:17,onDevice?INK:MUTED);
-        play.setGravity(Gravity.CENTER);
-        row.addView(play,a.dp(36),a.dp(48));
+
+        FrameLayout wrap=new FrameLayout(a);
+        wrap.setPadding(0,a.dp(4),0,a.dp(4));
+
+        LinearLayout card=a.line(true);
+        card.setPadding(a.dp(8),a.dp(8),a.dp(8),a.dp(8));
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable cardBg=new GradientDrawable();
+        cardBg.setCornerRadius(a.dp(15));
+        cardBg.setColor(selected?BADGE_BG:SURFACE);
+        cardBg.setStroke(a.dp(1),selected?GREEN:(pinned?0xff5c4b22:BORDER));
+        card.setBackground(cardBg);
+
+        if(choosing){
+            TextView check=a.text(selected?"☑":"☐",24,selected?GREEN:MUTED);
+            check.setGravity(Gravity.CENTER);
+            card.addView(check,a.dp(34),a.dp(48));
+        }
+
+        // Video thumbnail frame (or cloud badge)
+        FrameLayout thumbBox=new FrameLayout(a);
+        GradientDrawable tBg=new GradientDrawable();
+        tBg.setCornerRadius(a.dp(10));
+        tBg.setColor(0xff0b1c16);
+        tBg.setStroke(a.dp(1),BORDER);
+        thumbBox.setBackground(tBg);
+        thumbBox.setClipToOutline(true);
+        ImageView thumbImg=new ImageView(a);
+        thumbImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        thumbBox.addView(thumbImg,new FrameLayout.LayoutParams(-1,-1));
+        TextView playIcon=a.text(onDevice?"▶":"☁",15,onDevice?GREEN:MUTED);
+        playIcon.setGravity(Gravity.CENTER);
+        playIcon.setShadowLayer(4,0,1,Color.BLACK);
+        thumbBox.addView(playIcon,new FrameLayout.LayoutParams(-1,-1));
+        if(onDevice&&shot.optDouble("fps",0)>0){
+            TextView fpsTag=a.text(Math.round(shot.optDouble("fps"))+"fps",9,INK);
+            fpsTag.setBackgroundColor(0xa80b1310);
+            fpsTag.setPadding(a.dp(4),a.dp(1),a.dp(4),a.dp(1));
+            thumbBox.addView(fpsTag,new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END));
+        }
+        if(onDevice)loadThumb(id,shot.isNull("impact")?Double.NaN:shot.optDouble("impact"),thumbImg);
+        LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(a.dp(56),a.dp(66));
+        tp.setMargins(0,0,a.dp(10),0);
+        card.addView(thumbBox,tp);
+
+        // Center metadata
         LinearLayout details=a.line(false);
-        String titleSuffix=(pinned?"   ★":"")+(shot.optBoolean("reference")&&!pinned?"   ★":"");
-        details.addView(title(shot.optString("club")+titleSuffix,19));
-        String storageNote=!onDevice?"  ·  In Google Drive":(pinned?"  ·  Pinned":"")+(archived?"  ·  In Drive":"");
-        details.addView(a.text(date(shot)+storageNote,13,MUTED));
+        LinearLayout topLine=a.line(true);
+        topLine.setGravity(Gravity.CENTER_VERTICAL);
+        TextView clubTv=title(shot.optString("club"),17);
+        a.add(topLine,clubTv,1,-2);
+        String storeTag=!onDevice?"☁ Drive only":archived?"☁ Drive":"On phone";
+        topLine.addView(a.text(storeTag,11,archived?0xff84c9a8:MUTED));
+        details.addView(topLine);
         details.addView(a.text(stat(shot),13,INK));
-        if(shot.optInt("historyCount")>0)details.addView(caption("COACH   ·   "+shot.optInt("historyCount")));
-        a.add(row,details,1,-2);
-        if(!choosing)row.addView(more(shot,revision),a.dp(48),a.dp(48));
-        row.setOnClickListener(v->{
+
+        LinearLayout bottomRow=a.line(true);
+        bottomRow.setGravity(Gravity.CENTER_VERTICAL);
+        String shape=shapeBadge(shot);
+        if(!shape.isEmpty()){
+            TextView sPill=a.text(shape,11,GREEN);
+            sPill.setTypeface(Typeface.DEFAULT_BOLD);
+            GradientDrawable sBg=new GradientDrawable();
+            sBg.setCornerRadius(a.dp(7));
+            sBg.setColor(BADGE_BG);
+            sPill.setBackground(sBg);
+            sPill.setPadding(a.dp(6),a.dp(2),a.dp(6),a.dp(2));
+            LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-2,-2);
+            sp.setMargins(0,0,a.dp(6),0);
+            bottomRow.addView(sPill,sp);
+        }
+        TextView dt=a.text(date(shot),11,MUTED);
+        dt.setMaxLines(1);
+        dt.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        a.add(bottomRow,dt,1,-2);
+        details.addView(bottomRow);
+        if(shot.optInt("historyCount")>0)details.addView(caption("COACH  ·  "+shot.optInt("historyCount")));
+        a.add(card,details,1,-2);
+
+        if(!choosing){
+            // 1-tap ★ / ☆ Favorite button (keeps swing permanently on phone!)
+            Button star=a.button(pinned?"★":"☆",pinned?0xff2a2515:SURFACE2,()->toggleFavorite(shot,null));
+            star.setTextSize(18);
+            star.setTextColor(pinned?AMBER:MUTED);
+            star.setContentDescription(pinned?"Remove favorite":"Favorite swing and keep on phone");
+            GradientDrawable starBg=new GradientDrawable();
+            starBg.setCornerRadius(a.dp(11));
+            starBg.setColor(pinned?0xff2a2515:SURFACE2);
+            starBg.setStroke(a.dp(1),pinned?0xff7a6226:BORDER);
+            star.setBackground(starBg);
+            LinearLayout.LayoutParams starP=new LinearLayout.LayoutParams(a.dp(40),a.dp(42));
+            starP.setMargins(a.dp(4),0,a.dp(4),0);
+            card.addView(star,starP);
+
+            card.addView(more(shot,revision),a.dp(36),a.dp(42));
+        }
+
+        card.setOnClickListener(v->{
             if(!choosing){
                 if(onDevice)play(shot);
                 else restoreFromCloud(shot,true);
@@ -400,8 +608,9 @@ final class ReviewHub {
             toolbar();
             list.invalidateViews();
         });
-        row.setContentDescription((choosing?(selected?"Deselect ":"Select "):(onDevice?"Replay ":"Download from cloud "))+shot.optString("club")+"  "+date(shot)+"  "+stat(shot));
-        return row;
+        card.setContentDescription((choosing?(selected?"Deselect ":"Select "):(onDevice?"Replay ":"Download from cloud "))+shot.optString("club")+"  "+date(shot)+"  "+stat(shot));
+        wrap.addView(card,-1,-2);
+        return wrap;
     }
     Button more(JSONObject shot,long rev){
         Button menu=a.button("•••",PAPER,()->{});

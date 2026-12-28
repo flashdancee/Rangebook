@@ -1,9 +1,13 @@
 <resources>
-    <style name="Rangebook" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="Rangebook" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#faf7ee</item>
-        <item name="android:colorAccent">#17634a</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowBackground">#0b1310</item>
+        <item name="android:colorPrimary">#13201b</item>
+        <item name="android:colorPrimaryDark">#0b1310</item>
+        <item name="android:colorAccent">#c8f558</item>
+        <item name="android:statusBarColor">#0b1310</item>
+        <item name="android:navigationBarColor">#0e1915</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 </resources>

@@ -81,13 +81,46 @@ final class PhoneSettings {
         }),0,50);
         d.show();
     }
+    void connectivityDialog(){
+        LinearLayout v=panel();
+        boolean sqOn=a.squareConnected();
+        section(v,"Square launch monitor",sqOn
+            ?"● Connected  ·  "+a.squareStatusText()+"\nShots automatically save launch metrics and trigger swing video capture when the camera is on."
+            :"Connect your Square Home Edition launch monitor over Bluetooth to auto-record shot stats and trigger slow-mo swing clips.");
+        AlertDialog d=dialog("Connectivity",v);
+        a.add(v,a.button(sqOn?"Disconnect Square":"Connect Square launch monitor",sqOn?SURFACE2:GREEN,()->{
+            d.dismiss();
+            a.toggleSquare();
+        }),0,50);
+        section(v,"Capture preferences","Square saves 3 seconds each side by default. Manual saves use 10 seconds.");
+        CheckBox longer=new CheckBox(a),voice=new CheckBox(a);
+        longer.setText("Long Square clips · 10 s each side");
+        longer.setTextColor(INK);
+        longer.setChecked(!prefs.getBoolean("shortSquare",true));
+        longer.setEnabled(!a.recording());
+        longer.setOnCheckedChangeListener((b,on)->prefs.edit().putBoolean("shortSquare",!on).apply());
+        voice.setText("Speak Square shots · offline English");
+        voice.setTextColor(INK);
+        voice.setChecked(prefs.getBoolean("speak",false));
+        voice.setOnCheckedChangeListener((b,on)->{prefs.edit().putBoolean("speak",on).apply();a.voice();});
+        v.addView(longer);v.addView(voice);
+        d.setButton(AlertDialog.BUTTON_NEGATIVE,"Done",(DialogInterface.OnClickListener)null);
+        d.show();
+    }
     void show(){
         try{if(store.profiles().length()==0){welcome();return;}}catch(Exception ignored){}
         LinearLayout v=panel();
         AlertDialog d=dialog("Settings",v);
+        boolean sqOn=a.squareConnected();
+        section(v,"Connectivity",sqOn
+            ?"● Square connected  ·  "+a.squareStatusText()
+            :"Square launch monitor not connected. Connect once here before starting a session.");
+        a.add(v,a.button(sqOn?"Manage Square connectivity":"Connect Square launch monitor",sqOn?SURFACE2:GREEN,()->{
+            d.dismiss();connectivityDialog();
+        }),0,48);
         section(v,"Video storage",store.space());
-        a.add(v,a.button("Keep newest "+store.limit()+(store.limit()==1?" unpinned video":" unpinned videos"),INK,()->{d.dismiss();rolling();}),0,48);
-        v.addView(a.text("Pinned swings stay on this phone. When full, archived videos roll off first while shot data, coaching and cloud links remain.",13,MUTED));
+        a.add(v,a.button("Keep newest "+store.limit()+(store.limit()==1?" unstarred video":" unstarred videos"),INK,()->{d.dismiss();rolling();}),0,48);
+        v.addView(a.text("★ Favorited swings stay saved locally on this phone and never rotate off. Unstarred videos roll off oldest-first (Drive-backed clips first).",13,MUTED));
         DriveArchive drive=store.drive;
         String driveSummary=drive.configured()
             ?(drive.email().isEmpty()?"Connected":"Account: "+drive.email())+"  ·  Folder: "+drive.folderName()+
@@ -109,16 +142,6 @@ final class PhoneSettings {
             }
         }catch(Exception e){note("Couldn’t read golfers.");}
         a.add(v,a.button("+ Add golfer",GREEN,()->{d.dismiss();golfer(null);}),0,46);
-        section(v,"Capture","Square saves three seconds each side by default. Manual saves use ten.");
-        CheckBox longer=new CheckBox(a),voice=new CheckBox(a);
-        longer.setText("Long Square clips · 10 s each side");
-        longer.setChecked(!prefs.getBoolean("shortSquare",true));
-        longer.setEnabled(!a.recording());
-        longer.setOnCheckedChangeListener((b,on)->prefs.edit().putBoolean("shortSquare",!on).apply());
-        voice.setText("Speak Square shots · offline English");
-        voice.setChecked(prefs.getBoolean("speak",false));
-        voice.setOnCheckedChangeListener((b,on)->{prefs.edit().putBoolean("speak",on).apply();a.voice();});
-        v.addView(longer);v.addView(voice);
         String aiStatus=store.coach.connected()
             ?"Active: "+store.coach.providerName()+" ("+store.coach.activeModel()+")"
             :"Connect Google Gemini (API key) or ChatGPT for swing reviews and voice-guided Active Coach Sessions.";

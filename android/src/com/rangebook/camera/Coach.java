@@ -202,20 +202,25 @@ final class Coach {
     }
     private void renderSubTabs(){
         LinearLayout bar=a.line(true);
-        bar.setPadding(0,a.dp(2),0,a.dp(4));
+        android.graphics.drawable.GradientDrawable segBg=new android.graphics.drawable.GradientDrawable();
+        segBg.setCornerRadius(a.dp(14));
+        segBg.setColor(SURFACE);
+        segBg.setStroke(a.dp(1),BORDER);
+        bar.setBackground(segBg);
+        bar.setPadding(a.dp(4),a.dp(4),a.dp(4),a.dp(4));
         String sessionLabel=sessionActive?"Session  ●":"Session";
         String historyLabel="History ("+reviews.length()+")";
-        Button sBtn=a.button(sessionLabel,subTab==0?INK:Color.WHITE,()->{
+        Button sBtn=a.button(sessionLabel,subTab==0?GREEN:PAPER,()->{
             if(subTab!=0){subTab=0;render();}
         });
-        Button hBtn=a.button(historyLabel,subTab==1?INK:Color.WHITE,()->{
+        Button hBtn=a.button(historyLabel,subTab==1?GREEN:PAPER,()->{
             if(subTab!=1){subTab=1;render();}
         });
-        a.add(bar,sBtn,1,42);
+        a.add(bar,sBtn,1,38);
         View gap=new View(a);
-        bar.addView(gap,a.dp(8),1);
-        a.add(bar,hBtn,1,42);
-        feed.addView(bar);
+        bar.addView(gap,a.dp(6),1);
+        a.add(bar,hBtn,1,38);
+        a.add(feed,bar,0,-2);
     }
     private void renderProviderFooter(){
         PhoneCoach phoneCoach=a.phone.coach;
@@ -223,20 +228,20 @@ final class Coach {
         PlanAccount account=a.phone.account;
         LinearLayout row=a.line(true);
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-        bg.setCornerRadius(a.dp(12));
-        bg.setColor(0xfff1f4ea);
-        bg.setStroke(a.dp(1),0xffd5decc);
+        bg.setCornerRadius(a.dp(13));
+        bg.setColor(SURFACE);
+        bg.setStroke(a.dp(1),BORDER);
         row.setBackground(bg);
         row.setPadding(a.dp(12),a.dp(8),a.dp(8),a.dp(8));
         row.setGravity(Gravity.CENTER_VERTICAL);
         String label=phoneCoach.connected()
             ?"AI: "+phoneCoach.providerName()+" · "+phoneCoach.activeModel()
             :"AI coach: Not connected";
-        TextView info=a.text(label,13,phoneCoach.connected()?MUTED:0xff8a3b14);
+        TextView info=a.text(label,13,phoneCoach.connected()?MUTED:WARN);
         info.setMaxLines(1);
         info.setEllipsize(TextUtils.TruncateAt.END);
         a.add(row,info,1,-2);
-        Button btn=a.button(phoneCoach.connected()?"Switch":"Connect",phoneCoach.connected()?Color.WHITE:GREEN,()->{
+        Button btn=a.button(phoneCoach.connected()?"Switch":"Connect",phoneCoach.connected()?SURFACE2:GREEN,()->{
             ArrayList<String> opts=new ArrayList<>();
             opts.add(gem.ready()?"Google Gemini settings":"Connect Google Gemini");
             opts.add(account.ready()?"ChatGPT settings":account.active()?"ChatGPT (signing in…)":"Connect ChatGPT");
@@ -247,7 +252,7 @@ final class Coach {
                 else if(i==2)new PlanMenu(a,()->{}).manage();
             });
         });
-        row.addView(btn,a.dp(86),a.dp(36));
+        row.addView(btn,a.dp(86),a.dp(34));
         a.add(feed,row,0,-2);
     }
     private void renderLocalStatsAccordion(){
@@ -256,14 +261,14 @@ final class Coach {
         if(!hasAdvice&&!hasProgress)return;
         LinearLayout card=hub.panel();
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-        bg.setCornerRadius(a.dp(12));
-        bg.setColor(0xffeef3e4);
-        bg.setStroke(a.dp(1),0xffd2dcc1);
+        bg.setCornerRadius(a.dp(14));
+        bg.setColor(SURFACE);
+        bg.setStroke(a.dp(1),BORDER);
         card.setBackground(bg);
         LinearLayout top=a.line(true);
         top.setGravity(Gravity.CENTER_VERTICAL);
         a.add(top,hub.caption("LOCAL PRACTICE STATS"),1,-2);
-        TextView chev=a.text(statsExpanded?"Hide ▴":"Show ▾",13,INK);
+        TextView chev=a.text(statsExpanded?"Hide ▴":"Show ▾",13,GREEN);
         chev.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(chev);
         top.setOnClickListener(v->{statsExpanded=!statsExpanded;render();});
@@ -295,21 +300,22 @@ final class Coach {
             boolean failed="failed".equals(job.optString("status"));
             LinearLayout jCard=hub.panel();
             android.graphics.drawable.GradientDrawable jBg=new android.graphics.drawable.GradientDrawable();
-            jBg.setCornerRadius(a.dp(12));
-            jBg.setColor(failed?0xfffdecea:0xffeef4e6);
+            jBg.setCornerRadius(a.dp(14));
+            jBg.setColor(failed?0xff2b1616:SURFACE);
+            jBg.setStroke(a.dp(1),failed?0xff6e322a:BORDER);
             jCard.setBackground(jBg);
             jCard.addView(hub.title(job.optString("focus","Review")+"  ·  "+job.optString("status"),16));
             jCard.addView(a.text(failed?job.optString("error","Review failed."):
-                "Analysing your shots… your result will appear here.",13,MUTED));
+                "Analysing your shots… your result will appear here.",13,failed?WARN:MUTED));
             a.add(feed,jCard,0,-2);
         }
         if(reviews.length()==0){
             LinearLayout empty=hub.panel();
             android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-            bg.setCornerRadius(a.dp(14));bg.setColor(0xfff1f4ea);empty.setBackground(bg);
+            bg.setCornerRadius(a.dp(16));bg.setColor(SURFACE);bg.setStroke(a.dp(1),BORDER);empty.setBackground(bg);
             empty.addView(hub.title("No coaching sessions yet",18));
             empty.addView(a.text("Start an Active Coach Session or open any swing replay to get AI feedback. Past sessions and follow-up Q&As are saved here.",14,MUTED));
-            a.add(empty,a.button("Go to Session",INK,()->{subTab=0;render();}),0,46);
+            a.add(empty,a.button("Go to Session",GREEN,()->{subTab=0;render();}),0,46);
             a.add(feed,empty,0,-2);
             return;
         }
@@ -322,9 +328,9 @@ final class Coach {
 
             LinearLayout card=hub.panel();
             android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-            bg.setCornerRadius(a.dp(14));
-            bg.setColor(open?Color.WHITE:0xfff5f7f0);
-            bg.setStroke(a.dp(1),open?0xff8ab067:0xffd5decc);
+            bg.setCornerRadius(a.dp(15));
+            bg.setColor(open?SURFACE2:SURFACE);
+            bg.setStroke(a.dp(1),open?0xff347555:BORDER);
             card.setBackground(bg);
 
             // Tappable accordion header
@@ -338,7 +344,7 @@ final class Coach {
                 +(qaPairs>0?"  ·  "+qaPairs+" Q&A"+(qaPairs==1?"":"s"):"");
             titleCol.addView(a.text(meta,12,MUTED));
             a.add(top,titleCol,1,-2);
-            TextView toggle=a.text(open?"Collapse ▴":"Open ▾",13,INK);
+            TextView toggle=a.text(open?"Collapse ▴":"Open ▾",13,GREEN);
             toggle.setTypeface(Typeface.DEFAULT_BOLD);
             toggle.setPadding(a.dp(8),a.dp(4),a.dp(2),a.dp(4));
             top.addView(toggle);
@@ -367,7 +373,7 @@ final class Coach {
                 // Follow-up conversation thread
                 if(thread!=null&&thread.length()>0){
                     View div=new View(a);
-                    div.setBackgroundColor(0xffd5decc);
+                    div.setBackgroundColor(BORDER);
                     a.add(card,div,0,1);
                     card.addView(hub.caption("FOLLOW-UP Q&A"));
                     for(int t=0;t<thread.length();t++){
@@ -376,12 +382,12 @@ final class Coach {
                         boolean isUser="user".equals(turn.optString("role"));
                         LinearLayout bubble=a.line(false);
                         android.graphics.drawable.GradientDrawable bBg=new android.graphics.drawable.GradientDrawable();
-                        bBg.setCornerRadius(a.dp(10));
-                        bBg.setColor(isUser?0xffe7f2d6:0xfff4f7f1);
-                        bBg.setStroke(a.dp(1),isUser?0xffb5cf8e:0xffd8e0cf);
+                        bBg.setCornerRadius(a.dp(11));
+                        bBg.setColor(isUser?BADGE_BG:SURFACE);
+                        bBg.setStroke(a.dp(1),isUser?0xff2e6b4f:BORDER);
                         bubble.setBackground(bBg);
                         bubble.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));
-                        TextView who=a.text(isUser?"You asked:":"Coach:",12,isUser?0xff2e5922:MUTED);
+                        TextView who=a.text(isUser?"You asked:":"Coach:",12,isUser?GREEN:MUTED);
                         who.setTypeface(Typeface.DEFAULT_BOLD);
                         bubble.addView(who);
                         TextView msg=a.text(cleanText(turn.optString("text")),14,INK);
@@ -401,15 +407,15 @@ final class Coach {
                     JSONObject first=hub.byId(ids.optString(0));
                     JSONObject second=hub.byId(ids.optString(1));
                     if(first!=null&&second!=null){
-                        a.add(card,a.button("▶  Replay comparison",Color.WHITE,()->hub.playPopup(first,second)),0,44);
+                        a.add(card,a.button("▶  Replay comparison",SURFACE2,()->hub.playPopup(first,second)),0,44);
                     }else if(first!=null){
                         JSONObject latest=ids.length()==1?hub.latestMatch(first,review):null;
                         if(latest!=null){
                             a.pair(card,
-                                a.button("▶  Replay swing",Color.WHITE,()->hub.playPopup(first)),
+                                a.button("▶  Replay swing",SURFACE2,()->hub.playPopup(first)),
                                 a.button("Compare latest",INK,()->hub.playPopup(first,latest)));
                         }else{
-                            a.add(card,a.button("▶  Replay swing",Color.WHITE,()->hub.playPopup(first)),0,44);
+                            a.add(card,a.button("▶  Replay swing",SURFACE2,()->hub.playPopup(first)),0,44);
                         }
                     }
                 }
@@ -680,83 +686,139 @@ final class Coach {
         }
     }
 
+    private LinearLayout kpiTile(String label,String value,String sub,boolean accentSub){
+        LinearLayout tile=a.line(false);
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(a.dp(12));
+        bg.setColor(SURFACE2);
+        bg.setStroke(a.dp(1),BORDER);
+        tile.setBackground(bg);
+        tile.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));
+        TextView l=a.text(label,10,MUTED);
+        l.setLetterSpacing(.08f);
+        l.setTypeface(Typeface.DEFAULT_BOLD);
+        l.setPadding(0,0,0,a.dp(2));
+        tile.addView(l);
+        TextView v=a.text(value,19,INK);
+        v.setTypeface(Typeface.DEFAULT_BOLD);
+        v.setPadding(0,0,0,a.dp(2));
+        tile.addView(v);
+        if(sub!=null&&!sub.isEmpty()){
+            TextView s=a.text(sub,11,accentSub?GREEN:MUTED);
+            s.setMaxLines(1);
+            s.setEllipsize(TextUtils.TruncateAt.END);
+            s.setPadding(0,0,0,0);
+            tile.addView(s);
+        }
+        return tile;
+    }
+
+    private void renderTelemetryGrid(LinearLayout card,CoachPhysics.BlockSummary s,int count,int target){
+        String speedVal=Double.isFinite(s.medSpeed)?String.format(Locale.US,"%.1f mph",s.medSpeed):"—";
+        String speedSub=Double.isFinite(s.bestSpeed)&&count>1?String.format(Locale.US,"Best %.1f mph",s.bestSpeed):count==0?"Waiting for shot":"1 shot recorded";
+        String carryVal=Double.isFinite(s.medCarry)?String.format(Locale.US,"%.0f yd",s.medCarry):"—";
+        String carrySub=Double.isFinite(s.medOffline)?TrainingMath.side(s.medOffline)+(Math.abs(s.medOffline)<=15?" · Fairway":"")
+            :(s.videoCount>0?s.videoCount+" video"+(s.videoCount==1?"":"s"):"No launch data");
+        String spinVal=Double.isFinite(s.medSpin)?Math.round(s.medSpin)+" rpm":"—";
+        String spinSub=(Double.isFinite(s.medVla)?String.format(Locale.US,"Launch %.1f°",s.medVla):"Launch —")
+            +(Double.isFinite(s.medAxis)?String.format(Locale.US," · %.0f°",s.medAxis):"");
+
+        LinearLayout row1=a.line(true);
+        a.add(row1,kpiTile("BALL SPEED",speedVal,speedSub,Double.isFinite(s.medSpeed)),1,-2);
+        a.add(row1,kpiTile("CARRY / OFFLINE",carryVal,carrySub,Double.isFinite(s.medOffline)&&Math.abs(s.medOffline)<=15),1,-2);
+        card.addView(row1);
+
+        LinearLayout row2=a.line(true);
+        a.add(row2,kpiTile("TOTAL SPIN",spinVal,spinSub,false),1,-2);
+
+        // Tile 4: Block progress bar
+        LinearLayout progTile=kpiTile("BLOCK PROGRESS",count+" / "+target,null,false);
+        ProgressBar pb=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(Math.max(1,target));
+        pb.setProgress(Math.min(count,target));
+        pb.setProgressTintList(android.content.res.ColorStateList.valueOf(GREEN));
+        pb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff263d33));
+        LinearLayout.LayoutParams pbp=new LinearLayout.LayoutParams(-1,a.dp(6));
+        pbp.setMargins(0,a.dp(4),0,0);
+        progTile.addView(pb,pbp);
+        a.add(row2,progTile,1,-2);
+        card.addView(row2);
+    }
+
+    private void promptStartSession(){
+        if(a.squareConnected()){startSessionDialog();return;}
+        new AlertDialog.Builder(a).setTitle("Launch monitor not connected")
+            .setMessage("Your Square launch monitor isn’t connected. Connect it once in Settings → Connectivity to auto-record shots, or continue with camera video only.")
+            .setPositiveButton("Open Connectivity",(d,i)->a.openConnectivity())
+            .setNeutralButton("Continue video-only",(d,i)->startSessionDialog())
+            .setNegativeButton("Cancel",null).show();
+    }
+
     private void renderHardwareStatus(LinearLayout parent){
         stopPreview();
         boolean camAvail=a.cameraAvailable();
         boolean camOn=a.cameraRunning();
         boolean sqOn=a.squareConnected();
-        boolean allGood=camOn&&sqOn;
         LinearLayout box=hub.panel();
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-        bg.setCornerRadius(a.dp(12));
-        bg.setColor(allGood?0xffe4f3d5:0xfffdf3df);
-        bg.setStroke(a.dp(1),allGood?0xff7ea85a:0xffd8b16a);
+        bg.setCornerRadius(a.dp(14));
+        bg.setColor(SURFACE);
+        bg.setStroke(a.dp(1),camOn?0xff2e6b4f:BORDER);
         box.setBackground(bg);
 
-        // Compact 1-line status header (tap to expand alignment viewport & camera/Square controls)
+        // Compact camera & alignment bar (Square lives in Settings → Connectivity)
         LinearLayout top=a.line(true);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        String camPill=!camAvail?"No camera":camOn?"● Video "+a.cameraLensLabel():"⚠ Camera off";
-        String sqPill=sqOn?"● Square ready":"⚠ Square off";
-        TextView statusLine=a.text(camPill+"   ·   "+sqPill,13,allGood?INK:0xff7a3418);
+        String camPill=!camAvail?"No camera on device":camOn?"● Video "+a.cameraLensLabel():"○ Camera off";
+        TextView statusLine=a.text(camPill,13,camOn?GREEN:MUTED);
         statusLine.setTypeface(Typeface.DEFAULT_BOLD);
         statusLine.setMaxLines(1);
         statusLine.setEllipsize(TextUtils.TruncateAt.END);
         a.add(top,statusLine,1,-2);
-        TextView toggle=a.text(hardwareExpanded?"Hide ▴":"Setup ▾",13,INK);
-        toggle.setTypeface(Typeface.DEFAULT_BOLD);
-        toggle.setPadding(a.dp(8),a.dp(4),a.dp(2),a.dp(4));
-        top.addView(toggle);
-        top.setOnClickListener(v->{hardwareExpanded=!hardwareExpanded;render();});
+        if(camAvail&&!camOn&&!hardwareExpanded){
+            Button startCam=a.button("Start camera",BADGE_BG,()->{hardwareExpanded=true;a.toggleCamera();});
+            startCam.setTextSize(12);
+            top.addView(startCam,a.dp(106),a.dp(32));
+        }else if(camAvail){
+            TextView toggle=a.text(hardwareExpanded?"Hide ▴":"Alignment ▾",12,GREEN);
+            toggle.setTypeface(Typeface.DEFAULT_BOLD);
+            toggle.setPadding(a.dp(8),a.dp(4),a.dp(2),a.dp(4));
+            top.addView(toggle);
+        }
+        top.setOnClickListener(v->{if(camAvail){hardwareExpanded=!hardwareExpanded;render();}});
         box.addView(top);
 
+        // Subtle notification link if Square LM isn't connected yet
+        if(!sqOn){
+            TextView lmNote=a.text("⚠ Launch monitor off  ·  Connect in Settings → Connectivity ›",12,WARN);
+            lmNote.setOnClickListener(v->a.openConnectivity());
+            box.addView(lmNote);
+        }
+
         if(!hardwareExpanded){
-            // Quick 1-tap connect buttons only for what is currently off
-            if((camAvail&&!camOn)||!sqOn){
-                LinearLayout quick=a.line(true);
-                if(camAvail&&!camOn){
-                    a.add(quick,a.button("Start camera",INK,()->{hardwareExpanded=true;a.toggleCamera();}),1,40);
-                }
-                if(camAvail&&!camOn&&!sqOn){
-                    View gap=new View(a);
-                    quick.addView(gap,a.dp(8),1);
-                }
-                if(!sqOn){
-                    a.add(quick,a.button("Connect Square",GREEN,a::toggleSquare),1,40);
-                }
-                box.addView(quick);
-            }
             a.add(parent,box,0,-2);
             return;
         }
 
-        // Expanded setup: live alignment preview, camera lens picker, Square controls
-        if(!camAvail){
-            box.addView(a.text("⚠ No camera available on this phone — launch data only.",13,0xff8a3b14));
-        }else if(!camOn){
-            box.addView(a.text("Video camera is off — start it to align your swing and capture 6-frame stills.",13,0xff8a3b14));
+        // Expanded camera alignment viewport & lens picker
+        if(!camOn){
+            box.addView(a.text("Start the camera to frame your swing and capture 6-frame stills for video analysis.",13,MUTED));
             a.pair(box,
-                a.button("Start camera",INK,a::toggleCamera),
-                a.button(a.cameraLensLabel()+"  ▾",Color.WHITE,a::chooseCameraFromCoach));
+                a.button("Start camera",GREEN,a::toggleCamera),
+                a.button(a.cameraLensLabel()+"  ▾",SURFACE2,a::chooseCameraFromCoach));
         }else{
-            box.addView(a.text("● Video ON  ·  "+a.cameraStatusText(),13,INK));
+            box.addView(a.text("● Video ON  ·  "+a.cameraStatusText(),12,MUTED));
             AlignmentPreview preview=new AlignmentPreview(a);
             preview.setContentDescription("Live camera alignment preview. Tap to open full viewfinder.");
             preview.setOnClickListener(v->hub.practice());
             a.add(box,preview,0,188);
             startPreview(preview);
             a.pair(box,
-                a.button(a.cameraLensLabel()+"  ▾",Color.WHITE,a::chooseCameraFromCoach),
-                a.button("Stop camera",Color.WHITE,a::toggleCamera));
+                a.button(a.cameraLensLabel()+"  ▾",SURFACE2,a::chooseCameraFromCoach),
+                a.button("Stop camera",PAPER,a::toggleCamera));
             if(a.cameraReady()&&!sqOn){
                 a.add(box,a.button("Save swing clip",GREEN,a::saveManualClip),0,44);
             }
-        }
-        if(!sqOn){
-            a.add(box,a.button("Connect Square",GREEN,a::toggleSquare),0,42);
-        }else{
-            box.addView(a.text("● Square  ·  "+a.squareStatusText(),13,INK));
-            a.add(box,a.button("Disconnect Square",Color.WHITE,a::toggleSquare),0,40);
         }
         a.add(parent,box,0,-2);
     }
@@ -765,19 +827,19 @@ final class Coach {
         renderHardwareStatus(feed);
         LinearLayout card=hub.panel();
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-        bg.setCornerRadius(a.dp(14));
-        bg.setColor(sessionActive?0xffeaf4dc:0xfff1f4ea);
-        bg.setStroke(a.dp(1),sessionActive?0xff7ea85a:0xffd5decc);
+        bg.setCornerRadius(a.dp(16));
+        bg.setColor(SURFACE);
+        bg.setStroke(a.dp(1),sessionActive?0xff2e6b4f:BORDER);
         card.setBackground(bg);
         if(!sessionActive){
             card.addView(hub.caption("ACTIVE COACH SESSION   ·   VOICE + VIDEO + DATA"));
-            card.addView(a.text("Hit a 5 or 10 shot block, speak how it felt hands-free, get one focused cue, and ask follow-up questions.",14,INK));
-            a.add(card,a.button("Start active session",INK,this::startSessionDialog),0,50);
+            card.addView(a.text("Hit a 5 or 10 shot block, speak how it felt hands-free, get video + launch monitor feedback, and ask follow-up questions.",14,MUTED));
+            a.add(card,a.button("Start active session",GREEN,this::promptStartSession),0,52);
             if(reviews.length()>0){
                 JSONObject latest=reviews.optJSONObject(0);
                 if(latest!=null){
-                    TextView recentLink=a.text("Last note: "+latest.optString("focus","Coaching note")+" ("+shortDate(latest)+")  →  View in History",13,INK);
-                    recentLink.setPadding(0,a.dp(4),0,a.dp(2));
+                    TextView recentLink=a.text("Last note: "+latest.optString("focus","Coaching note")+" ("+shortDate(latest)+")  →  History",13,GREEN);
+                    recentLink.setPadding(0,a.dp(6),0,a.dp(2));
                     recentLink.setOnClickListener(v->{
                         expandedReviews.add(latest.optString("id"));
                         subTab=1;
@@ -798,8 +860,8 @@ final class Coach {
         LinearLayout top=a.line(true);
         top.setGravity(Gravity.CENTER_VERTICAL);
         a.add(top,hub.caption("SESSION #"+sessionNumber+" · BLOCK "+sessionBlock+"  ·  "+shots.size()+" / "+sessionTarget+" SHOTS"),1,-2);
-        Button clubPill=a.button(clubLabel+" ▾",Color.WHITE,this::pickSessionClub);
-        top.addView(clubPill,a.dp(96),a.dp(36));
+        Button clubPill=a.button(clubLabel+" ▾",SURFACE2,this::pickSessionClub);
+        top.addView(clubPill,a.dp(98),a.dp(34));
         card.addView(top);
 
         if(shots.isEmpty()&&!"ALL".equals(sessionClub)){
@@ -807,7 +869,7 @@ final class Coach {
                 hub.owner,sessionUseRecent?0L:sessionBlockStart,"ALL",sessionTarget);
             if(!anyClub.isEmpty()){
                 String latestClub=anyClub.get(anyClub.size()-1).club;
-                card.addView(a.text("0 "+clubLabel+" shots yet — "+anyClub.size()+" recent shot"+(anyClub.size()==1?"":"s")+" with "+clubDisplay(latestClub)+".",13,0xff8a3b14));
+                card.addView(a.text("0 "+clubLabel+" shots yet — "+anyClub.size()+" recent shot"+(anyClub.size()==1?"":"s")+" with "+clubDisplay(latestClub)+".",13,WARN));
                 a.add(card,a.button("Switch club to "+clubDisplay(latestClub),GREEN,()->{
                     int idx=clubIndexForCode(latestClub);
                     if(idx>=0)a.setClub(idx);
@@ -817,20 +879,20 @@ final class Coach {
             }
         }
 
-        // Collapsible Current Focus banner with direct follow-up button
+        // Collapsible Current Focus banner with direct follow-up & popup replay
         if(!sessionCue.isEmpty()){
             LinearLayout cueCard=a.line(false);
             android.graphics.drawable.GradientDrawable cBg=new android.graphics.drawable.GradientDrawable();
-            cBg.setCornerRadius(a.dp(10));
-            cBg.setColor(Color.WHITE);
-            cBg.setStroke(a.dp(1),0xffb7cf96);
+            cBg.setCornerRadius(a.dp(12));
+            cBg.setColor(SURFACE2);
+            cBg.setStroke(a.dp(1),0xff347555);
             cueCard.setBackground(cBg);
             cueCard.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));
 
             LinearLayout cueHead=a.line(true);
             cueHead.setGravity(Gravity.CENTER_VERTICAL);
             a.add(cueHead,hub.caption("CURRENT FOCUS"),1,-2);
-            TextView cueToggle=a.text(cueExpanded?"Collapse ▴":"Expand ▾",12,INK);
+            TextView cueToggle=a.text(cueExpanded?"Collapse ▴":"Expand ▾",12,GREEN);
             cueToggle.setTypeface(Typeface.DEFAULT_BOLD);
             cueHead.addView(cueToggle);
             cueHead.setOnClickListener(v->{cueExpanded=!cueExpanded;render();});
@@ -854,16 +916,16 @@ final class Coach {
                 LinearLayout cueActions=a.line(true);
                 cueActions.setPadding(0,a.dp(6),0,0);
                 String askLabel=qaCount>0?"💬 Follow-up ("+qaCount+")":"💬 Follow-up";
-                a.add(cueActions,a.button(askLabel,0xffe8f3d6,()->openFollowUpById(lastSessionReviewId,"Session #"+sessionNumber+" · Block "+Math.max(1,sessionBlock-1))),1,38);
+                a.add(cueActions,a.button(askLabel,BADGE_BG,()->openFollowUpById(lastSessionReviewId,"Session #"+sessionNumber+" · Block "+Math.max(1,sessionBlock-1))),1,38);
                 if(linkedClip!=null){
                     View gap=new View(a);
                     cueActions.addView(gap,a.dp(6),1);
-                    Button pop=a.button("▶ Replay",Color.WHITE,()->hub.playPopup(linkedClip));
+                    Button pop=a.button("▶ Replay",SURFACE,()->hub.playPopup(linkedClip));
                     cueActions.addView(pop,a.dp(92),a.dp(38));
                 }else if(qaCount>0){
                     View gap=new View(a);
                     cueActions.addView(gap,a.dp(6),1);
-                    Button viewThread=a.button("Read Q&A",Color.WHITE,()->{
+                    Button viewThread=a.button("Read Q&A",SURFACE,()->{
                         expandedReviews.add(lastSessionReviewId);
                         subTab=1;
                         render();
@@ -875,11 +937,12 @@ final class Coach {
             a.add(card,cueCard,0,-2);
         }
 
-        card.addView(a.text(CoachPhysics.describeBlock(summary),14,INK));
+        // 4-Tile Telemetry Metric Grid
+        renderTelemetryGrid(card,summary,shots.size(),sessionTarget);
         if(!summary.flags.isEmpty()){
             StringBuilder flagText=new StringBuilder();
             for(String f:summary.flags)flagText.append("• ").append(f).append('\n');
-            card.addView(a.text(flagText.toString().trim(),13,0xff7a3418));
+            card.addView(a.text(flagText.toString().trim(),12,WARN));
         }
 
         // Compact feel line with inline Edit/Clear
@@ -891,13 +954,13 @@ final class Coach {
         TextView feelTv=a.text(feelDisplay,13,sessionFeel.isEmpty()?MUTED:INK);
         feelTv.setOnClickListener(v->editFeelDialog());
         a.add(feelRow,feelTv,1,-2);
-        Button editBtn=a.button(sessionFeel.isEmpty()?"Type":"Edit",Color.WHITE,this::editFeelDialog);
-        feelRow.addView(editBtn,a.dp(62),a.dp(34));
+        Button editBtn=a.button(sessionFeel.isEmpty()?"Type":"Edit",SURFACE2,this::editFeelDialog);
+        feelRow.addView(editBtn,a.dp(60),a.dp(32));
         if(!sessionFeel.isEmpty()){
             View gap=new View(a);
             feelRow.addView(gap,a.dp(4),1);
             Button clrBtn=a.button("×",PAPER,()->{sessionFeel="";render();});
-            feelRow.addView(clrBtn,a.dp(34),a.dp(34));
+            feelRow.addView(clrBtn,a.dp(32),a.dp(32));
         }
         card.addView(feelRow);
 
@@ -914,12 +977,12 @@ final class Coach {
             shots.size()>=sessionTarget?"Analyse "+shots.size()+"-shot block with AI":"Analyse "+shots.size()+" shot"+(shots.size()==1?"":"s")+" with AI";
         Button send=a.button(analyseLabel,INK,()->confirmSessionAnalysis(shots,summary));
         send.setEnabled(!sessionBusy&&!shots.isEmpty());
-        send.setAlpha(send.isEnabled()?1f:.5f);
-        a.add(card,send,0,50);
+        send.setAlpha(send.isEnabled()?1f:.45f);
+        a.add(card,send,0,48);
 
         // Single clean secondary row: Next block | End session
         a.pair(card,
-            a.button("Next block (#"+(sessionBlock+1)+")",Color.WHITE,()->{
+            a.button("Next block (#"+(sessionBlock+1)+")",SURFACE2,()->{
                 if(!shots.isEmpty())priorBlockSummary=summary;
                 sessionBlock++;
                 sessionBlockStart=System.currentTimeMillis();

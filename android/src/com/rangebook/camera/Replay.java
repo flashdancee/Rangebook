@@ -77,18 +77,40 @@ final class Replay {
         LinearLayout header=a.line(true);
         header.setPadding(a.dp(6),0,a.dp(6),0);
         Button back=a.button(popup?"✕ Close":"‹ Back",PAPER,popup?onClose:hub::back);
-        header.addView(back,a.dp(popup?82:66),a.dp(48));
-        TextView title=hub.title(shots.length==1?shots[0].optString("club"):"Compare",19);
+        header.addView(back,a.dp(popup?82:66),a.dp(44));
+        TextView title=hub.title(shots.length==1?shots[0].optString("club"):"Compare",18);
         title.setSingleLine();
         a.add(header,title,1,-2);
+        if(shots.length==1){
+            boolean[] isFav={shots[0].optBoolean("pinned")};
+            Button fav=a.button(isFav[0]?"★":"☆",SURFACE2,()->{});
+            fav.setTextSize(18);
+            Runnable paintFav=()->{
+                fav.setText(isFav[0]?"★":"☆");
+                fav.setTextColor(isFav[0]?AMBER:MUTED);
+                android.graphics.drawable.GradientDrawable fBg=new android.graphics.drawable.GradientDrawable();
+                fBg.setCornerRadius(a.dp(11));
+                fBg.setColor(isFav[0]?0xff2a2515:SURFACE2);
+                fBg.setStroke(a.dp(1),isFav[0]?0xff7a6226:BORDER);
+                fav.setBackground(fBg);
+            };
+            paintFav.run();
+            fav.setOnClickListener(v->hub.toggleFavorite(shots[0],pinned->{
+                isFav[0]=pinned;
+                paintFav.run();
+            }));
+            LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(a.dp(40),a.dp(42));
+            fp.setMargins(0,0,a.dp(4),0);
+            header.addView(fav,fp);
+        }
         expand=a.button("Expand",PAPER,()->{if(popup)expanded(!full);else hub.expand(!full);});
-        header.addView(expand,a.dp(78),a.dp(48));
-        if(shots.length==1)header.addView(hub.more(shots[0],revision),a.dp(48),a.dp(48));
+        header.addView(expand,a.dp(72),a.dp(44));
+        if(shots.length==1)header.addView(hub.more(shots[0],revision),a.dp(40),a.dp(44));
         parent.addView(header,-1,a.dp(48));
         body=a.line(false);
         parent.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         videos=a.line(true);
-        videos.setBackgroundColor(0xff081f19);
+        videos.setBackgroundColor(0xff060e0b);
         body.addView(videos);
         for(int i=0;i<shots.length;i++){
             Player track=new Player(i);
@@ -96,7 +118,7 @@ final class Replay {
             videos.addView(track.stage,new LinearLayout.LayoutParams(0,-1,1));
         }
         autoLabel=a.text("Auto replay   ·   Tap to stay",12,GREEN);
-        autoLabel.setBackgroundColor(0xc8103a29);
+        autoLabel.setBackgroundColor(0xd00b1914);
         autoLabel.setGravity(Gravity.CENTER);
         autoLabel.setVisibility(View.GONE);
         tracks[0].stage.addView(autoLabel,new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
@@ -212,13 +234,13 @@ final class Replay {
     }
     private void styleTool(Button b,boolean active){
         b.setSelected(active);
-        b.setTextColor(active?PAPER:INK);
+        b.setTextColor(active?DARK_TXT:INK);
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-        bg.setColor(active?INK:Color.WHITE);
+        bg.setColor(active?GREEN:SURFACE2);
         bg.setCornerRadius(a.dp(12));
-        if(!active)bg.setStroke(a.dp(1),0xffdae1d6);
+        if(!active)bg.setStroke(a.dp(1),BORDER);
         b.setBackground(new android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x30729c65),bg,null));
+            android.content.res.ColorStateList.valueOf(0x38c8f558),bg,null));
     }
     private void syncOverlayButtons(){
         OverlayModel.Tool tool=overlays.tool();
@@ -407,8 +429,8 @@ final class Replay {
             picture.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
             picture.setOnClickListener(v->toggle());
             stage.addView(picture);
-            TextView label=a.text((shots.length==2?letter()+"   ·   ":"")+s.optString("view"),12,PAPER);
-            label.setBackgroundColor(0xa3103a29);
+            TextView label=a.text((shots.length==2?letter()+"   ·   ":"")+s.optString("view"),12,INK);
+            label.setBackgroundColor(0xb80b1310);
             stage.addView(label,new FrameLayout.LayoutParams(-2,-2,Gravity.START|Gravity.TOP));
             stage.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
             marked=s.optJSONArray("marks")!=null&&!s.optJSONArray("marks").isNull(2);

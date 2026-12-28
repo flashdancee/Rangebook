@@ -1,4 +1,6 @@
 Install **Rangebook.apk** on Android 12 or newer. To upgrade from an earlier build, open **Settings → App updates → Check GitHub for updates** (or open the APK and choose **Update**).
 
-- **Locked-In Golfer Handedness for AI Coach (LH / RH):** Every AI coaching request — Active Sessions, 6-frame Swing Reviews, Follow-up Q&As, and Share to Gemini — now pulls your active golfer profile's playing hand directly and locks explicit lead/trail anatomy and slice/draw directions into the system prompt (for LH: lead = right arm/hip/foot, trail = left arm/hand/foot; never right-handed cues). Your active hand (`LH`/`RH`) is also displayed in the Coach header.
-- **Real Video Swing Analysis, Incrementing Sessions (`Session #N · Block M`), 50-Note History Cap, and Popup Replay.**
+- **Tour Sim Dark UI Overhaul (Rangebook 6.0):** Sleek obsidian & emerald dark surfaces designed for indoor simulator bays, electric lime telemetry accents, bottom thumb-zone navigation dock, compact live hardware pills (`● 120fps` · `● Square`) in the header, and a 4-tile Telemetry Metric Grid in Active Coach Sessions.
+- **1-Tap `★` Favorites (Never Rotates Off):** Tap `☆` / `★` directly on any Swing card or in the Replay header to favorite a swing—locked permanently on your phone so rolling storage never removes it, with a `★ Favorites` filter chip and impact frame thumbnails in Swings.
+- **Settings → Connectivity:** Moved Square launch monitor setup out of the Practice & Coach clutter into a dedicated **Settings → Connectivity** screen (tap the top `○ Square` pill anytime, and Coach prompts you cleanly if you start a session without Square connected).
+- **Locked-In Handedness (LH/RH), Video Swing Analysis, Popup Replay, Incrementing Sessions, and 50-Note History Cap.**

@@ -21,7 +21,9 @@ import java.util.concurrent.*;
 import org.json.*;
 
 public final class MainActivity extends Activity implements Capture.Events, Square.Events, TextureView.SurfaceTextureListener {
-    static final int INK=0xff103a29, PAPER=0xfffaf7ee, GREEN=0xffd6f879, MUTED=0xff557266;
+    static final int PAPER=0xff0b1310, SURFACE=0xff13201b, SURFACE2=0xff1b2d26, BORDER=0xff263d33,
+        INK=0xfff2f6f3, MUTED=0xff8fa89c, GREEN=0xffc8f558, DARK_TXT=0xff0b1310,
+        EMERALD=0xff1d4f3a, BADGE_BG=0xff193428, AMBER=0xfff5b841, WARN=0xffff8c66;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final HandlerThread cameraThread=new HandlerThread("camera");
     private Handler camera;
@@ -139,7 +141,8 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             message("Install an offline English voice for shot feedback.");
         }));
     }
-    private Button start,save,connect,profile,format,view,club,settings,update;
+    private Button start,save,profile,format,view,club,settings,update;
+    private TextView camChip,sqChip;
     private CheckBox autoReplay;
     private TextView rate,info,sync,ble,empty;
     private int golferIndex,clubIndex,viewIndex;
@@ -165,20 +168,50 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         Button b=new Button(this);
         b.setAllCaps(false);
         b.setTextSize(14);
-        b.setTypeface(Typeface.create("sans-serif-medium",0));
+        b.setTypeface(Typeface.create("sans-serif-medium",color==GREEN?Typeface.BOLD:Typeface.NORMAL));
         b.setText(title);
         b.setMinHeight(0);
         b.setMinimumHeight(0);
         b.setMinWidth(0); b.setMinimumWidth(0);
-        b.setPadding(dp(7),dp(3),dp(7),dp(3));
-        b.setTextColor(color==INK?PAPER:INK);
+        b.setPadding(dp(9),dp(3),dp(9),dp(3));
+        int fill,stroke=0,txt;
+        if(color==GREEN){
+            fill=GREEN;txt=DARK_TXT;
+        }else if(color==INK){
+            fill=EMERALD;stroke=0xff2e7657;txt=INK;
+        }else if(color==Color.WHITE||color==SURFACE2){
+            fill=SURFACE2;stroke=BORDER;txt=INK;
+        }else if(color==PAPER){
+            fill=SURFACE;stroke=BORDER;txt=0xffb4c9be;
+        }else if(color==BADGE_BG){
+            fill=BADGE_BG;stroke=0xff2c5c46;txt=GREEN;
+        }else{
+            fill=color;stroke=BORDER;txt=INK;
+        }
+        b.setTextColor(txt);
         GradientDrawable bg=new GradientDrawable();
-        bg.setColor(color);
-        bg.setCornerRadius(dp(12));
-        if(color==Color.WHITE)bg.setStroke(dp(1),0xffdae1d6);
-        b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x30729c65),bg,null));
+        bg.setColor(fill);
+        bg.setCornerRadius(dp(13));
+        if(stroke!=0)bg.setStroke(dp(1),stroke);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x38c8f558),bg,null));
         b.setOnClickListener(v->action.run());
         return b;
+    }
+    TextView chip(String label,boolean active,Runnable action){
+        TextView tv=text(label,11,active?GREEN:MUTED);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(dp(8),dp(4),dp(8),dp(4));
+        styleChip(tv,active);
+        if(action!=null)tv.setOnClickListener(v->action.run());
+        return tv;
+    }
+    void styleChip(TextView tv,boolean active){
+        tv.setTextColor(active?GREEN:MUTED);
+        GradientDrawable bg=new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setColor(active?BADGE_BG:SURFACE);
+        bg.setStroke(dp(1),active?0xff2e6b4f:BORDER);
+        tv.setBackground(bg);
     }
     void add(LinearLayout parent,View v,float weight,int height){
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(weight>0?0:-1,height<0?height:dp(height),weight);
@@ -200,76 +233,98 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
             return insets;
         });
         LinearLayout header=line(true);
-        header.setPadding(dp(12),0,dp(12),0);
+        header.setPadding(dp(12),dp(4),dp(10),dp(4));
+        header.setBackgroundColor(PAPER);
         ImageView icon=new ImageView(this);
         icon.setImageResource(R.drawable.flag);
-        header.addView(icon,dp(36),dp(36));
-        TextView brand=text("Rangebook",22,INK);
+        GradientDrawable iconBg=new GradientDrawable();
+        iconBg.setCornerRadius(dp(8));
+        iconBg.setColor(SURFACE);
+        icon.setBackground(iconBg);
+        icon.setClipToOutline(true);
+        header.addView(icon,dp(30),dp(30));
+        TextView brand=text("Rangebook",20,INK);
         brand.setTypeface(Typeface.SERIF,Typeface.BOLD);
-        brand.setLetterSpacing(-.04f);
+        brand.setLetterSpacing(-.03f);
         add(header,brand,1,-2);
+        camChip=chip("○ Cam",false,this::toggle);
+        LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);
+        cp.setMargins(0,0,dp(5),0);
+        header.addView(camChip,cp);
+        sqChip=chip("○ Square",false,this::openConnectivity);
+        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-2,-2);
+        sp.setMargins(0,0,dp(6),0);
+        header.addView(sqChip,sp);
         update=button("Update",GREEN,()->updates.check());
+        update.setTextSize(12);
         updateBadge();
-        header.addView(update,dp(72),dp(40));
-        settings=button("Settings",PAPER,this::configure);
-        header.addView(settings,dp(84),dp(44));
-        root.addView(header,-1,dp(53));
+        header.addView(update,dp(64),dp(34));
+        settings=button("⚙",SURFACE2,this::configure);
+        settings.setTextSize(17);
+        settings.setContentDescription("Settings");
+        header.addView(settings,dp(40),dp(36));
+        root.addView(header,-1,dp(48));
         body=line(false);
         FrameLayout workspace=new FrameLayout(this);
         workspace.addView(body);
         hub=new ReviewHub(this,header,workspace,body);
-        root.addView(hub.nav,-1,dp(52));
         root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1));
+        root.addView(hub.nav,-1,dp(58));
         stage=new FrameLayout(this);
-        stage.setBackgroundColor(0xff0b251e);
+        stage.setBackgroundColor(0xff07110d);
         texture=new TextureView(this);
         texture.setSurfaceTextureListener(this);
         stage.addView(texture);
-        empty=text("Set the phone on a stable surface.\nLeave space above the club and below the ball.",15,PAPER);
+        empty=text("Start the camera to record 120/240 fps swings.\nConnect Square in Settings → Connectivity.",14,MUTED);
         empty.setGravity(Gravity.CENTER);
         stage.addView(empty,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
-        rate=text("CAMERA OFF",13,GREEN);
-        rate.setBackgroundColor(0xb510332a);
-        rate.setPadding(dp(13),dp(8),dp(13),dp(8));
-        stage.addView(rate,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START));
+        rate=text("CAMERA OFF",12,GREEN);
+        GradientDrawable rateBg=new GradientDrawable();
+        rateBg.setColor(0xc80b1914);
+        rateBg.setCornerRadius(dp(10));
+        rateBg.setStroke(dp(1),0xff264437);
+        rate.setBackground(rateBg);
+        rate.setPadding(dp(10),dp(5),dp(10),dp(5));
+        FrameLayout.LayoutParams rp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START);
+        rp.setMargins(dp(10),dp(10),0,0);
+        stage.addView(rate,rp);
         stage.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
         tools=new ScrollView(this);
+        tools.setBackgroundColor(PAPER);
         LinearLayout panel=line(false);
         panel.setPadding(dp(12),dp(6),dp(12),dp(6));
         tools.addView(panel);
         panel.addView(hub.training.prompt);
         panel.addView(hub.last);
-        profile=button("Choose golfer",Color.WHITE,this::selectGolfer);
-        club=button(clubs[clubIndex]+"  ▾",Color.WHITE,()->chooseClub(()->{}));
-        view=button(views[viewIndex]+"  ▾",Color.WHITE,()->choose("Camera angle",views,viewIndex,i->{
+        profile=button("Choose golfer",SURFACE2,this::selectGolfer);
+        club=button(clubs[clubIndex]+"  ▾",SURFACE2,()->chooseClub(()->{}));
+        view=button(views[viewIndex]+"  ▾",SURFACE2,()->choose("Camera angle",views,viewIndex,i->{
             viewIndex=i;view.setText(views[i]+"  ▾");prefs.edit().putInt("angle",i).apply();
         }));
-        format=button("Lens & frame rate  ▾",Color.WHITE,this::selectCamera);
+        format=button("Lens & frame rate  ▾",SURFACE2,this::selectCamera);
         pair(panel,profile,club);
         pair(panel,view,format);
-        start=button("Start camera",INK,this::toggle);
-        connect=button("Connect Square",Color.WHITE,this::connectSquare);
-        pair(panel,start,connect);
-        ble=text("Use Square with or without video.",12,MUTED);
+        start=button("Start camera",GREEN,this::toggle);
+        save=button("Save manually",SURFACE2,()->shot(null,clubIndex,left()));
+        pair(panel,start,save);
+        ble=text("Launch monitor: Set up in Settings → Connectivity",12,MUTED);
+        ble.setOnClickListener(v->openConnectivity());
         panel.addView(ble);
-        save=button("Save manually",GREEN,()->shot(null,clubIndex,left()));
-        save.setTextSize(17);
-        add(panel,save,0,50);
         autoReplay=new CheckBox(this);
         autoReplay.setText("Auto replay after saving");
-        autoReplay.setTextSize(14);
+        autoReplay.setTextSize(13);
         autoReplay.setTextColor(INK);
         autoReplay.setChecked(prefs.getBoolean("autoReplay",false));
         autoReplay.setOnCheckedChangeListener((b,on)->{
             prefs.edit().putBoolean("autoReplay",on).apply();
             hub.cancelPendingReplay();
         });
-        panel.addView(autoReplay,-1,dp(48));
-        info=text("Manual saves include 10 seconds either side. Wait for Ready.",13,INK);
+        panel.addView(autoReplay,-1,dp(40));
+        info=text("Manual saves include 10 s either side. Wait for Ready.",12,MUTED);
         panel.addView(info);
         sync=text("",12,MUTED);
         sync.setOnClickListener(v->configure());
-        sync.setPadding(dp(4),dp(7),dp(4),dp(8));
+        sync.setPadding(dp(4),dp(4),dp(4),dp(6));
         panel.addView(sync);
         body.addView(stage);
         body.addView(tools);
@@ -412,6 +467,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         phoneSettings.result(request,result,intent);
     }
     void configure(){phoneSettings.show();}
+    void openConnectivity(){phoneSettings.connectivityDialog();}
     private void restore(){
         try{
             JSONArray array=phone.profiles();
@@ -600,22 +656,28 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         if(running)active.shortSquare=square!=null&&shortSquare();
         hub.identity(owner(),golfer());
         hub.capture(!running&&square!=null?ble.getText().toString():running?(square==null?"Camera on":ble.getText().toString()):"Camera off",remaining>0?"Saving · "+remaining+"s":auto?(running?"Auto-save on":"Readings only"):running?"Manual":"");
-        profile.setText((owner()==0?"Choose golfer":golfers.get(golferIndex).optString("name"))+"  ▾");
+        if(camChip!=null){
+            camChip.setText(running?(mode!=null?"● "+mode.fps()+"fps":"● Cam"):"○ Cam");
+            styleChip(camChip,running);
+        }
+        if(sqChip!=null){
+            sqChip.setText(square!=null?"● Square":"○ Square");
+            styleChip(sqChip,square!=null);
+        }
+        profile.setText((owner()==0?"Choose golfer":golfers.get(golferIndex).optString("name")+" · "+golfers.get(golferIndex).optString("hand"))+"  ▾");
         start.setText(finishThenStop?"Stop now":running?"Stop camera":"Start camera");
         format.setEnabled(!running);
         if(mode!=null)format.setText((mode.front?"Front ":"Rear ")+mode.id+"  ·  "+mode.fps()+" fps  ▾");
         save.setEnabled(running&&ready&&owner()>0&&square==null&&remaining==0);
-        save.setText(remaining>0?(finishThenStop?"Stopping after save":"Saving swing")+"  ·  "+remaining+"s left":
-            square!=null?(auto?(running?"Square auto-save on":"Recording launch data only"):"Connecting to Square…"):"Save manually");
-        save.setAlpha(save.isEnabled()||remaining>0||square!=null?1:.55f);
-        connect.setEnabled(owner()>0&&!finishThenStop);
-        connect.setAlpha(connect.isEnabled()?1:.55f);
+        save.setText(remaining>0?(finishThenStop?"Stopping":"Saving")+" · "+remaining+"s":
+            square!=null?(auto?(running?"Auto-save on":"Square ready"):"Connecting…"):"Save manually");
+        save.setAlpha(save.isEnabled()||remaining>0||square!=null?1:.5f);
         empty.setVisibility(running?View.GONE:View.VISIBLE);
         texture.setAlpha(running?1:0);
         if(!running){
-            rate.setText(square==null?"CAMERA OFF":"SQUARE   ·   READINGS ONLY");
-            empty.setText(square!=null?"Launch data only\nStart the camera to add swing videos.":
-                "Connect Square for launch data.\nStart the camera to include swing videos.");
+            rate.setText(square==null?"CAMERA OFF":"SQUARE · DATA ONLY");
+            empty.setText(square!=null?"Square connected (data only)\nTap Start camera to record swing videos.":
+                "Tap Start camera to record slow-mo swings.\nConnect Square in Settings → Connectivity.");
         }
     }
     private static String id(){return UUID.randomUUID().toString().replace("-","");}
@@ -690,8 +752,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         }
         auto=connected&&(text.equals("Waiting for ball")||text.equals("Square ready")||
             text.equals("Square rearming…")||auto);
-        ble.setText(text);
-        connect.setText(connected?"Disconnect":"Connect Square");
+        ble.setText(connected?"● Square · "+text:"Launch monitor: "+text+" · Tap to open Connectivity");
         if(auto&&clipCount==0&&remaining==0)info.setText(active==null?"Launch readings count toward training. No video is being saved.":"Each shot saves automatically. Keep the camera open.");
         controls();
     }

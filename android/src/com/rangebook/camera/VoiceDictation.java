@@ -50,7 +50,7 @@ final class VoiceDictation implements RecognitionListener {
         root.setPadding(a.dp(18),a.dp(12),a.dp(18),a.dp(12));
         root.setBackgroundColor(PAPER);
 
-        statusView=a.text("● Listening… speak freely, pause anytime",14,INK);
+        statusView=a.text("● Listening… speak freely, pause anytime",14,GREEN);
         statusView.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(statusView);
 
@@ -58,9 +58,9 @@ final class VoiceDictation implements RecognitionListener {
         transcriptView.setMinLines(4);
         transcriptView.setPadding(a.dp(12),a.dp(10),a.dp(12),a.dp(10));
         GradientDrawable box=new GradientDrawable();
-        box.setColor(Color.WHITE);
-        box.setCornerRadius(a.dp(12));
-        box.setStroke(a.dp(1),0xffdae1d6);
+        box.setColor(SURFACE);
+        box.setCornerRadius(a.dp(14));
+        box.setStroke(a.dp(1),BORDER);
         transcriptView.setBackground(box);
         ScrollView scroll=new ScrollView(a);
         scroll.addView(transcriptView);
@@ -68,7 +68,7 @@ final class VoiceDictation implements RecognitionListener {
         sp.setMargins(0,a.dp(8),0,a.dp(10));
         root.addView(scroll,sp);
 
-        Button doneBtn=a.button("Done  ·  Save note",INK,()->{
+        Button doneBtn=a.button("Done  ·  Save note",GREEN,()->{
             String result=combined();
             finish();
             onDone.accept(result);
@@ -76,8 +76,8 @@ final class VoiceDictation implements RecognitionListener {
         doneBtn.setTextSize(16);
         a.add(root,doneBtn,0,54);
 
-        pauseBtn=a.button("Pause mic",GREEN,this::togglePause);
-        Button clearBtn=a.button("Clear",Color.WHITE,()->{
+        pauseBtn=a.button("Pause mic",SURFACE2,this::togglePause);
+        Button clearBtn=a.button("Clear",PAPER,()->{
             committed.setLength(0);
             partial="";
             updateTranscript();

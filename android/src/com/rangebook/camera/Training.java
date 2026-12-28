@@ -13,7 +13,7 @@ import static com.rangebook.camera.MainActivity.*;
 
 /** Per-golfer training snapshot from the selected phone or studio library. */
 final class Training {
-    static final int SAGE=0xffe7efdb, CLAY=0xffa23d1b, BORDER=0xffd5dfd0;
+    static final int SAGE=0xff193428, CLAY=0xffff8c66, BORDER=0xff263d33;
     private static final int TODAY=0, DRILLS=1, BAG=2, STATS=3, HISTORY=4;
     private static final String[] SECTIONS={"Today","Drills","Bag","Stats","History"};
     private static final String[] CATEGORIES={"Practice","Game","Assessment"};
@@ -302,8 +302,9 @@ final class Training {
         LinearLayout panel=hub.panel();
         GradientDrawable bg=new GradientDrawable();
         bg.setCornerRadius(a.dp(16));
-        bg.setColor(color);
-        if(color==Color.WHITE)bg.setStroke(a.dp(1),BORDER);
+        int fill=color==Color.WHITE?SURFACE:(color==INK?EMERALD:color);
+        bg.setColor(fill);
+        bg.setStroke(a.dp(1),color==INK?0xff2e6b4f:BORDER);
         panel.setBackground(bg);
         a.add(parent,panel,0,-2);
         return panel;
@@ -319,7 +320,7 @@ final class Training {
         LinearLayout col=a.line(false);
         col.addView(a.text(label,12,dark?0xffb7d4c9:MUTED));
         TextView n=hub.title(value,19);
-        if(dark)n.setTextColor(PAPER);
+        n.setTextColor(INK);
         col.addView(n);
         a.add(row,col,1,-2);
     }
@@ -337,10 +338,10 @@ final class Training {
             heading.setLetterSpacing(.1f);
             goal.addView(heading);
             TextView title=hub.title(str(profile,"goal"),25);
-            title.setTextColor(PAPER);
+            title.setTextColor(INK);
             goal.addView(title);
-            goal.addView(a.text(profile.optInt("minutes")+" min   ·   "+profile.optInt("days")+" days a week",14,PAPER));
-            if(!str(profile,"focus").isEmpty())goal.addView(a.text(str(profile,"focus"),14,PAPER));
+            goal.addView(a.text(profile.optInt("minutes")+" min   ·   "+profile.optInt("days")+" days a week",14,INK));
+            if(!str(profile,"focus").isEmpty())goal.addView(a.text(str(profile,"focus"),14,INK));
             if(!str(profile,"cue").isEmpty())goal.addView(a.text("Cue   ·   "+str(profile,"cue"),14,GREEN));
             action(goal,"Explore drills, games & combine",GREEN,()->select(DRILLS));
             JSONObject last=rows("history").optJSONObject(0);
@@ -374,7 +375,7 @@ final class Training {
         a.add(hero,progress,0,12);
         if(step!=null){
             TextView title=hub.title(str(step,"title"),23);
-            title.setTextColor(PAPER);hero.addView(title);
+            title.setTextColor(INK);hero.addView(title);
             LinearLayout numbers=a.line(true);
             String mode=str(step,"mode");
             boolean lane=step.optBoolean("lane")||mode.equals("lane");
@@ -398,7 +399,7 @@ final class Training {
             if(fixed&&a.squareConnected()&&!required.equals(Square.CLUBS[a.club()]))
                 hero.addView(a.text(Arrays.asList(Square.CLUBS).contains(required)?
                     "Change your club in hand to count Square shots.":"Square has no matching club here. Disconnect to enter shots by hand.",14,0xffffd1ac));
-            hero.addView(a.text(str(step,"tip"),14,PAPER));
+            hero.addView(a.text(str(step,"tip"),14,INK));
         }
         if(s.optInt("count")>0)hero.addView(a.text(str(s,"summary"),15,GREEN));
         String cue=str(data.optJSONObject("profile"),"cue");

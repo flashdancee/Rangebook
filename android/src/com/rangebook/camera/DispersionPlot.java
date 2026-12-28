@@ -18,7 +18,7 @@ final class DispersionPlot extends View {
     private LandingScale plot;
     private int selected;
     private float downX,downY;
-    static final int ESTIMATE=0xffbf552a;
+    static final int ESTIMATE=0xffff8c66;
 
     DispersionPlot(MainActivity a,JSONArray points,int selected){
         super(a);
@@ -36,7 +36,7 @@ final class DispersionPlot extends View {
         }
         spread.setStyle(Paint.Style.STROKE);
         spread.setStrokeWidth(1.5f*density);
-        spread.setColor(0xcc386f55);
+        spread.setColor(0xcc77d99a);
         spread.setPathEffect(new DashPathEffect(new float[]{5*density,3*density},0));
         setClickable(true);
         setFocusable(true);
@@ -62,7 +62,7 @@ final class DispersionPlot extends View {
         super.onDraw(c);
         if(plot==null)return;
         float left=40*density,right=getWidth()-22*density,top=32*density,bottom=getHeight()-50*density;
-        pen.setColor(0xfff0f5e9);
+        pen.setColor(0xff0f1c17);
         c.drawRoundRect(left,top,right,bottom,8*density,8*density,pen);
         pen.setTextSize(11*density);
         label(c,"Carry (yd)",left,15*density,Paint.Align.LEFT);
@@ -75,7 +75,7 @@ final class DispersionPlot extends View {
         for(int i=low;i<=high;i++){
             int yards=i*plot.tick;
             float y=top+(float)plot.y(yards);
-            pen.setColor(yards==0?0xff73897e:0xffcddacc);
+            pen.setColor(yards==0?0xff4d7a66:0xff1f342b);
             pen.setStrokeWidth(density);
             c.drawLine(left,y,right,y,pen);
             if(i%yStride==0)label(c,Integer.toString(yards),left-6*density,y+4*density,Paint.Align.RIGHT);
@@ -83,7 +83,7 @@ final class DispersionPlot extends View {
         int columns=(int)Math.floor(plot.centreX/spacing);
         for(int i=-columns;i<=columns;i++){
             float x=left+(float)plot.x(i*plot.tick);
-            pen.setColor(i==0?0xff386f55:0xffcddacc);
+            pen.setColor(i==0?0xff499471:0xff1f342b);
             pen.setStrokeWidth((i==0?1.6f:1)*density);
             c.drawLine(x,top,x,bottom,pen);
             String caption=i==0?"0":Math.abs(i*plot.tick)+(i>0?" R":" L");
@@ -101,12 +101,12 @@ final class DispersionPlot extends View {
         for(int i=points.length()-1;i>=0;i--){
             JSONObject p=points.optJSONObject(i);
             pen.setColor(p.optBoolean("estimated")?ESTIMATE:INK);
-            pen.setAlpha(170);
+            pen.setAlpha(200);
             c.drawCircle(xs[i],ys[i],4*density,pen);
         }
         if(selected>=0&&selected<xs.length){
-            pen.setColor(INK);c.drawCircle(xs[selected],ys[selected],8*density,pen);
-            pen.setColor(GREEN);c.drawCircle(xs[selected],ys[selected],5*density,pen);
+            pen.setColor(DARK_TXT);c.drawCircle(xs[selected],ys[selected],8*density,pen);
+            pen.setColor(GREEN);c.drawCircle(xs[selected],ys[selected],5.5f*density,pen);
         }
     }
     @Override public boolean onTouchEvent(MotionEvent e){

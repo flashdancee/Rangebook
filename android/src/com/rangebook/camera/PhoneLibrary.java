@@ -295,6 +295,25 @@ final class PhoneLibrary extends SQLiteOpenHelper {
         }finally{db.endTransaction();}
         sweep();
     }
+    synchronized boolean togglePin(int owner,String id)throws Exception{
+        SQLiteDatabase db=getWritableDatabase();
+        boolean next;
+        db.beginTransaction();
+        try{
+            int cur=-1;
+            try(Cursor c=db.rawQuery("SELECT pinned FROM local_swings WHERE id=? AND owner=? AND video IS NOT NULL",new String[]{id,""+owner})){
+                if(c.moveToFirst())cur=c.getInt(0);
+            }
+            if(cur<0)throw invalid("Download this swing to your phone before starring it.");
+            next=cur==0;
+            db.execSQL("UPDATE local_swings SET pinned=? WHERE id=? AND owner=?",new Object[]{next?1:0,id,owner});
+            db.execSQL("UPDATE local_profiles SET rev=rev+1 WHERE id=?",new Object[]{owner});
+            if(!next)trim(db);
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+        sweep();
+        return next;
+    }
     synchronized JSONArray reviews(int owner)throws Exception{
         JSONArray items=new JSONArray();
         try(Cursor c=getReadableDatabase().rawQuery("SELECT data FROM local_reviews WHERE owner=? ORDER BY rowid DESC LIMIT ?",
