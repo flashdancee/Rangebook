@@ -1,42 +1,69 @@
-![Rangebook for Android. A slow-motion swing replay on a phone overlooking a coastal golf course.](docs/images/rangebook.jpg)
-
 <p align="center">
-  <a href="https://github.com/flashdancee/Rangebook/releases/latest/download/Rangebook.apk"><img src="docs/images/download.svg" width="228" alt="Download the latest Rangebook APK for Android"></a>
-</p>
-<p align="center">
-  Android 12+ &nbsp; · &nbsp; <a href="android/README.md">Setup</a> &nbsp; · &nbsp; <a href="https://github.com/flashdancee/Rangebook/releases/latest">Releases</a> &nbsp; · &nbsp; <a href="docs/README.md">Guides</a>
+  <img src="docs/images/rangebook.jpg" alt="Rangebook — AI Golf Training for Android: slow-mo swing camera, multi-brand launch monitors, and Gemini AI coaching" width="100%">
 </p>
 
-**Rangebook** turns your Android phone into a slow-motion swing camera and practice log. Record a swing, step through impact and play two swings side by side. Your videos, shot history and training plan work offline.
-
-## Your first session
-
-1. **Choose a golfer.** Open the APK, select **Get started on this phone** and create a profile. Each golfer keeps a separate history.
-2. **Frame the swing.** Set the phone on a stand, choose the club and tap **Start camera**. Compatible cameras offer 120 or 240 fps.
-3. **Save and replay.** Press a volume key after the swing. With a **Square Home Edition** connected over Bluetooth, each shot saves automatically with its launch data. Turn on **Auto replay after saving** to watch at half speed.
-
-## What to practice next
-
 <p align="center">
-  <a href="docs/images/training.png"><img src="docs/images/training.png" width="32%" alt="Closest to the pin game with three of five shots inside the target"></a>
-  <a href="docs/images/dispersion.png"><img src="docs/images/dispersion.png" width="32%" alt="Dispersion chart showing the estimated landings of 36 seven-iron shots"></a>
-  <a href="docs/images/wedges.png"><img src="docs/images/wedges.png" width="32%" alt="Wedge matrix showing typical carry for four clubs and four swing lengths"></a>
+  <a href="https://github.com/flashdancee/Rangebook/releases/latest/download/Rangebook.apk"><img src="docs/images/download.svg" width="244" alt="Download Latest Rangebook APK for Android"></a>
 </p>
 
-*Tap a screen to enlarge it. The examples use sample shots and an AI-generated golfer.*
+<p align="center">
+  <strong>Android 12+</strong> &nbsp;·&nbsp;
+  <strong>Offline-First</strong> &nbsp;·&nbsp;
+  <strong>Pure Java / Zero Dependencies</strong> &nbsp;·&nbsp;
+  <a href="android/README.md">Setup Guide</a> &nbsp;·&nbsp;
+  <a href="https://github.com/flashdancee/Rangebook/releases/latest">Releases</a> &nbsp;·&nbsp;
+  <a href="docs/README.md">All Docs</a>
+</p>
 
-- **Play a five-shot challenge.** Aim for a 100-yard pin, then try to beat your score. Choose from seven games, seven guided routines and the [30-shot Rangebook Combine](docs/training.md#rangebook-combine).
-- **Find your usual miss.** Filter the dispersion chart by club. Compare your last five shots with the previous five to see whether the group tightened. Use Square estimates or enter known landing distances.
-- **Choose a wedge.** Hit five shots with one backswing length. The wedge matrix remembers your typical carry, and the bag shows gaps between clubs.
+---
 
-## What stays on your phone (and optional cloud archive)
+**Rangebook** turns your Android phone into an offline-first **120/240 fps slow-motion swing studio**, **multi-brand launch monitor hub**, and **voice-guided Gemini AI golf coach**—designed in a high-contrast **Tour Sim Dark** interface built for indoor simulator bays and outdoor ranges alike.
 
-Practice needs no account or server. By default, Rangebook keeps the newest **100 unpinned videos** across all golfers. **Pin** favorite reference swings to keep them permanently on-device. For long-term storage, connect **Google Drive** in **Settings → Google Drive archive** (`drive.file` scope) to automatically back up swing videos to a private `Rangebook` folder, let older archived videos roll off phone storage first, and download any archived swing back on demand. [Change the limit or export a backup](android/README.md#storage-pinning-and-google-drive-archive) before switching phones.
+## Inside Rangebook
 
-**Coach** combines offline shot feedback and deterministic ball-flight diagnostics with optional **Google Gemini** coaching—including **Active Coach Sessions** (hit 5–10 shots, speak how they felt with voice-to-text, and get video + launch monitor feedback with follow-up Q&A) and 6-frame swing reviews. The full video stays on the phone.
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <a href="docs/images/coach.png"><img src="docs/images/coach.png" alt="Active Coach Session with 4-tile telemetry grid, voice-to-text feel capture, and Gemini AI analysis" width="100%"></a><br>
+      <sub><b>Active AI Coach Session</b><br>Live telemetry grid, fairway window, hands-free voice feel &amp; Gemini video coaching.</sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="docs/images/dispersion.png"><img src="docs/images/dispersion.png" alt="Shot dispersion chart in Tour Sim Dark with standard-deviation ellipse and shot-shape filters" width="100%"></a><br>
+      <sub><b>Shot Dispersion &amp; Shapes</b><br>Equal-scale carry/offline scatter, 1σ ellipse &amp; popup swing replay on tap.</sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="docs/images/consistency.png"><img src="docs/images/consistency.png" alt="Latest 5 vs Previous 5 launch and club delivery consistency metrics" width="100%"></a><br>
+      <sub><b>Club Delivery &amp; Consistency</b><br>Latest 5 vs. previous 5 medians for ball speed, path, face-to-path, AoA &amp; smash.</sub>
+    </td>
+  </tr>
+</table>
 
-## Updates and development
+## Key Highlights
 
-Open **Settings → App updates** to [check for updates](android/README.md#update-from-github) or enable the optional daily check. Install updates over your existing copy to keep your library.
+- **120 / 240 fps Slow-Motion Swing Studio** — Step frame-by-frame through impact, compare two swings side-by-side, draw **swing-plane lines & head-reference circles**, and pop open replays right inside Coach or Dispersion without losing your place.
+- **Voice + Video Active AI Coach (Google Gemini)** — Hit a 5- or 10-shot block, tap **🎤 Speak how it felt** with your glove on, and send launch stats + club delivery + a crisp 6-frame swing strip to **Google Gemini** (`gemini-4-hydrogen`, `gemini-3.8-flash`, and more). Get one actionable cue for your next block and ask voice/text follow-up questions.
+- **Multi-Brand Launch Monitor Support** — Connect over direct Bluetooth or local Wi-Fi, or train **camera-only** with zero hardware required.
+- **Drills, Games, Bag Gapping & Wedge Matrix** — 15 built-in drills & games including the [30-shot Rangebook Combine](docs/training.md#rangebook-combine), 4-swing-length Wedge Matrix, and automatic carry-gap detection.
+- **1-Tap `★` Favorites & Optional Google Drive Archive** — Everything lives locally on your phone (100 rolling unstarred clips by default). Tap **`★`** to pin favorite swings permanently on-device, and optionally connect **Google Drive** (`drive.file` scope) to back up your archive and restore older videos on demand.
 
-For code and build instructions, see [Development](docs/development.md).
+## Supported Launch Monitors
+
+Configure your launch monitor once under **Settings → Connectivity** (or tap the **`○ LM`** pill in the top bar). Your monitor stays connected across golfer switches and short app switches.
+
+| Launch Monitor | Connection | Telemetry Supported |
+| --- | --- | --- |
+| **Phone Camera Only** | Built-in (`Volume key` or manual save) | 120/240 fps slow-mo video, swing overlays, drills, 6-frame AI video coaching |
+| **Square Golf (Home Edition & Omni)** | Direct Android **Bluetooth (BLE)** | Ball launch + **club-sticker delivery** (path, face, face-to-path, AoA, loft, club speed, smash), live battery %, 1-tap reconnect, auto LH/RH |
+| **Garmin Approach R10** | Direct Android **Bluetooth (BLE)** | Ball launch + **club delivery** (club speed, path, face, face-to-path, AoA, smash), auto-arm |
+| **Rapsodo MLM2PRO, FlightScope Mevo+, Bushnell LP / GC3, SkyTrak / SkyTrak+, Uneekor, Swing Caddie SC4** | Built-in **Open Connect v1 (Wi-Fi TCP `:9210`)** | Ball launch + club delivery from any standard GSPro Open Connect v1 connector pointed at your phone's local Wi-Fi IP |
+
+## Quick Start
+
+1. **Install & create a golfer profile.** Open `Rangebook.apk`, tap **Get started on this phone**, and choose your name and handedness (`RH` / `LH`). Each golfer keeps a separate shot log, bag, and AI coaching history.
+2. **Connect camera and/or launch monitor.** On **Practice**, tap **Start camera** (120/240 fps where supported) or connect your launch monitor in **Settings → Connectivity**.
+3. **Start a session.** Use **Coach → Start active session** for voice + video + data blocks, **Train** for scored drills and dispersion tracking, or **Swings** to compare clips and pin `★` favorites.
+
+## Updates & Development
+
+- **In-app updates:** Open **Settings → Backups & App Updates → Check GitHub for updates** (or enable the optional daily check). Installing an update preserves your entire local library.
+- **Build from source:** Pure Java 11 with zero Gradle and zero third-party runtime dependencies. See [Build an APK](android/BUILD.md) and [Development](docs/development.md).
