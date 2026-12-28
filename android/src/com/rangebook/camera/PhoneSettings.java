@@ -268,6 +268,42 @@ final class PhoneSettings {
             modelBtn.setText("Model  ·  "+modelChoices[i]+"  ▾");
         }));
         a.add(v,modelBtn,0,48);
+        a.add(v,a.button("Scan working models on my key",SURFACE2,()->{
+            try{gem.configure(keyField.getText().toString(),modelChoices[modelIdx[0]]);}
+            catch(Exception e){note(e.getMessage()!=null?e.getMessage():"Enter your Gemini API key first.");return;}
+            AlertDialog wait=new AlertDialog.Builder(a).setTitle("Scanning Gemini models…")
+                .setMessage("Testing top models in parallel (takes ~15s)…")
+                .setView(new ProgressBar(a))
+                .setNegativeButton("Cancel",null).show();
+            Future<?> job=gem.worker.submit(()->{
+                java.util.List<String[]> res=null;
+                String err=null;
+                try{res=gem.probeModels();}
+                catch(Exception e){err=e instanceof PhoneLibrary.RejectedMessage?e.getMessage():"Scan failed: "+e.getClass().getSimpleName();}
+                java.util.List<String[]> rows=res;
+                String fail=err;
+                a.runOnUiThread(()->{
+                    if(a.isDestroyed()||!wait.isShowing())return;
+                    wait.dismiss();
+                    if(fail!=null||rows==null){note(fail!=null?fail:"Scan failed.");return;}
+                    String[] labels=new String[rows.size()];
+                    for(int i=0;i<rows.size();i++)labels[i]=rows.get(i)[1];
+                    new AlertDialog.Builder(a).setTitle("Tap a working model to use")
+                        .setItems(labels,(dlg,idx)->{
+                            String picked=rows.get(idx)[0];
+                            try{
+                                gem.configure("",picked);
+                                modelBtn.setText("Model  ·  "+picked+"  ▾");
+                                for(int k=0;k<modelChoices.length;k++)if(modelChoices[k].equals(picked))modelIdx[0]=k;
+                                note("Selected "+picked);
+                                if(changed!=null)changed.run();
+                            }catch(Exception ex){note("Couldn’t save "+picked);}
+                        })
+                        .setNegativeButton("Close",null).show();
+                });
+            });
+            wait.setOnDismissListener(dw->{if(!job.isDone())job.cancel(true);});
+        }),0,46);
         AlertDialog dialog=dialog("Google Gemini",v);
         dialog.setButton(AlertDialog.BUTTON_NEGATIVE,"Cancel",(DialogInterface.OnClickListener)null);
         a.add(v,a.button("Test & save Gemini",INK,()->{

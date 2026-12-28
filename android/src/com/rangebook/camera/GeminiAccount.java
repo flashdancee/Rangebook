@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
+import android.util.Log;
 import java.io.*;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -24,10 +25,15 @@ final class GeminiAccount {
     private static final String GENERATE_PREFIX="https://generativelanguage.googleapis.com/v1beta/models/";
     private static final String ALIAS="rangebook.gemini.v1";
     private static final int B64=Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING;
-    static final String DEFAULT_MODEL="gemini-4-hydrogen";
-    static final String[] DEFAULT_MODELS={"gemini-4-hydrogen","gemini-3.8-flash","gemini-3.6-flash","gemini-3.5-flash-lite","gemini-helium","gemini-4-neon","gemini-4-carbon"};
-    private static final String[] FALLBACK_CHAIN={"gemini-4-hydrogen","gemini-3.8-flash","gemini-3.6-flash","gemini-3.5-flash-lite"};
+    static final String DEFAULT_MODEL="gemini-3.6-flash";
+    static final String[] DEFAULT_MODELS={"gemini-3.6-flash","gemini-3.5-flash","gemini-3.5-flash-lite","gemini-4-hydrogen","gemini-3.8-flash","gemini-helium","gemini-4-helium","gemini-4-neon","gemini-4-carbon"};
+    private static final String[] FALLBACK_CHAIN={"gemini-3.6-flash","gemini-3.5-flash","gemini-3.5-flash-lite","gemini-4-hydrogen","gemini-3.8-flash"};
     private static final String INTERACTIONS_REVISION="2026-05-20";
+    private static final String TAG="RangebookGemini";
+
+    private static void dbg(String msg){
+        try{Log.i(TAG,msg);}catch(Throwable ignored){}
+    }
 
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final SharedPreferences vault;
@@ -128,7 +134,9 @@ final class GeminiAccount {
 
         // 1. Fast key check + live model discovery (~300ms)
         List<String> discovered=listModels(apiKey);
+        dbg("testConnection chosen="+chosen+" discovered("+discovered.size()+")="+discovered);
         String resolved=pickBestModel(chosen,discovered);
+        dbg("testConnection resolved="+resolved);
         synchronized(this){
             JSONObject next=new JSONObject(record.toString()).put("model",resolved);
             if(!discovered.isEmpty())next.put("models",new JSONArray(discovered));
@@ -149,6 +157,52 @@ final class GeminiAccount {
             }
             throw e;
         }
+    }
+
+    /** Probes top Gemini models in parallel to report which models respond cleanly on this API key right now. */
+    List<String[]> probeModels()throws Exception{
+        String apiKey;
+        synchronized(this){apiKey=record.optString("apiKey","");}
+        if(apiKey.isEmpty())throw invalid("Enter and save your Gemini API key first.");
+        List<String> discovered=listModels(apiKey);
+        synchronized(this){
+            if(!discovered.isEmpty())save(new JSONObject(record.toString()).put("models",new JSONArray(discovered)));
+        }
+        String[] candidates={"gemini-4-hydrogen","gemini-4-helium","gemini-helium","gemini-3.8-flash",
+            "gemini-3.7-flash","gemini-3.6-flash","gemini-3.5-flash","gemini-3.5-flash-lite"};
+        ArrayList<String> toTest=new ArrayList<>();
+        for(String c:candidates)if(discovered.isEmpty()||discovered.contains(c))toTest.add(c);
+        ExecutorService pool=Executors.newFixedThreadPool(Math.min(6,Math.max(1,toTest.size())));
+        ArrayList<Future<String[]>> futures=new ArrayList<>();
+        for(String m:toTest){
+            futures.add(pool.submit(()->{
+                long t0=System.currentTimeMillis();
+                try{
+                    inferSingleModel(apiKey,m,"Reply with OK.","Ping",null,1024,14000,"low");
+                    double sec=(System.currentTimeMillis()-t0)/1000.0;
+                    String label=String.format(Locale.US,"✓  %s  (%.1fs)",m,sec);
+                    dbg("PROBE OK "+label);
+                    return new String[]{m,label,"1"};
+                }catch(Exception e){
+                    String err=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();
+                    String shortErr=err.contains("HTTP 503")?"Busy (503)"
+                        :err.contains("HTTP 429")?"Quota / Paid tier (429)"
+                        :err.contains("HTTP 404")?"Unavailable (404)"
+                        :e instanceof java.net.SocketTimeoutException?"Timed out"
+                        :err.length()>34?err.substring(0,34)+"…":err;
+                    String label="✕  "+m+"  ·  "+shortErr;
+                    dbg("PROBE FAIL "+m+" -> "+err);
+                    return new String[]{m,label,"0"};
+                }
+            }));
+        }
+        ArrayList<String[]> results=new ArrayList<>();
+        try{
+            for(Future<String[]> f:futures)results.add(f.get());
+        }finally{pool.shutdownNow();}
+        // Sort working (✓) models to the top while preserving quality order within each group
+        results.sort((a,b)->b[2].compareTo(a[2]));
+        return results;
     }
 
     private List<String> listModels(String apiKey)throws Exception{
@@ -258,6 +312,13 @@ final class GeminiAccount {
                 }
             }
             return callGenerateContent(apiKey,activeModel,systemInstruction,textInput,base64Jpegs,maxTokens,readTimeoutMs,thinkingLevel);
+        }catch(Exception interactionsErr){
+            String msg=interactionsErr.getMessage()==null?"":interactionsErr.getMessage();
+            if(msg.contains("HTTP 503")||interactionsErr instanceof java.net.SocketTimeoutException){
+                dbg("interactions transient on "+activeModel+" ("+msg+"), trying generateContent");
+                return callGenerateContent(apiKey,activeModel,systemInstruction,textInput,base64Jpegs,maxTokens,Math.min(readTimeoutMs,25000),thinkingLevel);
+            }
+            throw interactionsErr;
         }
     }
 
@@ -303,6 +364,8 @@ final class GeminiAccount {
             try(OutputStream out=c.getOutputStream()){out.write(bytes);}
             int status=c.getResponseCode();
             String resp=readAll(status/100==2?c.getInputStream():c.getErrorStream(),512*1024);
+            dbg("interactions model="+activeModel+" thinking="+thinkingLevel+" status="+status+" len="+resp.length()
+                +(status/100!=2?" err="+resp.substring(0,Math.min(resp.length(),400)):""));
             if(status==404)throw new InteractionsFallback(false);
             if(status==400&&thinkingLevel!=null&&resp.toLowerCase(Locale.ROOT).contains("thinking"))
                 throw new InteractionsFallback(true);
@@ -314,7 +377,10 @@ final class GeminiAccount {
                 throw invalid("Gemini API error (HTTP "+status+")"+(detail.isEmpty()?"":": "+detail));
             }
             String text=extractText(resp);
-            if(text.isEmpty())throw invalid("Gemini returned an empty response. Try another model.");
+            if(text.isEmpty()){
+                dbg("interactions EMPTY text raw="+resp.substring(0,Math.min(resp.length(),600)));
+                throw invalid("Gemini returned an empty response. Try another model.");
+            }
             return text;
         }finally{c.disconnect();}
     }
@@ -357,6 +423,8 @@ final class GeminiAccount {
             try(OutputStream out=c.getOutputStream()){out.write(bytes);}
             int status=c.getResponseCode();
             String resp=readAll(status/100==2?c.getInputStream():c.getErrorStream(),512*1024);
+            dbg("generateContent model="+activeModel+" thinking="+thinkingLevel+" status="+status+" len="+resp.length()
+                +(status/100!=2?" err="+resp.substring(0,Math.min(resp.length(),400)):""));
             if(status==400&&thinkingLevel!=null&&resp.toLowerCase(Locale.ROOT).contains("thinking")){
                 return callGenerateContent(apiKey,activeModel,systemInstruction,textInput,base64Jpegs,maxTokens,readTimeoutMs,null);
             }
@@ -367,7 +435,10 @@ final class GeminiAccount {
                 throw invalid("Gemini error for "+activeModel+" (HTTP "+status+")"+(detail.isEmpty()?"":": "+detail));
             }
             String text=extractGenerateContentText(resp);
-            if(text.isEmpty())throw invalid("Gemini returned an empty response for "+activeModel+".");
+            if(text.isEmpty()){
+                dbg("generateContent EMPTY text raw="+resp.substring(0,Math.min(resp.length(),600)));
+                throw invalid("Gemini returned an empty response for "+activeModel+".");
+            }
             return text;
         }finally{c.disconnect();}
     }
