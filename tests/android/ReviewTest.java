@@ -167,6 +167,20 @@ public final class ReviewTest {
         assert foPrompt.contains("What I see in the video")&&foPrompt.contains("Face On")&&foPrompt.contains("RIGHT-HANDED (RH)");
         assert !numOnly.contains("What I see in the video")&&numOnly.contains("LEFT-HANDED (LH)");
 
+        // 7. Club-sticker metrics forwarding & LH/RH formatting
+        CoachPhysics.Shot withClub=new CoachPhysics.Shot("DR","LH",146.7,13.0,1.0,2423,2400,-340,-4.2,244.9,-4.4)
+            .withClubData(2.6,1.8,-0.8,2.4,14.2,43.8,1.49);
+        assert withClub.hasClubData();
+        assert CoachPhysics.formatPath(2.6,"LH").equals("2.6° O-I");
+        assert CoachPhysics.formatPath(-2.6,"LH").equals("2.6° I-O");
+        assert CoachPhysics.formatPath(2.6,"RH").equals("2.6° I-O");
+        assert CoachPhysics.formatAoA(2.4).equals("2.4° U");
+        assert CoachPhysics.formatAoA(-2.7).equals("2.7° D");
+        CoachPhysics.BlockSummary clubSum=CoachPhysics.summarize(Arrays.asList(withClub),null,"solid strike");
+        assert clubSum.clubDataCount==1;
+        String aiPayload=CoachPhysics.buildSessionInput(1,clubSum,null,Arrays.asList(withClub),"solid","Baseball","");
+        assert aiPayload.contains("clubPath=2.6° O-I")&&aiPayload.contains("aoa=2.4° U")&&aiPayload.contains("smash=1.49");
+
         // 6. Alignment sanity check trigger
         CoachPhysics.BlockSummary stubborn=CoachPhysics.summarize(baseline,base,"trying to swing in to out opposite field");
         boolean hasAlign=false;

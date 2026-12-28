@@ -197,6 +197,37 @@ final class Replay {
                     metric(metrics,"Spin axis",fmt(Math.abs(axis))+"°"+(axis==0?"":axis>0?" R":" L"));
                 }else metric(metrics,"Start",fmt(m.optDouble("hla"))+"°");
                 controls.addView(metrics);
+                if(m.has("path")||m.has("face")||m.has("attack")||m.has("loft")||m.has("clubSpeed")||m.has("smash")){
+                    String hand=s.optString("hand",a.left()?"LH":"RH");
+                    LinearLayout clubCard=a.line(false);
+                    android.graphics.drawable.GradientDrawable cBg=new android.graphics.drawable.GradientDrawable();
+                    cBg.setCornerRadius(a.dp(12));
+                    cBg.setColor(SURFACE);
+                    cBg.setStroke(a.dp(1),BORDER);
+                    clubCard.setBackground(cBg);
+                    clubCard.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));
+                    clubCard.addView(hub.caption("CLUB DELIVERY  ·  STICKER DATA"));
+                    LinearLayout r1=a.line(true);
+                    metric(r1,"Club path",CoachPhysics.formatPath(m.optDouble("path",Double.NaN),hand));
+                    double ftp=m.has("faceToPath")?m.optDouble("faceToPath",Double.NaN):
+                        (m.has("face")&&m.has("path")?m.optDouble("face")-m.optDouble("path"):Double.NaN);
+                    metric(r1,"Face to path",CoachPhysics.formatFace(ftp,hand));
+                    metric(r1,"Attack angle",CoachPhysics.formatAoA(m.optDouble("attack",Double.NaN)));
+                    clubCard.addView(r1);
+                    LinearLayout r2=a.line(true);
+                    metric(r2,"Face angle",CoachPhysics.formatFace(m.optDouble("face",Double.NaN),hand));
+                    metric(r2,"Dyn. loft",m.has("loft")?fmt(m.optDouble("loft"))+"°":"—");
+                    String cs=m.has("clubSpeed")?fmt(m.optDouble("clubSpeed")/.44704):"";
+                    String sm=m.has("smash")?String.format(Locale.US,"%.2f",m.optDouble("smash")):"";
+                    metric(r2,"Club / Smash",(!cs.isEmpty()&&!sm.isEmpty())?cs+" · "+sm:(!cs.isEmpty()?cs+" mph":(!sm.isEmpty()?sm:"—")));
+                    clubCard.addView(r2);
+                    if(m.has("impactH")||m.has("impactV")){
+                        String ih=m.has("impactH")?fmt(Math.abs(m.optDouble("impactH")))+" mm "+(m.optDouble("impactH")>=0?"heel":"toe"):"";
+                        String iv=m.has("impactV")?fmt(Math.abs(m.optDouble("impactV")))+" mm "+(m.optDouble("impactV")>=0?"high":"low"):"";
+                        clubCard.addView(a.text("Face impact: "+(ih.isEmpty()?"":ih)+(ih.isEmpty()||iv.isEmpty()?"":"  ·  ")+iv,12,MUTED));
+                    }
+                    a.add(controls,clubCard,0,-2);
+                }
             }
             controls.addView(a.text(date(s)+(s.optDouble("fps",0)>0?"  ·  "+fmt(s.optDouble("fps"))+" fps":""),13,MUTED));
             t.detail=a.text("",13,INK);

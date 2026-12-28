@@ -9,21 +9,33 @@ final class CoachPhysics {
     static final class Shot {
         final String club,hand,clipId,view;
         final double speedMph,vla,hla,totalSpin,backSpin,sideSpin,spinAxis,carryYds,offlineYds,impactSec;
+        final double clubPath,faceAngle,faceToPath,attackAngle,dynamicLoft,clubSpeedMph,smash;
 
         Shot(String club,String hand,double speedMph,double vla,double hla,double totalSpin,
              double backSpin,double sideSpin,double spinAxis,double carryYds,double offlineYds){
-            this(club,hand,speedMph,vla,hla,totalSpin,backSpin,sideSpin,spinAxis,carryYds,offlineYds,null,Double.NaN,"");
+            this(club,hand,speedMph,vla,hla,totalSpin,backSpin,sideSpin,spinAxis,carryYds,offlineYds,null,Double.NaN,"",
+                Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN);
         }
 
         Shot(String club,String hand,double speedMph,double vla,double hla,double totalSpin,
              double backSpin,double sideSpin,double spinAxis,double carryYds,double offlineYds,
              String clipId,double impactSec){
-            this(club,hand,speedMph,vla,hla,totalSpin,backSpin,sideSpin,spinAxis,carryYds,offlineYds,clipId,impactSec,"");
+            this(club,hand,speedMph,vla,hla,totalSpin,backSpin,sideSpin,spinAxis,carryYds,offlineYds,clipId,impactSec,"",
+                Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN);
         }
 
         Shot(String club,String hand,double speedMph,double vla,double hla,double totalSpin,
              double backSpin,double sideSpin,double spinAxis,double carryYds,double offlineYds,
              String clipId,double impactSec,String view){
+            this(club,hand,speedMph,vla,hla,totalSpin,backSpin,sideSpin,spinAxis,carryYds,offlineYds,clipId,impactSec,view,
+                Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN);
+        }
+
+        Shot(String club,String hand,double speedMph,double vla,double hla,double totalSpin,
+             double backSpin,double sideSpin,double spinAxis,double carryYds,double offlineYds,
+             String clipId,double impactSec,String view,
+             double clubPath,double faceAngle,double faceToPath,double attackAngle,
+             double dynamicLoft,double clubSpeedMph,double smash){
             this.club=club==null?"":club;
             this.hand="LH".equalsIgnoreCase(hand)?"LH":"RH";
             this.speedMph=speedMph;
@@ -38,10 +50,25 @@ final class CoachPhysics {
             this.clipId=clipId!=null&&!clipId.isEmpty()?clipId:null;
             this.impactSec=impactSec;
             this.view=view==null?"":view.trim();
+            this.clubPath=clubPath;
+            this.faceAngle=faceAngle;
+            this.faceToPath=Double.isFinite(faceToPath)?faceToPath:
+                (Double.isFinite(faceAngle)&&Double.isFinite(clubPath)?faceAngle-clubPath:Double.NaN);
+            this.attackAngle=attackAngle;
+            this.dynamicLoft=dynamicLoft;
+            this.clubSpeedMph=clubSpeedMph;
+            this.smash=smash;
+        }
+
+        Shot withClubData(double path,double face,double ftp,double attack,double loft,double clubSpeedMs,double smashVal){
+            double cMph=Double.isFinite(clubSpeedMs)?clubSpeedMs/.44704:Double.NaN;
+            return new Shot(club,hand,speedMph,vla,hla,totalSpin,backSpin,sideSpin,spinAxis,carryYds,offlineYds,
+                clipId,impactSec,view,path,face,ftp,attack,loft,cMph,smashVal);
         }
 
         boolean hasVideo(){return clipId!=null;}
         boolean hasLaunchData(){return Double.isFinite(speedMph)||Double.isFinite(carryYds);}
+        boolean hasClubData(){return Double.isFinite(clubPath)||Double.isFinite(attackAngle)||Double.isFinite(faceAngle)||Double.isFinite(clubSpeedMph);}
 
         static Shot fromMonitor(String club,String hand,double speedMs,double vla,double hla,
                                 double totalSpin,double spinAxis,double backSpin,double sideSpin){
@@ -89,19 +116,24 @@ final class CoachPhysics {
 
     static final class BlockSummary {
         final String club,hand;
-        final int count,videoCount,sliceCount,drawCount,straightCount;
+        final int count,videoCount,clubDataCount,sliceCount,drawCount,straightCount;
         final double medSpeed,bestSpeed,medVla,medHla,medSpin,medBack,medSide,medAxis,medCarry,bestCarry,medOffline,medAbsOffline;
+        final double medPath,medFace,medFaceToPath,medAoA,medLoft,medClubSpeed,medSmash;
         final List<String> flags;
 
-        BlockSummary(String club,String hand,int count,int videoCount,int sliceCount,int drawCount,int straightCount,
+        BlockSummary(String club,String hand,int count,int videoCount,int clubDataCount,int sliceCount,int drawCount,int straightCount,
                      double medSpeed,double bestSpeed,double medVla,double medHla,double medSpin,
                      double medBack,double medSide,double medAxis,double medCarry,double bestCarry,
-                     double medOffline,double medAbsOffline,List<String> flags){
-            this.club=club;this.hand=hand;this.count=count;this.videoCount=videoCount;
+                     double medOffline,double medAbsOffline,
+                     double medPath,double medFace,double medFaceToPath,double medAoA,double medLoft,double medClubSpeed,double medSmash,
+                     List<String> flags){
+            this.club=club;this.hand=hand;this.count=count;this.videoCount=videoCount;this.clubDataCount=clubDataCount;
             this.sliceCount=sliceCount;this.drawCount=drawCount;this.straightCount=straightCount;
             this.medSpeed=medSpeed;this.bestSpeed=bestSpeed;this.medVla=medVla;this.medHla=medHla;
             this.medSpin=medSpin;this.medBack=medBack;this.medSide=medSide;this.medAxis=medAxis;
             this.medCarry=medCarry;this.bestCarry=bestCarry;this.medOffline=medOffline;this.medAbsOffline=medAbsOffline;
+            this.medPath=medPath;this.medFace=medFace;this.medFaceToPath=medFaceToPath;this.medAoA=medAoA;
+            this.medLoft=medLoft;this.medClubSpeed=medClubSpeed;this.medSmash=medSmash;
             this.flags=flags;
         }
     }
@@ -115,19 +147,23 @@ final class CoachPhysics {
 
     static BlockSummary summarize(List<Shot> shots,BlockSummary prior,String feelText){
         if(shots==null||shots.isEmpty()){
-            return new BlockSummary("","RH",0,0,0,0,0,Double.NaN,Double.NaN,Double.NaN,Double.NaN,
-                Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Collections.emptyList());
+            return new BlockSummary("","RH",0,0,0,0,0,0,Double.NaN,Double.NaN,Double.NaN,Double.NaN,
+                Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,
+                Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Collections.emptyList());
         }
         String club=shots.get(shots.size()-1).club;
         String hand=shots.get(shots.size()-1).hand;
         ArrayList<Double> speeds=new ArrayList<>(),vlas=new ArrayList<>(),hlas=new ArrayList<>(),
             spins=new ArrayList<>(),backs=new ArrayList<>(),sides=new ArrayList<>(),
-            axes=new ArrayList<>(),carries=new ArrayList<>(),offs=new ArrayList<>(),absOffs=new ArrayList<>();
+            axes=new ArrayList<>(),carries=new ArrayList<>(),offs=new ArrayList<>(),absOffs=new ArrayList<>(),
+            paths=new ArrayList<>(),faces=new ArrayList<>(),ftps=new ArrayList<>(),aoas=new ArrayList<>(),
+            lofts=new ArrayList<>(),cspeeds=new ArrayList<>(),smashes=new ArrayList<>();
         double bestSpeed=Double.NaN,bestCarry=Double.NaN;
-        int slices=0,draws=0,straights=0,videos=0;
+        int slices=0,draws=0,straights=0,videos=0,clubData=0;
         boolean driver=false;
         for(Shot s:shots){
             if(s.hasVideo())videos++;
+            if(s.hasClubData())clubData++;
             if(s.isDriver())driver=true;
             if(Double.isFinite(s.speedMph)){
                 speeds.add(s.speedMph);
@@ -147,13 +183,22 @@ final class CoachPhysics {
                 offs.add(s.offlineYds);
                 absOffs.add(Math.abs(s.offlineYds));
             }
+            if(Double.isFinite(s.clubPath))paths.add(s.clubPath);
+            if(Double.isFinite(s.faceAngle))faces.add(s.faceAngle);
+            if(Double.isFinite(s.faceToPath))ftps.add(s.faceToPath);
+            if(Double.isFinite(s.attackAngle))aoas.add(s.attackAngle);
+            if(Double.isFinite(s.dynamicLoft))lofts.add(s.dynamicLoft);
+            if(Double.isFinite(s.clubSpeedMph))cspeeds.add(s.clubSpeedMph);
+            if(Double.isFinite(s.smash))smashes.add(s.smash);
             if(s.isSlice())slices++;
             else if(s.isDrawOrHook())draws++;
             else if(Double.isFinite(s.spinAxis))straights++;
         }
         double medSpeed=median(speeds),medVla=median(vlas),medHla=median(hlas),
             medSpin=median(spins),medBack=median(backs),medSide=median(sides),
-            medAxis=median(axes),medCarry=median(carries),medOff=median(offs),medAbsOff=median(absOffs);
+            medAxis=median(axes),medCarry=median(carries),medOff=median(offs),medAbsOff=median(absOffs),
+            medPath=median(paths),medFace=median(faces),medFtp=median(ftps),medAoA=median(aoas),
+            medLoft=median(lofts),medCSpeed=median(cspeeds),medSmash=median(smashes);
 
         ArrayList<String> flags=new ArrayList<>();
         double sliceMedAxis="LH".equals(hand)?-medAxis:medAxis;
@@ -212,9 +257,11 @@ final class CoachPhysics {
             flags.add("Alignment sanity check: heavy slice persists despite exaggerated in-to-out feel — test 2 half-speed bunts to confirm monitor alignment.");
         }
 
-        return new BlockSummary(club,hand,shots.size(),videos,slices,draws,straights,
+        return new BlockSummary(club,hand,shots.size(),videos,clubData,slices,draws,straights,
             medSpeed,bestSpeed,medVla,medHla,medSpin,medBack,medSide,medAxis,
-            medCarry,bestCarry,medOff,medAbsOff,Collections.unmodifiableList(flags));
+            medCarry,bestCarry,medOff,medAbsOff,
+            medPath,medFace,medFtp,medAoA,medLoft,medCSpeed,medSmash,
+            Collections.unmodifiableList(flags));
     }
 
     static String handGuardrail(String hand){
@@ -264,7 +311,7 @@ final class CoachPhysics {
             "1) Aiming Trap: slicers aiming away from their slice often swing further out-to-in. "+
             "2) Spin Axis Ratio Trap: low backspin inflates spin axis angle; evaluate side spin RPM and offline yards alongside spin axis. "+
             "3) D-Plane: hitting more upward (+1° AoA) naturally shifts horizontal path ~1° more out-to-in. "+
-            "4) Do not claim exact numerical club path, face angle, or AoA unless explicitly present in the launch data; separate measured ball data from visual swing observations and strike hypotheses. "+
+            "4) When measured Club Path, Face Angle, Face-to-Path, Attack Angle (AoA), Dynamic Loft, Club Speed, or Smash Factor are provided from shaft club stickers, treat them as exact ground truth to diagnose face vs. path and AoA directly! Only hypothesize club delivery when sticker data is absent. "+
             "5) One cue at a time: anchor the next 5-10 shot block to 1 simple feel cue and 1-2 measurable targets. "+
             "6) If a rotational sport background is provided, use it sparingly — only drop in a brief analogy when it genuinely unlocks a feel, and skip analogies on most blocks when plain golf coaching is clearer. Never force an analogy into every response. "+
             "7) Celebrate crossing the zero-line milestones (first draw/hook for a slicer) and lock in repeatable playable windows instead of chasing 0.0° perfection. "+
@@ -297,7 +344,34 @@ final class CoachPhysics {
         sb.append('\n');
         sb.append("Shape mix: ").append(b.sliceCount).append(" slice, ")
           .append(b.straightCount).append(" straight, ").append(b.drawCount).append(" draw/hook");
+        if(b.clubDataCount>0){
+            sb.append("\nClub delivery (sticker medians): Path ").append(formatPath(b.medPath,b.hand))
+              .append(" · Face ").append(formatFace(b.medFace,b.hand))
+              .append(" · Face-to-Path ").append(formatFace(b.medFaceToPath,b.hand))
+              .append(" · AoA ").append(formatAoA(b.medAoA));
+            if(Double.isFinite(b.medClubSpeed))sb.append(" · Club ").append(fmt(b.medClubSpeed," mph"));
+            if(Double.isFinite(b.medSmash))sb.append(" · Smash ").append(String.format(Locale.US,"%.2f",b.medSmash));
+        }
         return sb.toString();
+    }
+
+    static String formatPath(double deg,String hand){
+        if(!Double.isFinite(deg))return "—";
+        boolean lh="LH".equalsIgnoreCase(hand);
+        // Positive path = rightward (I-O for RH, O-I for LH)
+        boolean inToOut=lh?deg<0:deg>0;
+        return String.format(Locale.US,"%.1f° %s",Math.abs(deg),Math.abs(deg)<0.05?"":(inToOut?"I-O":"O-I"));
+    }
+    static String formatFace(double deg,String hand){
+        if(!Double.isFinite(deg))return "—";
+        boolean lh="LH".equalsIgnoreCase(hand);
+        // Positive = right of target/path (Open for RH, Closed for LH)
+        boolean open=lh?deg<0:deg>0;
+        return String.format(Locale.US,"%.1f° %s",Math.abs(deg),Math.abs(deg)<0.05?"Sq":(open?"O":"C"));
+    }
+    static String formatAoA(double deg){
+        if(!Double.isFinite(deg))return "—";
+        return String.format(Locale.US,"%.1f° %s",Math.abs(deg),Math.abs(deg)<0.05?"":(deg>0?"U":"D"));
     }
 
     static String buildSessionInput(int blockNumber,BlockSummary current,BlockSummary prior,
@@ -334,8 +408,17 @@ final class CoachPhysics {
               .append(" spin=").append(Double.isFinite(s.totalSpin)?Math.round(s.totalSpin)+"rpm":"—")
               .append(" axis=").append(fmt(s.spinAxis,"°"))
               .append(" carry=").append(fmt(s.carryYds,"yd"))
-              .append(" offline=").append(fmt(s.offlineYds,"yd"))
-              .append('\n');
+              .append(" offline=").append(fmt(s.offlineYds,"yd"));
+            if(s.hasClubData()){
+                sb.append(" | clubPath=").append(formatPath(s.clubPath,s.hand))
+                  .append(" face=").append(formatFace(s.faceAngle,s.hand))
+                  .append(" faceToPath=").append(formatFace(s.faceToPath,s.hand))
+                  .append(" aoa=").append(formatAoA(s.attackAngle));
+                if(Double.isFinite(s.dynamicLoft))sb.append(" dynLoft=").append(fmt(s.dynamicLoft,"°"));
+                if(Double.isFinite(s.clubSpeedMph))sb.append(" clubSpeed=").append(fmt(s.clubSpeedMph,"mph"));
+                if(Double.isFinite(s.smash))sb.append(" smash=").append(String.format(Locale.US,"%.2f",s.smash));
+            }
+            sb.append('\n');
         }
         return sb.toString();
     }

@@ -39,7 +39,7 @@ def verify(apk, tools):
     with zipfile.ZipFile(apk) as archive:
         for entry in archive.infolist():
             require(re.fullmatch(r"AndroidManifest.xml|classes[0-9]*\.dex|resources\.arsc|"
-                                 r"res/drawable/flag.xml|META-INF/(?:MANIFEST.MF|RANGEBOO\.(?:RSA|SF))", entry.filename),
+                                 r"res/drawable/(?:flag|ic_nav_[a-z]+)\.xml|META-INF/(?:MANIFEST.MF|RANGEBOO\.(?:RSA|SF))", entry.filename),
                     "Unexpected APK content. Inspect the archive before publishing.")
             data = archive.read(entry)
             if not entry.filename.endswith(".dex"):

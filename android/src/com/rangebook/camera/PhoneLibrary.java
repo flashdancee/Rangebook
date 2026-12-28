@@ -385,7 +385,14 @@ final class PhoneLibrary extends SQLiteOpenHelper {
                         double axis=m.optDouble("axis",Double.NaN);
                         double back=m.optDouble("back",Double.NaN);
                         double side=m.optDouble("side",Double.NaN);
-                        rows.add(CoachPhysics.Shot.fromMonitor(club,hand,speed,vla,hla,spin,axis,back,side,clipId,impact,view));
+                        CoachPhysics.Shot s=CoachPhysics.Shot.fromMonitor(club,hand,speed,vla,hla,spin,axis,back,side,clipId,impact,view);
+                        if(m.has("path")||m.has("face")||m.has("attack")||m.has("loft")||m.has("clubSpeed")||m.has("smash")){
+                            s=s.withClubData(m.optDouble("path",Double.NaN),m.optDouble("face",Double.NaN),
+                                m.optDouble("faceToPath",Double.NaN),m.optDouble("attack",Double.NaN),
+                                m.optDouble("loft",Double.NaN),m.optDouble("clubSpeed",Double.NaN),
+                                m.optDouble("smash",Double.NaN));
+                        }
+                        rows.add(s);
                         seen.add(id);
                     }else if(clipId!=null){
                         rows.add(new CoachPhysics.Shot(club,hand,Double.NaN,Double.NaN,Double.NaN,

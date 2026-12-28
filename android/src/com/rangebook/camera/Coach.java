@@ -554,8 +554,8 @@ final class Coach {
     }
     private String readings(JSONObject launch) throws JSONException {
         ArrayList<String> parts=new ArrayList<>();
-        String[] names={"hand","club","view","speed","vla","hla","axis","spin"};
-        String[] units={"","",""," m/s ball speed","° launch","° start","° spin axis"," rpm"};
+        String[] names={"hand","club","view","speed","vla","hla","axis","spin","path","face","faceToPath","attack","loft","smash"};
+        String[] units={"","",""," m/s ball speed","° launch","° start","° spin axis"," rpm","° path","° face","° face-to-path","° AoA","° loft"," smash"};
         for(int i=0;i<names.length;i++)if(launch.has(names[i]))parts.add(launch.getString(names[i])+units[i]);
         return parts.isEmpty()?"No launch data or club details":String.join("   ·   ",parts);
     }

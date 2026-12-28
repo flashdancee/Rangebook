@@ -64,23 +64,36 @@ final class ReviewHub {
     }
     private void tabs(){
         nav.removeAllViews();
-        String[] labels={"◎\nPractice","▲\nTrain","▶\nSwings","✦\nCoach"};
+        String[] labels={"Practice","Train","Swings","Coach"};
+        int[] icons={R.drawable.ic_nav_practice,R.drawable.ic_nav_train,R.drawable.ic_nav_swings,R.drawable.ic_nav_coach};
         int[] pages={0,TRAIN,1,2};
         for(int i=0;i<labels.length;i++){
             int target=pages[i];
             boolean current=screen==target||screen==3&&target==1;
-            Button b=a.button(labels[i],current?BADGE_BG:0xff0e1915,()->show(target));
-            b.setSelected(current);
-            b.setPadding(a.dp(2),a.dp(2),a.dp(2),a.dp(2));
-            b.setTextSize(11);
-            b.setLineSpacing(a.dp(1),1);
-            b.setTextColor(current?GREEN:MUTED);
+            LinearLayout tab=a.line(false);
+            tab.setGravity(Gravity.CENTER);
+            tab.setPadding(a.dp(4),a.dp(5),a.dp(4),a.dp(4));
+            tab.setClickable(true);
+            tab.setFocusable(true);
+            tab.setSelected(current);
+            tab.setContentDescription(labels[i]);
             GradientDrawable bg=new GradientDrawable();
-            bg.setCornerRadius(a.dp(12));
+            bg.setCornerRadius(a.dp(13));
             bg.setColor(current?BADGE_BG:Color.TRANSPARENT);
             if(current)bg.setStroke(a.dp(1),0xff2c5c46);
-            b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x30c8f558),bg,null));
-            a.add(nav,b,1,46);
+            tab.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x30c8f558),bg,null));
+            ImageView iv=new ImageView(a);
+            iv.setImageResource(icons[i]);
+            iv.setColorFilter(current?GREEN:MUTED);
+            tab.addView(iv,a.dp(24),a.dp(24));
+            TextView tv=a.text(labels[i],11,current?GREEN:MUTED);
+            tv.setTypeface(Typeface.create("sans-serif-medium",current?Typeface.BOLD:Typeface.NORMAL));
+            tv.setPadding(0,a.dp(2),0,0);
+            tv.setGravity(Gravity.CENTER);
+            tab.addView(tv);
+            tab.setOnClickListener(v->show(target));
+            a.add(nav,tab,1,52);
         }
     }
     void capture(String state,String mode){

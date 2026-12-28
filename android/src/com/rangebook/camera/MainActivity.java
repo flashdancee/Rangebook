@@ -269,7 +269,7 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         workspace.addView(body);
         hub=new ReviewHub(this,header,workspace,body);
         root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1));
-        root.addView(hub.nav,-1,dp(58));
+        root.addView(hub.nav,-1,dp(64));
         stage=new FrameLayout(this);
         stage.setBackgroundColor(0xff07110d);
         texture=new TextureView(this);

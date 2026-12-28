@@ -116,7 +116,7 @@ final class PhoneCoach {
             JSONObject shot=library.shot(person,cid);
             for(String key:new String[]{"club","view","hand"})if(!choice.optString(key).isEmpty())launch.put(key,choice.getString(key));
             JSONObject reading=shot.optJSONObject("monitor");
-            if(reading!=null)for(String key:new String[]{"speed","vla","hla","spin","axis"}){
+            if(reading!=null)for(String key:new String[]{"speed","vla","hla","spin","axis","path","face","faceToPath","attack","loft","clubSpeed","smash"}){
                 if(Double.isFinite(reading.optDouble(key)))launch.put(key,Math.round(reading.getDouble(key)*100.)/100.);
             }
             sheets.put(sheet(library.file(cid),choice.optDouble("impact",-1)).put("launch",launch));

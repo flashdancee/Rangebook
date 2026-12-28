@@ -14,8 +14,9 @@ import static com.rangebook.camera.MainActivity.*;
 /** Per-golfer training snapshot from the selected phone or studio library. */
 final class Training {
     static final int SAGE=0xff193428, CLAY=0xffff8c66, BORDER=0xff263d33;
-    private static final int TODAY=0, DRILLS=1, BAG=2, STATS=3, HISTORY=4;
-    private static final String[] SECTIONS={"Today","Drills","Bag","Stats","History"};
+    private static final int DRILLS_TAB=0, STATS=1, BAG=2;
+    private static final String[] SECTIONS={"Drills","Stats","Bag"};
+    private static final String[] DRILL_SUBS={"Plan","Drills","Games","Combine","History"};
     private static final String[] CATEGORIES={"Practice","Game","Assessment"};
     final MainActivity a;
     final ReviewHub hub;
@@ -27,7 +28,7 @@ final class Training {
     private AlertDialog details;
     private LinearLayout detailBody;
     private String detailId;
-    private int section,category,request;
+    private int section,drillSub,request;
     private long libraryRev=-1;
     private boolean loading,saving,pulsing,rankings,recording,square;
     private String error="",filter="",loadedFilter="";
@@ -92,7 +93,7 @@ final class Training {
         libraryRev=-1;
         scroll=null;feed=null;
         loading=saving=pulsing=rankings=false;
-        section=category=0;
+        section=drillSub=0;
         filter=loadedFilter=error="";
         stats.reset();
         forms.reset();
@@ -208,7 +209,7 @@ final class Training {
         }
         boolean started=now!=null&&(old==null||!str(now,"id").equals(str(old,"id")));
         boolean finished=old!=null&&now==null;
-        if(started||finished||op.equals("start"))section=TODAY;
+        if(started||finished||op.equals("start")){section=DRILLS_TAB;drillSub=0;}
         if(finished&&hub.foreground){
             JSONObject saved=find(rows("history"),"id",str(old,"id"));
             if(saved!=null)hub.note(str(saved,"name")+" · "+str(saved,"status")+
@@ -224,8 +225,8 @@ final class Training {
 
     void show(LinearLayout parent){
         sections=a.line(true);
-        sections.setPadding(a.dp(6),a.dp(2),a.dp(6),0);
-        parent.addView(sections,-1,a.dp(56));
+        sections.setPadding(a.dp(12),a.dp(6),a.dp(12),a.dp(2));
+        parent.addView(sections,-1,-2);
         feed=hub.panel();
         scroll=hub.scroll(feed);
         parent.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -241,7 +242,7 @@ final class Training {
         else if(step!=null&&str(step,"mode").equals("gap"))text+="   ·   "+str(step,"club");
         else if(step!=null&&str(step,"mode").equals("window"))text+="   ·   "+str(step,"title");
         else if(step!=null&&step.optDouble("target")>0)text+="   ·   "+number(step,"target"," yd");
-        Button open=a.button(text+"   ›",SAGE,()->{section=TODAY;hub.train();});
+        Button open=a.button(text+"   ›",SAGE,()->{section=DRILLS_TAB;drillSub=0;hub.train();});
         open.setContentDescription("Open active training. "+text);
         a.add(prompt,open,0,48);
     }
@@ -259,44 +260,72 @@ final class Training {
         if(!hub.trainingVisible()||feed==null)return;
         int previous=top?0:scroll.getScrollY();
         sections.removeAllViews();
-        choices(sections,SECTIONS,section,this::select);
+        // Option 1: sleek 3-tab segmented switcher (Drills | Stats | Bag)
+        LinearLayout seg=a.line(true);
+        GradientDrawable segBg=new GradientDrawable();
+        segBg.setCornerRadius(a.dp(14));
+        segBg.setColor(SURFACE);
+        segBg.setStroke(a.dp(1),BORDER);
+        seg.setBackground(segBg);
+        seg.setPadding(a.dp(4),a.dp(4),a.dp(4),a.dp(4));
+        for(int i=0;i<SECTIONS.length;i++){
+            int idx=i;
+            Button b=a.button(SECTIONS[i],i==section?GREEN:PAPER,()->select(idx));
+            b.setSelected(i==section);
+            b.setTextSize(13);
+            a.add(seg,b,1,38);
+        }
+        sections.addView(seg,-1,-2);
         feed.removeAllViews();
-        LinearLayout head=a.line(true);
-        TextView name=hub.title(hub.golfer,21);
-        name.setMaxLines(1);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        a.add(head,name,1,-2);
-        if(data!=null)head.addView(a.button("Profile",PAPER,forms::profile),a.dp(76),a.dp(48));
-        Button update=a.button(saving?"Saving…":"Refresh",Color.WHITE,this::refresh);
-        update.setEnabled(!saving);
-        head.addView(update,a.dp(88),a.dp(48));
-        feed.addView(head);
         if(!error.isEmpty())feed.addView(a.text(error+(data==null?"":" Showing the last saved details."),14,CLAY));
         if(data==null){
             if(error.isEmpty())feed.addView(a.text("Loading your training plan…",15,MUTED));
             return;
         }
-        if(section!=TODAY&&active()!=null)
-            action(feed,str(active(),"name")+"   ·   "+progress(active())+"   ›",INK,()->select(TODAY));
+        if((section!=DRILLS_TAB||drillSub!=0)&&active()!=null)
+            action(feed,str(active(),"name")+"   ·   "+progress(active())+"   ›",INK,()->{section=DRILLS_TAB;drillSub=0;render(true);});
         switch(section){
-            case TODAY: today();break;
-            case DRILLS: catalog();break;
-            case BAG: stats.bag(feed);break;
+            case DRILLS_TAB: drillsHub();break;
             case STATS: stats.stats(feed,filter.equals(loadedFilter));break;
-            case HISTORY: history();break;
+            case BAG: stats.bag(feed);break;
         }
         ScrollView current=scroll;
         current.post(()->{if(current==scroll)current.scrollTo(0,previous);});
     }
-    void choices(LinearLayout parent,String[] labels,int selected,IntConsumer callback){
+    /** Lightweight underlined text sub-tabs (no heavy stacked button rows). */
+    void subTabs(LinearLayout parent,String[] labels,int selected,IntConsumer callback){
+        LinearLayout bar=a.line(true);
+        bar.setPadding(a.dp(2),a.dp(2),a.dp(2),a.dp(2));
         for(int i=0;i<labels.length;i++){
-            int index=i;
-            Button b=a.button(labels[i],i==selected?GREEN:PAPER,()->callback.accept(index));
-            b.setPadding(a.dp(1),0,a.dp(1),0);
-            b.setSelected(i==selected);
-            b.setTextSize(labels.length>4?12:14);
-            a.add(parent,b,1,48);
+            int idx=i;
+            boolean on=i==selected;
+            LinearLayout col=a.line(false);
+            col.setGravity(Gravity.CENTER_HORIZONTAL);
+            col.setClickable(true);
+            col.setFocusable(true);
+            col.setPadding(a.dp(4),a.dp(4),a.dp(4),0);
+            TextView tv=a.text(labels[i],13,on?GREEN:MUTED);
+            tv.setTypeface(Typeface.create("sans-serif-medium",on?Typeface.BOLD:Typeface.NORMAL));
+            tv.setPadding(0,a.dp(2),0,a.dp(6));
+            tv.setGravity(Gravity.CENTER);
+            col.addView(tv);
+            View underline=new View(a);
+            underline.setBackgroundColor(on?GREEN:Color.TRANSPARENT);
+            col.addView(underline,-1,a.dp(2));
+            col.setOnClickListener(v->callback.accept(idx));
+            a.add(bar,col,1,-2);
         }
+        parent.addView(bar);
+        separator(parent);
+    }
+    void choices(LinearLayout parent,String[] labels,int selected,IntConsumer callback){
+        subTabs(parent,labels,selected,callback);
+    }
+    private void drillsHub(){
+        subTabs(feed,DRILL_SUBS,drillSub,i->{drillSub=i;render(true);});
+        if(drillSub==0)today();
+        else if(drillSub<=3)catalog(drillSub-1);
+        else history();
     }
     LinearLayout card(LinearLayout parent,int color){
         LinearLayout panel=hub.panel();
@@ -334,16 +363,25 @@ final class Training {
         if(session!=null)live(session);
         else{
             LinearLayout goal=card(feed,INK);
-            TextView heading=a.text("YOUR GOAL",11,GREEN);
+            LinearLayout gTop=a.line(true);
+            gTop.setGravity(Gravity.CENTER_VERTICAL);
+            TextView heading=a.text("WEEKLY GOAL",11,GREEN);
             heading.setLetterSpacing(.1f);
-            goal.addView(heading);
-            TextView title=hub.title(str(profile,"goal"),25);
+            heading.setTypeface(Typeface.DEFAULT_BOLD);
+            a.add(gTop,heading,1,-2);
+            TextView editGoal=a.text("Edit goal ›",12,0xffc6ded3);
+            editGoal.setTypeface(Typeface.DEFAULT_BOLD);
+            editGoal.setPadding(a.dp(8),a.dp(2),a.dp(2),a.dp(2));
+            editGoal.setOnClickListener(v->forms.profile());
+            gTop.addView(editGoal);
+            goal.addView(gTop);
+            TextView title=hub.title(str(profile,"goal"),23);
             title.setTextColor(INK);
             goal.addView(title);
             goal.addView(a.text(profile.optInt("minutes")+" min   ·   "+profile.optInt("days")+" days a week",14,INK));
             if(!str(profile,"focus").isEmpty())goal.addView(a.text(str(profile,"focus"),14,INK));
             if(!str(profile,"cue").isEmpty())goal.addView(a.text("Cue   ·   "+str(profile,"cue"),14,GREEN));
-            action(goal,"Explore drills, games & combine",GREEN,()->select(DRILLS));
+            action(goal,"Explore drills, games & combine",GREEN,()->{drillSub=1;render(true);});
             JSONObject last=rows("history").optJSONObject(0);
             if(last!=null)sessionRow(feed,last,true);
         }
@@ -429,21 +467,18 @@ final class Training {
     void cameraChanged(){
         if(recording==a.recording()&&square==a.squareConnected())return;
         recording=a.recording();square=a.squareConnected();
-        if(active()!=null&&section==TODAY)render(false);
+        if(active()!=null&&section==DRILLS_TAB&&drillSub==0)render(false);
     }
-    private void catalog(){
-        LinearLayout bar=a.line(true);
-        choices(bar,new String[]{"Drills","Games","Combine"},category,i->{category=i;render(true);});
-        feed.addView(bar);
+    private void catalog(int cat){
         if(active()!=null)feed.addView(a.text("Finish your current session before starting another.",14,MUTED));
         JSONArray drills=rows("drills");
         for(int i=0;i<drills.length();i++){
             JSONObject drill=drills.optJSONObject(i);
-            if(!CATEGORIES[category].equals(str(drill,"type")))continue;
+            if(!CATEGORIES[cat].equals(str(drill,"type")))continue;
             LinearLayout card=card(feed,Color.WHITE);
             String club=str(drill,"club");
             card.addView(hub.caption(drill.optInt("count")+" SHOTS   ·   "+(club.isEmpty()?"Choose your club":club(club))));
-            card.addView(hub.title(str(drill,"name"),21));
+            card.addView(hub.title(str(drill,"name"),20));
             card.addView(a.text(str(drill,"description"),14,MUTED));
             if(active()==null)action(card,"Start "+str(drill,"name"),INK,()->forms.start(str(drill,"id"),"",""));
         }

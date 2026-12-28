@@ -107,18 +107,63 @@ final class PhoneSettings {
         d.setButton(AlertDialog.BUTTON_NEGATIVE,"Done",(DialogInterface.OnClickListener)null);
         d.show();
     }
-    void show(){
-        try{if(store.profiles().length()==0){welcome();return;}}catch(Exception ignored){}
+    private LinearLayout hubRow(String title,String subtitle,boolean accentSub,Runnable onClick){
+        LinearLayout row=a.line(true);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(a.dp(14),a.dp(12),a.dp(14),a.dp(12));
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(a.dp(14));
+        bg.setColor(SURFACE);
+        bg.setStroke(a.dp(1),BORDER);
+        row.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x30c8f558),bg,null));
+        LinearLayout col=a.line(false);
+        TextView t=a.text(title,15,INK);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(0,0,0,a.dp(2));
+        col.addView(t);
+        TextView s=a.text(subtitle,12,accentSub?GREEN:MUTED);
+        s.setPadding(0,0,0,0);
+        col.addView(s);
+        a.add(row,col,1,-2);
+        TextView chev=a.text("›",20,MUTED);
+        chev.setPadding(a.dp(8),0,0,0);
+        row.addView(chev);
+        row.setOnClickListener(v->onClick.run());
+        return row;
+    }
+    private void golferProfileDialog(){
         LinearLayout v=panel();
-        AlertDialog d=dialog("Settings",v);
-        boolean sqOn=a.squareConnected();
-        section(v,"Connectivity",sqOn
-            ?"● Square connected  ·  "+a.squareStatusText()
-            :"Square launch monitor not connected. Connect once here before starting a session.");
-        a.add(v,a.button(sqOn?"Manage Square connectivity":"Connect Square launch monitor",sqOn?SURFACE2:GREEN,()->{
-            d.dismiss();connectivityDialog();
-        }),0,48);
-        section(v,"Video storage",store.space());
+        section(v,"Golfer Profile","Select a golfer to rename or change playing hand (LH / RH).");
+        AlertDialog d=dialog("Golfer Profile",v);
+        try{
+            JSONArray rows=store.profiles();
+            for(int i=0;i<rows.length();i++){
+                JSONObject p=rows.getJSONObject(i);
+                a.add(v,a.button(p.getString("name")+"    ·    "+p.getString("hand"),SURFACE2,()->{d.dismiss();golfer(p);}),0,48);
+            }
+        }catch(Exception e){note("Couldn’t read golfers.");}
+        a.add(v,a.button("+ Add golfer",GREEN,()->{d.dismiss();golfer(null);}),0,48);
+        d.setButton(AlertDialog.BUTTON_NEGATIVE,"Done",(DialogInterface.OnClickListener)null);
+        d.show();
+    }
+    private void aiCoachDialog(){
+        LinearLayout v=panel();
+        String aiStatus=store.coach.connected()
+            ?"Active: "+store.coach.providerName()+" ("+store.coach.activeModel()+")"
+            :"Connect Google Gemini (API key) or ChatGPT for swing reviews and voice-guided Active Coach Sessions.";
+        section(v,"AI Coach",aiStatus);
+        AlertDialog d=dialog("AI Coach",v);
+        a.add(v,a.button(store.gemini.ready()?"Manage Google Gemini":"Connect Google Gemini",
+            store.gemini.ready()?SURFACE2:GREEN,()->{d.dismiss();a.geminiOptions();}),0,48);
+        a.add(v,a.button(store.account.ready()?"Manage ChatGPT":"Connect ChatGPT",SURFACE2,()->{d.dismiss();a.accountOptions();}),0,48);
+        d.setButton(AlertDialog.BUTTON_NEGATIVE,"Done",(DialogInterface.OnClickListener)null);
+        d.show();
+    }
+    private void storageDriveDialog(){
+        LinearLayout v=panel();
+        AlertDialog d=dialog("Storage & Google Drive",v);
+        section(v,"Phone video storage",store.space());
         a.add(v,a.button("Keep newest "+store.limit()+(store.limit()==1?" unstarred video":" unstarred videos"),INK,()->{d.dismiss();rolling();}),0,48);
         v.addView(a.text("★ Favorited swings stay saved locally on this phone and never rotate off. Unstarred videos roll off oldest-first (Drive-backed clips first).",13,MUTED));
         DriveArchive drive=store.drive;
@@ -129,30 +174,57 @@ final class PhoneSettings {
             :"Back up swing videos to a private Rangebook folder in your Google Drive and keep a smaller working set on this phone.";
         section(v,"Google Drive archive",driveSummary);
         a.add(v,a.button(drive.configured()?"Manage Google Drive":"Connect Google Drive",
-            drive.configured()?Color.WHITE:GREEN,()->{d.dismiss();verify(this::driveDialog);}),0,48);
+            drive.configured()?SURFACE2:GREEN,()->{d.dismiss();verify(this::driveDialog);}),0,48);
         if(drive.configured()){
-            a.add(v,a.button("Sync to Google Drive now",Color.WHITE,()->{d.dismiss();a.syncCloud(true);}),0,46);
+            a.add(v,a.button("Sync to Google Drive now",SURFACE2,()->{d.dismiss();a.syncCloud(true);}),0,46);
         }
-        section(v,"Golfers","Select a name to edit or change the playing hand.");
+        d.setButton(AlertDialog.BUTTON_NEGATIVE,"Done",(DialogInterface.OnClickListener)null);
+        d.show();
+    }
+    private void backupUpdateDialog(){
+        LinearLayout v=panel();
+        AlertDialog d=dialog("Backups & App Updates",v);
+        section(v,"Phone library backup","Uninstalling erases the phone library. Export a private copy before moving devices.");
+        a.add(v,a.button("Export phone library",SURFACE2,()->{d.dismiss();document(true);}),0,46);
+        a.updates.settings(v);
+        d.setButton(AlertDialog.BUTTON_NEGATIVE,"Done",(DialogInterface.OnClickListener)null);
+        d.show();
+    }
+    void show(){
+        try{if(store.profiles().length()==0){welcome();return;}}catch(Exception ignored){}
+        LinearLayout v=panel();
+        AlertDialog d=dialog("Settings",v);
+
+        boolean sqOn=a.squareConnected();
+        String sqSub=sqOn?"● Square · "+a.squareStatusText():"Square not connected · Tap to connect";
+        a.add(v,hubRow("Connectivity",sqSub,sqOn,()->{d.dismiss();connectivityDialog();}),0,-2);
+
+        String golferSub="Manage name & hand (LH / RH)";
         try{
             JSONArray rows=store.profiles();
+            int curId=prefs.getInt("phoneProfile",-1);
             for(int i=0;i<rows.length();i++){
                 JSONObject p=rows.getJSONObject(i);
-                a.add(v,a.button(p.getString("name")+"    ·    "+p.getString("hand"),Color.WHITE,()->{d.dismiss();golfer(p);}),0,46);
+                if(p.getInt("id")==curId||i==0)golferSub=p.getString("name")+" · "+p.getString("hand")+(rows.length()>1?" ("+rows.length()+" golfers)":"");
             }
-        }catch(Exception e){note("Couldn’t read golfers.");}
-        a.add(v,a.button("+ Add golfer",GREEN,()->{d.dismiss();golfer(null);}),0,46);
-        String aiStatus=store.coach.connected()
-            ?"Active: "+store.coach.providerName()+" ("+store.coach.activeModel()+")"
-            :"Connect Google Gemini (API key) or ChatGPT for swing reviews and voice-guided Active Coach Sessions.";
-        section(v,"AI coaching",aiStatus);
-        a.add(v,a.button(store.gemini.ready()?"Manage Google Gemini":"Connect Google Gemini",
-            store.gemini.ready()?Color.WHITE:GREEN,()->{d.dismiss();a.geminiOptions();}),0,48);
-        a.add(v,a.button(store.account.ready()?"Manage ChatGPT":"Connect ChatGPT",Color.WHITE,()->{d.dismiss();a.accountOptions();}),0,46);
-        section(v,"Backups","Uninstalling erases the phone library. Export a private copy before moving devices.");
-        a.add(v,a.button("Export phone library",Color.WHITE,()->{d.dismiss();document(true);}),0,46);
-        a.updates.settings(v);
-        d.setButton(AlertDialog.BUTTON_NEGATIVE,"Done",(DialogInterface.OnClickListener)null);d.show();
+        }catch(Exception ignored){}
+        a.add(v,hubRow("Golfer Profile",golferSub,false,()->{d.dismiss();golferProfileDialog();}),0,-2);
+
+        String aiSub=store.coach.connected()
+            ?store.coach.providerName()+" · "+store.coach.activeModel()
+            :"Connect Google Gemini or ChatGPT";
+        a.add(v,hubRow("AI Coach",aiSub,store.coach.connected(),()->{d.dismiss();aiCoachDialog();}),0,-2);
+
+        DriveArchive drive=store.drive;
+        String storageSub=store.count()+"/"+store.limit()+" videos · "+store.pinnedCount()+" ★"
+            +(drive.configured()?(store.pendingArchiveCount()>0?" · "+store.pendingArchiveCount()+" pending Drive":" · Drive synced"):" · Drive off");
+        a.add(v,hubRow("Storage & Google Drive",storageSub,drive.configured(),()->{d.dismiss();storageDriveDialog();}),0,-2);
+
+        String verSub=a.updates.available()?"Update available — tap to install":"Export backup · Check for updates";
+        a.add(v,hubRow("Backups & App Updates",verSub,a.updates.available(),()->{d.dismiss();backupUpdateDialog();}),0,-2);
+
+        d.setButton(AlertDialog.BUTTON_NEGATIVE,"Done",(DialogInterface.OnClickListener)null);
+        d.show();
     }
     void geminiDialog(Runnable changed){
         GeminiAccount gem=store.gemini;
