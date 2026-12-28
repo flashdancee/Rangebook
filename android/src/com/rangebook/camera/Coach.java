@@ -426,7 +426,8 @@ final class Coach {
         header.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout hTitle=a.line(false);
         hTitle.addView(hub.title("Coach",23));
-        hTitle.addView(hub.caption(hub.golfer+"   ·   "+reviews.length()+(reviews.length()==1?" SAVED":" SAVED")));
+        String handBadge=a.left()?"LH":"RH";
+        hTitle.addView(hub.caption(hub.golfer+"   ·   "+handBadge+"   ·   "+reviews.length()+" SAVED"));
         a.add(header,hTitle,1,-2);
         header.addView(a.button("Refresh",Color.WHITE,()->{hub.refresh();fetch();}),a.dp(84),a.dp(42));
         feed.addView(header);
@@ -503,6 +504,7 @@ final class Coach {
             f[0]=match(clubs,shot.optString("club"));
             if(f[0]==0)f[0]=Arrays.asList(Square.CLUBS).indexOf(shot.optString("club"))+1;
             f[1]=match(hands,shot.optString("hand"));
+            if(f[1]==0)f[1]=a.left()?2:1;
             f[2]=match(views,shot.optString("view"));
             a.pair(form,pick("Club",clubs,f,0),pick("Hand",hands,f,1));
             a.add(form,pick("View",views,f,2),0,48);
@@ -1112,7 +1114,8 @@ final class Coach {
     }
 
     private void shareToExternalApp(List<CoachPhysics.Shot> shots,CoachPhysics.BlockSummary summary){
-        String text=CoachPhysics.systemPrompt()+"\n\n"+
+        String hand=a.left()?"LH":"RH";
+        String text=CoachPhysics.systemPrompt(false,"",hand)+"\n\n"+
             CoachPhysics.buildSessionInput(sessionBlock,summary,priorBlockSummary,shots,sessionFeel,sessionSport,sessionCue);
         android.content.Intent share=new android.content.Intent(android.content.Intent.ACTION_SEND);
         share.setType("text/plain");

@@ -330,10 +330,17 @@ final class PhoneLibrary extends SQLiteOpenHelper {
         }
         return false;
     }
+    synchronized String profileHand(int owner){
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT hand FROM local_profiles WHERE id=?",new String[]{""+owner})){
+            if(c.moveToFirst()&&"LH".equalsIgnoreCase(c.getString(0)))return "LH";
+        }
+        return "RH";
+    }
     synchronized List<CoachPhysics.Shot> sessionShots(int owner,long sinceMs,String clubCode,int maxCount){
         ArrayList<CoachPhysics.Shot> rows=new ArrayList<>();
         HashSet<String> seen=new HashSet<>();
         SQLiteDatabase db=getReadableDatabase();
+        String activeHand=profileHand(owner);
         // 1. Read from local_swings (Square shots with/without video + camera-only video swings)
         String swingSql=sinceMs>0
             ?"SELECT id,video,data FROM local_swings WHERE owner=? AND added>=? ORDER BY rowid ASC"
@@ -347,7 +354,7 @@ final class PhoneLibrary extends SQLiteOpenHelper {
                     JSONObject entry=new JSONObject(c.getString(2));
                     String club=entry.optString("club","");
                     if(!clubMatches(clubCode,club))continue;
-                    String hand=entry.optString("hand","RH");
+                    String hand=activeHand;
                     String view=entry.optString("view","");
                     double impact=entry.isNull("impact")?Double.NaN:entry.optDouble("impact",Double.NaN);
                     JSONObject m=entry.optJSONObject("monitor");
@@ -386,7 +393,7 @@ final class PhoneLibrary extends SQLiteOpenHelper {
                         String club=c.getString(2);
                         if(!clubMatches(clubCode,club))continue;
                         JSONObject p=new JSONObject(c.getString(3));
-                        String hand=p.optString("hand","RH");
+                        String hand=activeHand;
                         double speedMs=p.isNull("speed")?Double.NaN:p.optDouble("speed",Double.NaN);
                         double speedMph=Double.isFinite(speedMs)?speedMs/.44704:Double.NaN;
                         double vla=p.isNull("vla")?Double.NaN:p.optDouble("vla",Double.NaN);

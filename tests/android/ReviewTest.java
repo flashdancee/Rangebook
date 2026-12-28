@@ -158,13 +158,14 @@ public final class ReviewTest {
         for(String f:playable.flags)if(f.contains("Playable window"))hasPlayable=true;
         assert hasPlayable:"Expected playable window recognition";
 
-        // 6. Video-aware system prompt includes visual analysis section and camera-angle guidance
-        String dtlPrompt=CoachPhysics.systemPrompt(true,"Down the line");
-        String foPrompt=CoachPhysics.systemPrompt(true,"Face on");
-        String numOnly=CoachPhysics.systemPrompt(false,"");
+        // 6. Video-aware & handedness-locked system prompts
+        String dtlPrompt=CoachPhysics.systemPrompt(true,"Down the line","LH");
+        String foPrompt=CoachPhysics.systemPrompt(true,"Face on","RH");
+        String numOnly=CoachPhysics.systemPrompt(false,"","LH");
         assert dtlPrompt.contains("What I see in the video")&&dtlPrompt.contains("Down the Line");
-        assert foPrompt.contains("What I see in the video")&&foPrompt.contains("Face On");
-        assert !numOnly.contains("What I see in the video");
+        assert dtlPrompt.contains("LEFT-HANDED (LH)")&&dtlPrompt.contains("LEAD side (target side) = RIGHT side");
+        assert foPrompt.contains("What I see in the video")&&foPrompt.contains("Face On")&&foPrompt.contains("RIGHT-HANDED (RH)");
+        assert !numOnly.contains("What I see in the video")&&numOnly.contains("LEFT-HANDED (LH)");
 
         // 6. Alignment sanity check trigger
         CoachPhysics.BlockSummary stubborn=CoachPhysics.summarize(baseline,base,"trying to swing in to out opposite field");
