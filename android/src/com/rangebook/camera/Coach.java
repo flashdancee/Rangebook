@@ -2,6 +2,7 @@ package com.rangebook.camera;
 
 import android.app.AlertDialog;
 import android.graphics.*;
+import android.text.TextUtils;
 import android.util.Base64;
 import android.view.*;
 import android.widget.*;
@@ -25,6 +26,11 @@ final class Coach {
     private boolean loading,loaded;
     private String error="",advice="";
     private final Runnable poll=this::fetch;
+    // Coach sub-navigation & collapsible UI state
+    private int subTab=0; // 0 = Session, 1 = History
+    private boolean hardwareExpanded=false,cueExpanded=false,statsExpanded=false;
+    private final Set<String> expandedReviews=new HashSet<>();
+    private String lastSessionReviewId="";
     // Active Coach Session state (multi-block coaching with voice-to-text feel)
     private boolean sessionActive,sessionBusy;
     private int sessionBlock=1,sessionTarget=10;
@@ -54,7 +60,8 @@ final class Coach {
         stopPreview();
         if(previewBuffer!=null&&!previewBuffer.isRecycled())previewBuffer.recycle();
         previewBuffer=null;
-        sessionActive=false;sessionBusy=false;sessionFeel="";sessionCue="";priorBlockSummary=null;
+        sessionActive=false;sessionBusy=false;sessionFeel="";sessionCue="";lastSessionReviewId="";priorBlockSummary=null;
+        subTab=0;hardwareExpanded=false;cueExpanded=false;statsExpanded=false;expandedReviews.clear();
         invalidate();
     }
     void invalidate(){
@@ -181,74 +188,256 @@ final class Coach {
         card.addView(a.text("From practice readings only. No AI used.",12,MUTED));
         a.add(feed,card,0,-2);
     }
+    private static String shortDate(JSONObject r){
+        return DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT)
+            .format(new Date(r.optLong("created")*1000));
+    }
+    private JSONObject findReview(String id){
+        if(id==null||id.isEmpty())return null;
+        for(int i=0;i<reviews.length();i++){
+            JSONObject r=reviews.optJSONObject(i);
+            if(r!=null&&id.equals(r.optString("id")))return r;
+        }
+        return null;
+    }
+    private void renderSubTabs(){
+        LinearLayout bar=a.line(true);
+        bar.setPadding(0,a.dp(2),0,a.dp(4));
+        String sessionLabel=sessionActive?"Session  ●":"Session";
+        String historyLabel="History ("+reviews.length()+")";
+        Button sBtn=a.button(sessionLabel,subTab==0?INK:Color.WHITE,()->{
+            if(subTab!=0){subTab=0;render();}
+        });
+        Button hBtn=a.button(historyLabel,subTab==1?INK:Color.WHITE,()->{
+            if(subTab!=1){subTab=1;render();}
+        });
+        a.add(bar,sBtn,1,42);
+        View gap=new View(a);
+        bar.addView(gap,a.dp(8),1);
+        a.add(bar,hBtn,1,42);
+        feed.addView(bar);
+    }
+    private void renderProviderFooter(){
+        PhoneCoach phoneCoach=a.phone.coach;
+        GeminiAccount gem=a.phone.gemini;
+        PlanAccount account=a.phone.account;
+        LinearLayout row=a.line(true);
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(a.dp(12));
+        bg.setColor(0xfff1f4ea);
+        bg.setStroke(a.dp(1),0xffd5decc);
+        row.setBackground(bg);
+        row.setPadding(a.dp(12),a.dp(8),a.dp(8),a.dp(8));
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        String label=phoneCoach.connected()
+            ?"AI: "+phoneCoach.providerName()+" · "+phoneCoach.activeModel()
+            :"AI coach: Not connected";
+        TextView info=a.text(label,13,phoneCoach.connected()?MUTED:0xff8a3b14);
+        info.setMaxLines(1);
+        info.setEllipsize(TextUtils.TruncateAt.END);
+        a.add(row,info,1,-2);
+        Button btn=a.button(phoneCoach.connected()?"Switch":"Connect",phoneCoach.connected()?Color.WHITE:GREEN,()->{
+            ArrayList<String> opts=new ArrayList<>();
+            opts.add(gem.ready()?"Google Gemini settings":"Connect Google Gemini");
+            opts.add(account.ready()?"ChatGPT settings":account.active()?"ChatGPT (signing in…)":"Connect ChatGPT");
+            if(account.ready())opts.add("Manage ChatGPT usage");
+            a.choose("AI coach provider",opts.toArray(new String[0]),phoneCoach.useGemini()?0:1,i->{
+                if(i==0)a.geminiOptions();
+                else if(i==1)a.accountOptions();
+                else if(i==2)new PlanMenu(a,()->{}).manage();
+            });
+        });
+        row.addView(btn,a.dp(86),a.dp(36));
+        a.add(feed,row,0,-2);
+    }
+    private void renderLocalStatsAccordion(){
+        boolean hasAdvice=!advice.isEmpty();
+        boolean hasProgress=progress!=null&&progress.optJSONObject("recent")!=null;
+        if(!hasAdvice&&!hasProgress)return;
+        LinearLayout card=hub.panel();
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(a.dp(12));
+        bg.setColor(0xffeef3e4);
+        bg.setStroke(a.dp(1),0xffd2dcc1);
+        card.setBackground(bg);
+        LinearLayout top=a.line(true);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        a.add(top,hub.caption("LOCAL PRACTICE STATS"),1,-2);
+        TextView chev=a.text(statsExpanded?"Hide ▴":"Show ▾",13,INK);
+        chev.setTypeface(Typeface.DEFAULT_BOLD);
+        top.addView(chev);
+        top.setOnClickListener(v->{statsExpanded=!statsExpanded;render();});
+        card.addView(top);
+        if(!statsExpanded){
+            String summaryLine=hasAdvice?advice.split("\\n")[0]:progress.optString("club")+" · "+progress.optString("hand");
+            TextView teaser=a.text(summaryLine,13,MUTED);
+            teaser.setMaxLines(1);
+            teaser.setEllipsize(TextUtils.TruncateAt.END);
+            teaser.setOnClickListener(v->{statsExpanded=true;render();});
+            card.addView(teaser);
+        }else{
+            if(hasAdvice)card.addView(a.text(advice,14,INK));
+            if(hasProgress){
+                JSONObject recent=progress.optJSONObject("recent"),prior=progress.optJSONObject("prior");
+                card.addView(hub.caption(progress.optString("club")+"   ·   "+progress.optString("hand")));
+                progressRow(card,"Median","Latest 5","Previous 5",true);
+                progressRow(card,"Ball speed",reading(recent,"speed"),reading(prior,"speed"),false);
+                progressRow(card,"Spin axis",reading(recent,"axis"),reading(prior,"axis"),false);
+                card.addView(a.text("From practice readings only. No AI used.",12,MUTED));
+            }
+        }
+        a.add(feed,card,0,-2);
+    }
+    private void renderHistoryTab(){
+        stopPreview();
+        for(int i=0;i<jobs.length();i++){
+            JSONObject job=jobs.optJSONObject(i);
+            boolean failed="failed".equals(job.optString("status"));
+            LinearLayout jCard=hub.panel();
+            android.graphics.drawable.GradientDrawable jBg=new android.graphics.drawable.GradientDrawable();
+            jBg.setCornerRadius(a.dp(12));
+            jBg.setColor(failed?0xfffdecea:0xffeef4e6);
+            jCard.setBackground(jBg);
+            jCard.addView(hub.title(job.optString("focus","Review")+"  ·  "+job.optString("status"),16));
+            jCard.addView(a.text(failed?job.optString("error","Review failed."):
+                "Analysing your shots… your result will appear here.",13,MUTED));
+            a.add(feed,jCard,0,-2);
+        }
+        if(reviews.length()==0){
+            LinearLayout empty=hub.panel();
+            android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(a.dp(14));bg.setColor(0xfff1f4ea);empty.setBackground(bg);
+            empty.addView(hub.title("No coaching sessions yet",18));
+            empty.addView(a.text("Start an Active Coach Session or open any swing replay to get AI feedback. Past sessions and follow-up Q&As are saved here.",14,MUTED));
+            a.add(empty,a.button("Go to Session",INK,()->{subTab=0;render();}),0,46);
+            a.add(feed,empty,0,-2);
+            return;
+        }
+        for(int i=0;i<reviews.length();i++){
+            JSONObject review=reviews.optJSONObject(i);
+            String id=review.optString("id");
+            boolean open=expandedReviews.contains(id);
+            JSONArray thread=review.optJSONArray("thread");
+            int qaPairs=thread==null?0:thread.length()/2;
+
+            LinearLayout card=hub.panel();
+            android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(a.dp(14));
+            bg.setColor(open?Color.WHITE:0xfff5f7f0);
+            bg.setStroke(a.dp(1),open?0xff8ab067:0xffd5decc);
+            card.setBackground(bg);
+
+            // Tappable accordion header
+            LinearLayout top=a.line(true);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout titleCol=a.line(false);
+            TextView heading=hub.title(review.optString("focus","Coaching note"),17);
+            titleCol.addView(heading);
+            String club=review.optString("club","");
+            String meta=shortDate(review)+(club.isEmpty()?"":"  ·  "+club)
+                +(qaPairs>0?"  ·  "+qaPairs+" Q&A"+(qaPairs==1?"":"s"):"");
+            titleCol.addView(a.text(meta,12,MUTED));
+            a.add(top,titleCol,1,-2);
+            TextView toggle=a.text(open?"Collapse ▴":"Open ▾",13,INK);
+            toggle.setTypeface(Typeface.DEFAULT_BOLD);
+            toggle.setPadding(a.dp(8),a.dp(4),a.dp(2),a.dp(4));
+            top.addView(toggle);
+            View.OnClickListener flip=v->{
+                if(expandedReviews.contains(id))expandedReviews.remove(id);
+                else expandedReviews.add(id);
+                render();
+            };
+            top.setOnClickListener(flip);
+            card.addView(top);
+
+            String cleaned=cleanText(review.optString("review"));
+            if(!open){
+                TextView snippet=a.text(cleaned,13,MUTED);
+                snippet.setMaxLines(2);
+                snippet.setEllipsize(TextUtils.TruncateAt.END);
+                snippet.setOnClickListener(flip);
+                card.addView(snippet);
+            }else{
+                card.addView(a.text(review.optString("provider")+"  ·  "+review.optString("model"),12,MUTED));
+                TextView result=a.text(cleaned,15,INK);
+                result.setLineSpacing(a.dp(3),1);
+                result.setTextIsSelectable(true);
+                card.addView(result);
+
+                // Follow-up conversation thread
+                if(thread!=null&&thread.length()>0){
+                    View div=new View(a);
+                    div.setBackgroundColor(0xffd5decc);
+                    a.add(card,div,0,1);
+                    card.addView(hub.caption("FOLLOW-UP Q&A"));
+                    for(int t=0;t<thread.length();t++){
+                        JSONObject turn=thread.optJSONObject(t);
+                        if(turn==null)continue;
+                        boolean isUser="user".equals(turn.optString("role"));
+                        LinearLayout bubble=a.line(false);
+                        android.graphics.drawable.GradientDrawable bBg=new android.graphics.drawable.GradientDrawable();
+                        bBg.setCornerRadius(a.dp(10));
+                        bBg.setColor(isUser?0xffe7f2d6:0xfff4f7f1);
+                        bBg.setStroke(a.dp(1),isUser?0xffb5cf8e:0xffd8e0cf);
+                        bubble.setBackground(bBg);
+                        bubble.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));
+                        TextView who=a.text(isUser?"You asked:":"Coach:",12,isUser?0xff2e5922:MUTED);
+                        who.setTypeface(Typeface.DEFAULT_BOLD);
+                        bubble.addView(who);
+                        TextView msg=a.text(cleanText(turn.optString("text")),14,INK);
+                        msg.setLineSpacing(a.dp(2),1);
+                        msg.setTextIsSelectable(true);
+                        bubble.addView(msg);
+                        a.add(card,bubble,0,-2);
+                    }
+                }
+
+                // Follow-up reply button
+                a.add(card,a.button("💬  Ask coach a follow-up",GREEN,()->openFollowUpDialog(review)),0,46);
+
+                // Replay / compare clip buttons if present
+                JSONArray ids=review.optJSONArray("clips");
+                if(ids!=null&&ids.length()>0){
+                    JSONObject first=hub.byId(ids.optString(0));
+                    JSONObject second=hub.byId(ids.optString(1));
+                    if(first!=null&&second!=null){
+                        a.add(card,a.button("Replay comparison",Color.WHITE,()->hub.play(first,second)),0,44);
+                    }else if(first!=null){
+                        JSONObject latest=ids.length()==1?hub.latestMatch(first,review):null;
+                        if(latest!=null){
+                            a.pair(card,
+                                a.button("Replay swing",Color.WHITE,()->hub.play(first)),
+                                a.button("Compare latest",INK,()->hub.play(first,latest)));
+                        }else{
+                            a.add(card,a.button("Replay swing",Color.WHITE,()->hub.play(first)),0,44);
+                        }
+                    }
+                }
+            }
+            a.add(feed,card,0,-2);
+        }
+    }
     void render(){
         if(!hub.historyVisible()||feed==null)return;
         int y=scroll.getScrollY();
         feed.removeAllViews();
         LinearLayout header=a.line(true);
-        a.add(header,hub.title("Your coach",23),1,-2);
-        header.addView(a.button("Refresh",Color.WHITE,()->{hub.refresh();fetch();}),a.dp(84),a.dp(46));
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout hTitle=a.line(false);
+        hTitle.addView(hub.title("Coach",23));
+        hTitle.addView(hub.caption(hub.golfer+"   ·   "+reviews.length()+(reviews.length()==1?" SAVED":" SAVED")));
+        a.add(header,hTitle,1,-2);
+        header.addView(a.button("Refresh",Color.WHITE,()->{hub.refresh();fetch();}),a.dp(84),a.dp(42));
         feed.addView(header);
-        feed.addView(hub.caption(hub.golfer+"   ·   "+reviews.length()+(reviews.length()==1?" REVIEW":" REVIEWS")));
+        renderSubTabs();
         if(!error.isEmpty())feed.addView(a.text(error,14,INK));
         else if(!loaded)feed.addView(a.text("Loading history…",14,MUTED));
-        {
+        if(subTab==0){
             renderActiveSession();
-            if(!advice.isEmpty()){
-                LinearLayout card=hub.panel();
-                android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-                bg.setCornerRadius(a.dp(14));bg.setColor(0xffe8efda);card.setBackground(bg);
-                card.addView(hub.caption("SHOT FEEDBACK   ·   ON THIS PHONE"));
-                card.addView(a.text(advice,16,INK));a.add(feed,card,0,-2);
-            }
-            PhoneCoach phoneCoach=a.phone.coach;
-            GeminiAccount gem=a.phone.gemini;
-            PlanAccount account=a.phone.account;
-            feed.addView(hub.title("AI coach providers",20));
-            feed.addView(a.text(phoneCoach.connected()
-                ?"Active: "+phoneCoach.providerName()+"   ·   "+phoneCoach.activeModel()
-                :"Connect Google Gemini or ChatGPT for active voice sessions and 6-frame swing reviews.",14,MUTED));
-            Button gemBtn=a.button(gem.ready()?"Gemini settings":"Connect Gemini",
-                gem.ready()&&phoneCoach.useGemini()?INK:GREEN,a::geminiOptions);
-            Button gptBtn=a.button(account.ready()?"ChatGPT settings":account.active()?"Signing in…":"Connect ChatGPT",
-                account.ready()&&!phoneCoach.useGemini()?INK:Color.WHITE,a::accountOptions);
-            a.pair(feed,gemBtn,gptBtn);
-            if(account.ready())a.add(feed,a.button("Manage ChatGPT usage",PAPER,()->new PlanMenu(a,()->{}).manage()),0,42);
-        }
-        snapshot();
-        if(loaded)feed.addView(a.text("Open a replay to preview six frames per swing, or start an Active Coach Session above.",14,MUTED));
-        for(int i=0;i<jobs.length();i++){
-            JSONObject job=jobs.optJSONObject(i);
-            boolean failed="failed".equals(job.optString("status"));
-            feed.addView(hub.title(job.optString("focus","Review")+"   ·   "+job.optString("status"),18));
-            feed.addView(a.text(failed?job.optString("error","Review failed."):
-                "Keep practising. Your result will appear here.",14,MUTED));
-        }
-        for(int i=0;i<reviews.length();i++){
-            JSONObject review=reviews.optJSONObject(i);
-            View rule=new View(a);
-            rule.setBackgroundColor(0xffccd6bf);
-            a.add(feed,rule,0,1);
-            feed.addView(hub.title(review.optString("focus"),21));
-            feed.addView(a.text(label(review),13,MUTED));
-            feed.addView(a.text(review.optString("provider")+"   ·   "+review.optString("model"),12,MUTED));
-            TextView result=a.text(cleanText(review.optString("review")),16,INK);
-            result.setLineSpacing(a.dp(3),1);
-            result.setTextIsSelectable(true);
-            feed.addView(result);
-            JSONArray ids=review.optJSONArray("clips");
-            if(ids==null||ids.length()==0)continue;
-            JSONObject first=hub.byId(ids.optString(0));
-            JSONObject second=hub.byId(ids.optString(1));
-            if(first!=null&&second!=null)a.add(feed,a.button("Replay comparison",Color.WHITE,()->hub.play(first,second)),0,48);
-            else if(first!=null){
-                a.add(feed,a.button("Replay swing",Color.WHITE,()->hub.play(first)),0,48);
-                JSONObject latest=ids.length()==1?hub.latestMatch(first,review):null;
-                if(latest!=null){
-                    a.add(feed,a.button("Compare with latest swing",INK,()->hub.play(first,latest)),0,48);
-                    feed.addView(a.text("A  Reviewed swing     B  "+ReviewHub.date(latest),12,MUTED));
-                }
-            }
+            renderLocalStatsAccordion();
+            renderProviderFooter();
+        }else{
+            renderHistoryTab();
         }
         if(y>0)scroll.post(()->scroll.scrollTo(0,y));
     }
@@ -500,13 +689,49 @@ final class Coach {
         bg.setColor(allGood?0xffe4f3d5:0xfffdf3df);
         bg.setStroke(a.dp(1),allGood?0xff7ea85a:0xffd8b16a);
         box.setBackground(bg);
-        box.addView(hub.caption("RECORDING & LAUNCH MONITOR"));
 
-        // Video / Camera status, mini live alignment viewport, and camera selector
+        // Compact 1-line status header (tap to expand alignment viewport & camera/Square controls)
+        LinearLayout top=a.line(true);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        String camPill=!camAvail?"No camera":camOn?"● Video "+a.cameraLensLabel():"⚠ Camera off";
+        String sqPill=sqOn?"● Square ready":"⚠ Square off";
+        TextView statusLine=a.text(camPill+"   ·   "+sqPill,13,allGood?INK:0xff7a3418);
+        statusLine.setTypeface(Typeface.DEFAULT_BOLD);
+        statusLine.setMaxLines(1);
+        statusLine.setEllipsize(TextUtils.TruncateAt.END);
+        a.add(top,statusLine,1,-2);
+        TextView toggle=a.text(hardwareExpanded?"Hide ▴":"Setup ▾",13,INK);
+        toggle.setTypeface(Typeface.DEFAULT_BOLD);
+        toggle.setPadding(a.dp(8),a.dp(4),a.dp(2),a.dp(4));
+        top.addView(toggle);
+        top.setOnClickListener(v->{hardwareExpanded=!hardwareExpanded;render();});
+        box.addView(top);
+
+        if(!hardwareExpanded){
+            // Quick 1-tap connect buttons only for what is currently off
+            if((camAvail&&!camOn)||!sqOn){
+                LinearLayout quick=a.line(true);
+                if(camAvail&&!camOn){
+                    a.add(quick,a.button("Start camera",INK,()->{hardwareExpanded=true;a.toggleCamera();}),1,40);
+                }
+                if(camAvail&&!camOn&&!sqOn){
+                    View gap=new View(a);
+                    quick.addView(gap,a.dp(8),1);
+                }
+                if(!sqOn){
+                    a.add(quick,a.button("Connect Square",GREEN,a::toggleSquare),1,40);
+                }
+                box.addView(quick);
+            }
+            a.add(parent,box,0,-2);
+            return;
+        }
+
+        // Expanded setup: live alignment preview, camera lens picker, Square controls
         if(!camAvail){
             box.addView(a.text("⚠ No camera available on this phone — launch data only.",13,0xff8a3b14));
         }else if(!camOn){
-            box.addView(a.text("⚠ Video camera is OFF — swings won’t record video.",13,0xff8a3b14));
+            box.addView(a.text("Video camera is off — start it to align your swing and capture 6-frame stills.",13,0xff8a3b14));
             a.pair(box,
                 a.button("Start camera",INK,a::toggleCamera),
                 a.button(a.cameraLensLabel()+"  ▾",Color.WHITE,a::chooseCameraFromCoach));
@@ -515,23 +740,20 @@ final class Coach {
             AlignmentPreview preview=new AlignmentPreview(a);
             preview.setContentDescription("Live camera alignment preview. Tap to open full viewfinder.");
             preview.setOnClickListener(v->hub.practice());
-            a.add(box,preview,0,192);
+            a.add(box,preview,0,188);
             startPreview(preview);
             a.pair(box,
                 a.button(a.cameraLensLabel()+"  ▾",Color.WHITE,a::chooseCameraFromCoach),
                 a.button("Stop camera",Color.WHITE,a::toggleCamera));
             if(a.cameraReady()&&!sqOn){
-                a.add(box,a.button("Save swing clip",GREEN,a::saveManualClip),0,46);
+                a.add(box,a.button("Save swing clip",GREEN,a::saveManualClip),0,44);
             }
         }
-
-        // Square Launch Monitor status & controls
         if(!sqOn){
-            box.addView(a.text("⚠ Square monitor not connected — shots won’t auto-record.",13,0xff8a3b14));
-            a.add(box,a.button("Connect Square",GREEN,a::toggleSquare),0,44);
+            a.add(box,a.button("Connect Square",GREEN,a::toggleSquare),0,42);
         }else{
             box.addView(a.text("● Square  ·  "+a.squareStatusText(),13,INK));
-            a.add(box,a.button("Disconnect Square",Color.WHITE,a::toggleSquare),0,42);
+            a.add(box,a.button("Disconnect Square",Color.WHITE,a::toggleSquare),0,40);
         }
         a.add(parent,box,0,-2);
     }
@@ -546,8 +768,21 @@ final class Coach {
         card.setBackground(bg);
         if(!sessionActive){
             card.addView(hub.caption("ACTIVE COACH SESSION   ·   VOICE + VIDEO + DATA"));
-            card.addView(a.text("Hit a 5 or 10 shot block (with Square and/or camera video), speak how it felt with voice-to-text, and get one focused coaching cue.",14,INK));
+            card.addView(a.text("Hit a 5 or 10 shot block, speak how it felt hands-free, get one focused cue, and ask follow-up questions.",14,INK));
             a.add(card,a.button("Start active session",INK,this::startSessionDialog),0,50);
+            if(reviews.length()>0){
+                JSONObject latest=reviews.optJSONObject(0);
+                if(latest!=null){
+                    TextView recentLink=a.text("Last note: "+latest.optString("focus","Coaching note")+" ("+shortDate(latest)+")  →  View in History",13,INK);
+                    recentLink.setPadding(0,a.dp(4),0,a.dp(2));
+                    recentLink.setOnClickListener(v->{
+                        expandedReviews.add(latest.optString("id"));
+                        subTab=1;
+                        render();
+                    });
+                    card.addView(recentLink);
+                }
+            }
             a.add(feed,card,0,-2);
             return;
         }
@@ -555,7 +790,15 @@ final class Coach {
             hub.owner,sessionUseRecent?0L:sessionBlockStart,sessionClub,sessionTarget);
         CoachPhysics.BlockSummary summary=CoachPhysics.summarize(shots,priorBlockSummary,sessionFeel);
         String clubLabel=clubDisplay(sessionClub);
-        card.addView(hub.caption("ACTIVE SESSION  ·  BLOCK #"+sessionBlock+"  ·  "+clubLabel+"  ·  "+shots.size()+" / "+sessionTarget+" SHOTS"));
+
+        // Compact session header with inline club picker
+        LinearLayout top=a.line(true);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        a.add(top,hub.caption("BLOCK #"+sessionBlock+"  ·  "+shots.size()+" / "+sessionTarget+" SHOTS"),1,-2);
+        Button clubPill=a.button(clubLabel+" ▾",Color.WHITE,this::pickSessionClub);
+        top.addView(clubPill,a.dp(96),a.dp(36));
+        card.addView(top);
+
         if(shots.isEmpty()&&!"ALL".equals(sessionClub)){
             List<CoachPhysics.Shot> anyClub=a.phone.sessionShots(
                 hub.owner,sessionUseRecent?0L:sessionBlockStart,"ALL",sessionTarget);
@@ -567,60 +810,188 @@ final class Coach {
                     if(idx>=0)a.setClub(idx);
                     sessionClub=latestClub;
                     render();
-                }),0,44);
+                }),0,42);
             }
         }
+
+        // Collapsible Current Focus banner with direct follow-up button
         if(!sessionCue.isEmpty()){
-            TextView cueBox=a.text("Current focus:\n"+cleanText(sessionCue),14,INK);
-            cueBox.setBackgroundColor(0xffffffff);
-            cueBox.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));
-            card.addView(cueBox);
+            LinearLayout cueCard=a.line(false);
+            android.graphics.drawable.GradientDrawable cBg=new android.graphics.drawable.GradientDrawable();
+            cBg.setCornerRadius(a.dp(10));
+            cBg.setColor(Color.WHITE);
+            cBg.setStroke(a.dp(1),0xffb7cf96);
+            cueCard.setBackground(cBg);
+            cueCard.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));
+
+            LinearLayout cueHead=a.line(true);
+            cueHead.setGravity(Gravity.CENTER_VERTICAL);
+            a.add(cueHead,hub.caption("CURRENT FOCUS"),1,-2);
+            TextView cueToggle=a.text(cueExpanded?"Collapse ▴":"Expand ▾",12,INK);
+            cueToggle.setTypeface(Typeface.DEFAULT_BOLD);
+            cueHead.addView(cueToggle);
+            cueHead.setOnClickListener(v->{cueExpanded=!cueExpanded;render();});
+            cueCard.addView(cueHead);
+
+            TextView cueText=a.text(cleanText(sessionCue),14,INK);
+            cueText.setLineSpacing(a.dp(2),1);
+            if(!cueExpanded){
+                cueText.setMaxLines(3);
+                cueText.setEllipsize(TextUtils.TruncateAt.END);
+            }
+            cueText.setOnClickListener(v->{cueExpanded=!cueExpanded;render();});
+            cueCard.addView(cueText);
+
+            JSONObject linkedReview=findReview(lastSessionReviewId);
+            int qaCount=linkedReview!=null&&linkedReview.optJSONArray("thread")!=null
+                ?linkedReview.optJSONArray("thread").length()/2:0;
+            if(!lastSessionReviewId.isEmpty()){
+                LinearLayout cueActions=a.line(true);
+                cueActions.setPadding(0,a.dp(6),0,0);
+                String askLabel=qaCount>0?"💬 Follow-up ("+qaCount+")":"💬 Ask coach a follow-up";
+                a.add(cueActions,a.button(askLabel,0xffe8f3d6,()->openFollowUpById(lastSessionReviewId,"Session Block #"+Math.max(1,sessionBlock-1))),1,38);
+                if(qaCount>0){
+                    View gap=new View(a);
+                    cueActions.addView(gap,a.dp(6),1);
+                    Button viewThread=a.button("Read Q&A",Color.WHITE,()->{
+                        expandedReviews.add(lastSessionReviewId);
+                        subTab=1;
+                        render();
+                    });
+                    cueActions.addView(viewThread,a.dp(92),a.dp(38));
+                }
+                cueCard.addView(cueActions);
+            }
+            a.add(card,cueCard,0,-2);
         }
+
         card.addView(a.text(CoachPhysics.describeBlock(summary),14,INK));
         if(!summary.flags.isEmpty()){
             StringBuilder flagText=new StringBuilder();
             for(String f:summary.flags)flagText.append("• ").append(f).append('\n');
             card.addView(a.text(flagText.toString().trim(),13,0xff7a3418));
         }
+
+        // Compact feel line with inline Edit/Clear
+        LinearLayout feelRow=a.line(true);
+        feelRow.setGravity(Gravity.CENTER_VERTICAL);
         String feelDisplay=sessionFeel.isEmpty()
-            ?"Spoken feel: (none yet — tap the mic after hitting your block)"
-            :"Spoken feel: \""+sessionFeel+"\"";
-        card.addView(a.text(feelDisplay,14,sessionFeel.isEmpty()?MUTED:INK));
+            ?"Feel: tap mic after hitting your block"
+            :"Feel: \""+sessionFeel+"\"";
+        TextView feelTv=a.text(feelDisplay,13,sessionFeel.isEmpty()?MUTED:INK);
+        feelTv.setOnClickListener(v->editFeelDialog());
+        a.add(feelRow,feelTv,1,-2);
+        Button editBtn=a.button(sessionFeel.isEmpty()?"Type":"Edit",Color.WHITE,this::editFeelDialog);
+        feelRow.addView(editBtn,a.dp(62),a.dp(34));
+        if(!sessionFeel.isEmpty()){
+            View gap=new View(a);
+            feelRow.addView(gap,a.dp(4),1);
+            Button clrBtn=a.button("×",PAPER,()->{sessionFeel="";render();});
+            feelRow.addView(clrBtn,a.dp(34),a.dp(34));
+        }
+        card.addView(feelRow);
+
+        // Two big glove-friendly primary actions
         Button mic=a.button("🎤  Speak how it felt",GREEN,()->a.listenForSpeech(
             "How did those "+Math.max(1,shots.size())+" shots feel?",sessionFeel,spoken->{
                 sessionFeel=spoken;
                 render();
             }));
         mic.setTextSize(15);
-        a.add(card,mic,0,52);
-        LinearLayout feelTools=a.line(true);
-        a.add(feelTools,a.button("Type / edit note",Color.WHITE,this::editFeelDialog),1,42);
-        if(!sessionFeel.isEmpty()){
-            a.add(feelTools,a.button("Clear note",PAPER,()->{sessionFeel="";render();}),1,42);
-        }
-        card.addView(feelTools);
+        a.add(card,mic,0,50);
+
         String analyseLabel=sessionBusy?"Analysing block…":
             shots.size()>=sessionTarget?"Analyse "+shots.size()+"-shot block with AI":"Analyse "+shots.size()+" shot"+(shots.size()==1?"":"s")+" with AI";
         Button send=a.button(analyseLabel,INK,()->confirmSessionAnalysis(shots,summary));
         send.setEnabled(!sessionBusy&&!shots.isEmpty());
         send.setAlpha(send.isEnabled()?1f:.5f);
-        a.add(card,send,0,52);
-        LinearLayout sessionActions=a.line(true);
-        a.add(sessionActions,a.button("Club: "+clubLabel,Color.WHITE,this::pickSessionClub),1,44);
-        a.add(sessionActions,a.button("Next block (#"+(sessionBlock+1)+")",Color.WHITE,()->{
-            if(!shots.isEmpty())priorBlockSummary=summary;
-            sessionBlock++;
-            sessionBlockStart=System.currentTimeMillis();
-            sessionUseRecent=false;
-            sessionFeel="";
-            render();
-        }),1,44);
-        card.addView(sessionActions);
-        a.add(card,a.button("End session",PAPER,()->{
-            sessionActive=false;sessionBusy=false;sessionFeel="";sessionCue="";priorBlockSummary=null;
-            render();
-        }),0,42);
+        a.add(card,send,0,50);
+
+        // Single clean secondary row: Next block | End session
+        a.pair(card,
+            a.button("Next block (#"+(sessionBlock+1)+")",Color.WHITE,()->{
+                if(!shots.isEmpty())priorBlockSummary=summary;
+                sessionBlock++;
+                sessionBlockStart=System.currentTimeMillis();
+                sessionUseRecent=false;
+                sessionFeel="";
+                render();
+            }),
+            a.button("End session",PAPER,()->{
+                sessionActive=false;sessionBusy=false;sessionFeel="";sessionCue="";lastSessionReviewId="";priorBlockSummary=null;
+                render();
+            }));
         a.add(feed,card,0,-2);
+    }
+
+    private void openFollowUpDialog(JSONObject review){
+        if(review==null)return;
+        String id=review.optString("id");
+        String title=review.optString("focus","Coaching note");
+        String club=review.optString("club","");
+        openFollowUpById(id,club.isEmpty()?title:title+" · "+club);
+    }
+
+    private void openFollowUpById(String reviewId,String subtitle){
+        if(reviewId==null||reviewId.isEmpty()){hub.note("Save an AI review first.");return;}
+        if(!a.phone.coach.connected()){
+            new AlertDialog.Builder(a).setTitle("Connect AI coach")
+                .setMessage("Connect Google Gemini or ChatGPT to ask follow-up questions.")
+                .setPositiveButton("Connect Gemini",(d,i)->a.geminiOptions())
+                .setNeutralButton("ChatGPT",(d,i)->a.accountOptions())
+                .setNegativeButton("Cancel",null).show();
+            return;
+        }
+        LinearLayout form=hub.panel();
+        form.addView(a.text("Replying to: "+subtitle,13,MUTED));
+        EditText input=new EditText(a);
+        input.setHint("e.g. What did you mean by lead with the bottom hand?");
+        input.setMinLines(2);
+        input.setGravity(Gravity.TOP|Gravity.START);
+        Button speak=a.button("🎤  Speak your question",GREEN,()->a.listenForSpeech(
+            "Ask your coach a follow-up question",input.getText().toString().trim(),spoken->{
+                input.setText(spoken);
+                input.setSelection(spoken.length());
+            }));
+        a.add(form,speak,0,46);
+        form.addView(input);
+
+        int who=hub.owner;
+        new AlertDialog.Builder(a).setTitle("Ask coach a follow-up").setView(hub.scroll(form))
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Send question",(d,i)->{
+                String q=input.getText().toString().trim();
+                if(q.isEmpty()){hub.note("Speak or type a question first.");return;}
+                AlertDialog wait=new AlertDialog.Builder(a).setTitle("Asking coach…")
+                    .setMessage("Sending your follow-up question to "+a.phone.coach.providerName()+".")
+                    .setNegativeButton("Hide",null).show();
+                try{
+                    a.phone.coach.followUp(who,reviewId,q,(reply,err)->hub.main.post(()->{
+                        if(a.isDestroyed())return;
+                        if(wait.isShowing())wait.dismiss();
+                        if(err!=null){
+                            new AlertDialog.Builder(a).setTitle("Follow-up failed")
+                                .setMessage(err).setPositiveButton("OK",null).show();
+                            return;
+                        }
+                        expandedReviews.add(reviewId);
+                        fetch();
+                        String cleaned=cleanText(reply);
+                        ScrollView sv=new ScrollView(a);
+                        TextView tv=a.text(cleaned,15,INK);
+                        tv.setPadding(a.dp(20),a.dp(12),a.dp(20),a.dp(8));
+                        tv.setLineSpacing(a.dp(3),1);
+                        tv.setTextIsSelectable(true);
+                        sv.addView(tv);
+                        new AlertDialog.Builder(a).setTitle("Coach replied").setView(sv)
+                            .setNeutralButton("Ask another",(d2,i2)->openFollowUpById(reviewId,subtitle))
+                            .setPositiveButton("Got it",null).show();
+                    }));
+                }catch(Exception e){
+                    if(wait.isShowing())wait.dismiss();
+                    hub.note(ReviewHub.problem(e));
+                }
+            }).show();
     }
 
     private String clubDisplay(String code){
@@ -704,6 +1075,8 @@ final class Coach {
                 sessionBlockStart=System.currentTimeMillis();
                 sessionFeel="";
                 sessionCue="";
+                lastSessionReviewId="";
+                cueExpanded=false;
                 priorBlockSummary=null;
                 sessionActive=true;
                 sessionBusy=false;
@@ -774,6 +1147,7 @@ final class Coach {
                     sessionBusy=true;
                     render();
                     boolean useVideo=summary.videoCount>0&&attachVideo.isChecked();
+                    final String[] jobRef=new String[1];
                     String job=phoneCoach.analyseSessionBlock(who,sessionBlock,summary,priorBlockSummary,
                         shots,sessionFeel,sessionSport,sessionCue,useVideo,(reply,err)->hub.main.post(()->{
                             if(a.isDestroyed())return;
@@ -786,6 +1160,8 @@ final class Coach {
                             }
                             if(reply!=null&&!reply.isEmpty()){
                                 sessionCue=reply;
+                                lastSessionReviewId=jobRef[0]==null?"":jobRef[0];
+                                cueExpanded=false;
                                 priorBlockSummary=summary;
                                 sessionBlock++;
                                 sessionBlockStart=System.currentTimeMillis();
@@ -796,6 +1172,7 @@ final class Coach {
                             render();
                             fetch();
                         }));
+                    jobRef[0]=job;
                     watching.add(job);
                     schedule();
                 }catch(Exception e){
