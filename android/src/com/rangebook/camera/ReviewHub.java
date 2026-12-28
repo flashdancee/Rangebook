@@ -1,6 +1,7 @@
 package com.rangebook.camera;
 
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.os.*;
@@ -33,6 +34,8 @@ final class ReviewHub {
     private static final int TRAIN=4;
     private final AutoReplay pending=new AutoReplay();
     private Replay replay;
+    private Dialog replayDialog;
+    private Replay popupReplay;
     private ListView list;
     private LinearLayout actions;
     private String notice="";
@@ -167,6 +170,7 @@ final class ReviewHub {
     }
     private void show(int target){
         if(target!=0&&owner==0){a.configure();return;}
+        dismissPopup();
         if(replay!=null){
             replay.close();
             replay=null;
@@ -227,10 +231,12 @@ final class ReviewHub {
         if(replay!=null){
             if(replay.isAutomatic())show(0);else replay.pause();
         }
+        if(popupReplay!=null)popupReplay.pause();
     }
     void resume(){foreground=true;coach.resume();training.resume();}
     void close(){
         ++epoch;
+        dismissPopup();
         if(replay!=null)replay.close();
         main.removeCallbacksAndMessages(null);
         requests.shutdownNow();
@@ -242,6 +248,14 @@ final class ReviewHub {
     void resize(){
         fitHeader();
         if(replay!=null)replay.resize();
+        if(replayDialog!=null&&replayDialog.isShowing()){
+            Window w=replayDialog.getWindow();
+            if(w!=null){
+                android.util.DisplayMetrics dm=a.getResources().getDisplayMetrics();
+                w.setLayout((int)(dm.widthPixels*.95f),(int)(dm.heightPixels*.88f));
+            }
+        }
+        if(popupReplay!=null)popupReplay.resize();
         if(trainingVisible())training.render(false);
     }
     void expand(boolean on){
@@ -406,10 +420,12 @@ final class ReviewHub {
         long rev=revision;
         a.choose("Compare with",labels.toArray(new String[0]),-1,i->{
             if(rev!=revision){note("Swings changed. Choose again.");return;}
-            play(first,options.get(i));
+            if(popupReplay!=null)playPopup(first,options.get(i));
+            else play(first,options.get(i));
         });
     }
-    private void restoreFromCloud(JSONObject shot,boolean openAfter){
+    private void restoreFromCloud(JSONObject shot,boolean openAfter){restoreFromCloud(shot,openAfter,false);}
+    private void restoreFromCloud(JSONObject shot,boolean openAfter,boolean asPopup){
         String id=shot.optString("id"),obj=shot.optString("cloudObject");
         if(obj.isEmpty()){note("No Google Drive backup found for this swing.");return;}
         AlertDialog wait=new AlertDialog.Builder(a).setTitle("Downloading from Google Drive…")
@@ -424,14 +440,16 @@ final class ReviewHub {
                 if(token!=listing)return;
                 receive(data);
                 JSONObject restored=byId(id);
-                if(openAfter&&restored!=null&&restored.optBoolean("onDevice"))play(restored);
-                else note("Video downloaded to phone.");
+                if(openAfter&&restored!=null&&restored.optBoolean("onDevice")){
+                    if(asPopup)playPopup(restored);else play(restored);
+                }else note("Video downloaded to phone.");
             },e->note(problem(e)));
         }));
     }
     private void menu(View anchor,JSONObject[] selected,long rev){
         if(changing){note("Updating swings…");return;}
         if(replay!=null)replay.pause();
+        if(popupReplay!=null)popupReplay.pause();
         boolean allOnDevice=true,allPinned=true,anyOnDevice=false,detach=true;
         for(JSONObject shot:selected){
             boolean onDevice=shot.optBoolean("onDevice",true);
@@ -447,9 +465,10 @@ final class ReviewHub {
             if(!onDevice&&shot.optBoolean("archived")){
                 popup.getMenu().add("Download from Google Drive").setOnMenuItemClickListener(i->{restoreFromCloud(shot,true);return true;});
             }else{
-                if(screen!=3)popup.getMenu().add("Replay").setOnMenuItemClickListener(i->{play(shot);return true;});
+                if(screen!=3&&popupReplay==null)popup.getMenu().add("Replay").setOnMenuItemClickListener(i->{play(shot);return true;});
                 if(enabled)popup.getMenu().add("Analyse swing with AI").setOnMenuItemClickListener(i->{
-                    double hit=replay!=null?replay.impact(shot):shot.optDouble("impact",-1);
+                    Replay active=popupReplay!=null?popupReplay:replay;
+                    double hit=active!=null?active.impact(shot):shot.optDouble("impact",-1);
                     analyse(selected,new double[]{hit});return true;
                 });
                 if(swings.size()>1)popup.getMenu().add("Compare").setOnMenuItemClickListener(i->{
@@ -480,6 +499,7 @@ final class ReviewHub {
     private void confirm(JSONObject[] rows,long rev,boolean delete){
         if(rev!=revision){stale();return;}
         if(replay!=null)replay.pause();
+        if(popupReplay!=null)popupReplay.pause();
         String action=delete?(rows.length>1?"Delete swings":"Delete swing"):"Remove video only";
         LinearLayout detail=panel();
         detail.addView(title(golfer,22));
@@ -527,6 +547,58 @@ final class ReviewHub {
             show(1);
             note(problem(e));
         });
+    }
+    void dismissPopup(){
+        if(popupReplay!=null){
+            popupReplay.close();
+            popupReplay=null;
+        }
+        if(replayDialog!=null){
+            Dialog d=replayDialog;
+            replayDialog=null;
+            if(d.isShowing())d.dismiss();
+        }
+    }
+    void playPopup(JSONObject... shots){
+        for(JSONObject shot:shots){
+            if(!swings.contains(shot)){refresh();note("Refreshing swings. Tap replay again.");return;}
+            if(!shot.optBoolean("onDevice",true)){
+                if(shots.length==1&&shot.optBoolean("archived")){
+                    restoreFromCloud(shot,true,true);
+                    return;
+                }
+                note("Download archived swings from Google Drive before comparing.");
+                return;
+            }
+        }
+        dismissPopup();
+        Dialog dialog=new Dialog(a);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout shell=a.line(false);
+        GradientDrawable bg=new GradientDrawable();
+        bg.setColor(PAPER);
+        bg.setCornerRadius(a.dp(18));
+        shell.setBackground(bg);
+        shell.setClipToOutline(true);
+        shell.setPadding(0,a.dp(4),0,a.dp(4));
+        dialog.setContentView(shell);
+        dialog.setCancelable(true);
+        dialog.setCanceledOnTouchOutside(true);
+        Window w=dialog.getWindow();
+        if(w!=null){
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            android.util.DisplayMetrics dm=a.getResources().getDisplayMetrics();
+            w.setLayout((int)(dm.widthPixels*.95f),(int)(dm.heightPixels*.88f));
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setDimAmount(.62f);
+        }
+        replayDialog=dialog;
+        popupReplay=new Replay(this,shell,shots,revision,this::dismissPopup);
+        dialog.setOnDismissListener(d->{
+            if(popupReplay!=null){popupReplay.close();popupReplay=null;}
+            if(replayDialog==d)replayDialog=null;
+        });
+        dialog.show();
     }
     void play(JSONObject... shots){
         // Never promote an old row's key into a newer revision, even while a menu is open.

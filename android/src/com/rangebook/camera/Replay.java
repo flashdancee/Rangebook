@@ -28,6 +28,8 @@ final class Replay {
     private final ReplayMath range=new ReplayMath();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private boolean closed,playing,ready,failed,dragging,full,clockShown;
+    private final boolean popup;
+    private final Runnable onClose;
     private int position,speedIndex=2,lastWidthDp=-1,lastHeightDp=-1,lastVideoOrientation=-1;
     private boolean lastFull;
     private long correction;
@@ -63,18 +65,23 @@ final class Replay {
     private static final float[] SPEEDS={.125f,.25f,.5f,1f};
 
     Replay(ReviewHub hub,LinearLayout parent,JSONObject[] shots,long revision){
+        this(hub,parent,shots,revision,null);
+    }
+    Replay(ReviewHub hub,LinearLayout parent,JSONObject[] shots,long revision,Runnable onClose){
         this.hub=hub;
         this.a=hub.a;
         this.shots=shots;
+        this.popup=onClose!=null;
+        this.onClose=onClose;
         tracks=new Player[shots.length];
         LinearLayout header=a.line(true);
         header.setPadding(a.dp(6),0,a.dp(6),0);
-        Button back=a.button("‹ Back",PAPER,hub::back);
-        header.addView(back,a.dp(66),a.dp(48));
+        Button back=a.button(popup?"✕ Close":"‹ Back",PAPER,popup?onClose:hub::back);
+        header.addView(back,a.dp(popup?82:66),a.dp(48));
         TextView title=hub.title(shots.length==1?shots[0].optString("club"):"Compare",19);
         title.setSingleLine();
         a.add(header,title,1,-2);
-        expand=a.button("Expand",PAPER,()->hub.expand(!full));
+        expand=a.button("Expand",PAPER,()->{if(popup)expanded(!full);else hub.expand(!full);});
         header.addView(expand,a.dp(78),a.dp(48));
         if(shots.length==1)header.addView(hub.more(shots[0],revision),a.dp(48),a.dp(48));
         parent.addView(header,-1,a.dp(48));
@@ -175,8 +182,11 @@ final class Replay {
         }
         controls.addView(a.text("Impact changes apply to this replay and its coach preview only. Frame steps use average fps.",12,MUTED));
         if(shots.length==1&&shots[0].has("monitor")&&!shots[0].optBoolean("course"))
-            a.add(controls,a.button("Shot consistency",Color.WHITE,()->hub.training.focusClip(shots[0].optString("id"))),0,48);
-        if(hub.enabled)a.add(controls,a.button("Coach history",PAPER,hub::history),0,48);
+            a.add(controls,a.button("Shot consistency",Color.WHITE,()->{
+                if(popup&&onClose!=null)onClose.run();
+                hub.training.focusClip(shots[0].optString("id"));
+            }),0,48);
+        if(!popup&&hub.enabled)a.add(controls,a.button("Coach history",PAPER,hub::history),0,48);
         resize();
     }
     private void metric(LinearLayout row,String name,String value){
@@ -250,7 +260,8 @@ final class Replay {
             t.stage.setLayoutParams(new LinearLayout.LayoutParams(vertical?-1:0,vertical?0:-1,1));
         }
         videos.setLayoutParams(new LinearLayout.LayoutParams(wide?0:-1,wide?-1:0,1));
-        int height=full?Math.min(202,cfg.screenHeightDp/3):Math.min(314,(int)(cfg.screenHeightDp*.40f));
+        int availH=popup?(int)(cfg.screenHeightDp*.88f):cfg.screenHeightDp;
+        int height=full?Math.min(188,availH/3):Math.min(popup?286:314,(int)(availH*.40f));
         tools.setLayoutParams(new LinearLayout.LayoutParams(wide?a.dp(Math.min(328,cfg.screenWidthDp*43/100)):-1,wide?-1:a.dp(height)));
     }
     double impact(JSONObject shot){

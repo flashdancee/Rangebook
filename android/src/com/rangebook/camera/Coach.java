@@ -395,21 +395,21 @@ final class Coach {
                 // Follow-up reply button
                 a.add(card,a.button("💬  Ask coach a follow-up",GREEN,()->openFollowUpDialog(review)),0,46);
 
-                // Replay / compare clip buttons if present
+                // Replay / compare clip buttons (open as popup window so you stay right in Coach)
                 JSONArray ids=review.optJSONArray("clips");
                 if(ids!=null&&ids.length()>0){
                     JSONObject first=hub.byId(ids.optString(0));
                     JSONObject second=hub.byId(ids.optString(1));
                     if(first!=null&&second!=null){
-                        a.add(card,a.button("Replay comparison",Color.WHITE,()->hub.play(first,second)),0,44);
+                        a.add(card,a.button("▶  Replay comparison",Color.WHITE,()->hub.playPopup(first,second)),0,44);
                     }else if(first!=null){
                         JSONObject latest=ids.length()==1?hub.latestMatch(first,review):null;
                         if(latest!=null){
                             a.pair(card,
-                                a.button("Replay swing",Color.WHITE,()->hub.play(first)),
-                                a.button("Compare latest",INK,()->hub.play(first,latest)));
+                                a.button("▶  Replay swing",Color.WHITE,()->hub.playPopup(first)),
+                                a.button("Compare latest",INK,()->hub.playPopup(first,latest)));
                         }else{
-                            a.add(card,a.button("Replay swing",Color.WHITE,()->hub.play(first)),0,44);
+                            a.add(card,a.button("▶  Replay swing",Color.WHITE,()->hub.playPopup(first)),0,44);
                         }
                     }
                 }
@@ -845,12 +845,19 @@ final class Coach {
             JSONObject linkedReview=findReview(lastSessionReviewId);
             int qaCount=linkedReview!=null&&linkedReview.optJSONArray("thread")!=null
                 ?linkedReview.optJSONArray("thread").length()/2:0;
+            JSONArray linkedClips=linkedReview==null?null:linkedReview.optJSONArray("clips");
+            JSONObject linkedClip=(linkedClips!=null&&linkedClips.length()>0)?hub.byId(linkedClips.optString(0)):null;
             if(!lastSessionReviewId.isEmpty()){
                 LinearLayout cueActions=a.line(true);
                 cueActions.setPadding(0,a.dp(6),0,0);
-                String askLabel=qaCount>0?"💬 Follow-up ("+qaCount+")":"💬 Ask coach a follow-up";
+                String askLabel=qaCount>0?"💬 Follow-up ("+qaCount+")":"💬 Follow-up";
                 a.add(cueActions,a.button(askLabel,0xffe8f3d6,()->openFollowUpById(lastSessionReviewId,"Session Block #"+Math.max(1,sessionBlock-1))),1,38);
-                if(qaCount>0){
+                if(linkedClip!=null){
+                    View gap=new View(a);
+                    cueActions.addView(gap,a.dp(6),1);
+                    Button pop=a.button("▶ Replay",Color.WHITE,()->hub.playPopup(linkedClip));
+                    cueActions.addView(pop,a.dp(92),a.dp(38));
+                }else if(qaCount>0){
                     View gap=new View(a);
                     cueActions.addView(gap,a.dp(6),1);
                     Button viewThread=a.button("Read Q&A",Color.WHITE,()->{
