@@ -134,6 +134,15 @@ final class Coach {
             schedule();
         });
     }
+    private static String cleanText(String s){
+        if(s==null)return "";
+        return s.replaceAll("(?m)^#{1,6}\\s*","")
+                .replace("**","")
+                .replace("__","")
+                .replace("`","")
+                .replaceAll("(?m)^\\*\\s+","• ")
+                .trim();
+    }
     private static String label(JSONObject r){
         String stamp=DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT)
             .format(new Date(r.optLong("created")*1000));
@@ -223,7 +232,7 @@ final class Coach {
             feed.addView(hub.title(review.optString("focus"),21));
             feed.addView(a.text(label(review),13,MUTED));
             feed.addView(a.text(review.optString("provider")+"   ·   "+review.optString("model"),12,MUTED));
-            TextView result=a.text(review.optString("review"),16,INK);
+            TextView result=a.text(cleanText(review.optString("review")),16,INK);
             result.setLineSpacing(a.dp(3),1);
             result.setTextIsSelectable(true);
             feed.addView(result);
@@ -562,7 +571,7 @@ final class Coach {
             }
         }
         if(!sessionCue.isEmpty()){
-            TextView cueBox=a.text("Current focus:\n"+sessionCue,14,INK);
+            TextView cueBox=a.text("Current focus:\n"+cleanText(sessionCue),14,INK);
             cueBox.setBackgroundColor(0xffffffff);
             cueBox.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));
             card.addView(cueBox);
@@ -578,8 +587,8 @@ final class Coach {
             :"Spoken feel: \""+sessionFeel+"\"";
         card.addView(a.text(feelDisplay,14,sessionFeel.isEmpty()?MUTED:INK));
         Button mic=a.button("🎤  Speak how it felt",GREEN,()->a.listenForSpeech(
-            "How did those "+Math.max(1,shots.size())+" shots feel?",spoken->{
-                sessionFeel=sessionFeel.isEmpty()?spoken:sessionFeel+". "+spoken;
+            "How did those "+Math.max(1,shots.size())+" shots feel?",sessionFeel,spoken->{
+                sessionFeel=spoken;
                 render();
             }));
         mic.setTextSize(15);
@@ -710,8 +719,8 @@ final class Coach {
         v.addView(input);
         new AlertDialog.Builder(a).setTitle("How did those shots feel?").setView(v)
             .setNegativeButton("Cancel",null)
-            .setNeutralButton("🎤 Speak",(d,i)->a.listenForSpeech("How did those shots feel?",spoken->{
-                sessionFeel=sessionFeel.isEmpty()?spoken:sessionFeel+". "+spoken;
+            .setNeutralButton("🎤 Speak",(d,i)->a.listenForSpeech("How did those shots feel?",input.getText().toString().trim(),spoken->{
+                sessionFeel=spoken;
                 render();
             }))
             .setPositiveButton("Save",(d,i)->{

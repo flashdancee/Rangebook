@@ -68,21 +68,35 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         }));
         localStatus();
     }
-    private static final int VOICE_INPUT=804;
+    private static final int VOICE_INPUT=804, MIC_PERMISSION=4;
     private java.util.function.Consumer<String> speechCallback;
+    private String pendingSpeechPrompt, pendingSpeechExisting;
     void accountOptions(){
         phoneSettings.verify(()->new PlanMenu(this,()->{if(!isDestroyed())hub.accountChanged();}).show());
     }
     void geminiOptions(){
         phoneSettings.verify(()->phoneSettings.geminiDialog(()->{if(!isDestroyed())hub.accountChanged();}));
     }
-    void listenForSpeech(String prompt,java.util.function.Consumer<String> onResult){
+    void listenForSpeech(String prompt,String existing,java.util.function.Consumer<String> onResult){
+        if(!permission(Manifest.permission.RECORD_AUDIO)){
+            pendingSpeechPrompt=prompt;
+            pendingSpeechExisting=existing;
+            speechCallback=onResult;
+            askingPermission=square!=null||active!=null;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},MIC_PERMISSION);
+            return;
+        }
+        new VoiceDictation(this,existing,onResult).show(prompt);
+    }
+    void fallbackSpeechIntent(String prompt,String existing,java.util.function.Consumer<String> onResult){
         Intent intent=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE,Locale.getDefault());
         intent.putExtra(RecognizerIntent.EXTRA_PROMPT,prompt);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,6000L);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,5000L);
         try{
-            speechCallback=onResult;
+            speechCallback=text->onResult.accept(existing==null||existing.trim().isEmpty()?text:existing.trim()+". "+text);
             startActivityForResult(intent,VOICE_INPUT);
         }catch(ActivityNotFoundException e){
             speechCallback=null;
@@ -563,13 +577,22 @@ public final class MainActivity extends Activity implements Capture.Events, Squa
         super.onRequestPermissionsResult(code,permissions,grants);
         askingPermission=false;
         for(int result:grants)if(result!=PackageManager.PERMISSION_GRANTED){
-            message(code==3?"Allow Nearby devices to use Square.":"Allow camera access in Android Settings.");return;
+            message(code==3?"Allow Nearby devices to use Square."
+                :code==MIC_PERMISSION?"Allow microphone access in Android Settings for voice notes."
+                :"Allow camera access in Android Settings.");
+            if(code==MIC_PERMISSION)speechCallback=null;
+            return;
         }
         if(grants.length==0)return;
         main.post(()->{
             if(code==3)connectSquare();
             else if(code==2)selectCamera();
-            else toggle();
+            else if(code==MIC_PERMISSION){
+                java.util.function.Consumer<String> cb=speechCallback;
+                String prompt=pendingSpeechPrompt,existing=pendingSpeechExisting;
+                speechCallback=null;pendingSpeechPrompt=null;pendingSpeechExisting=null;
+                if(cb!=null)new VoiceDictation(this,existing,cb).show(prompt);
+            }else toggle();
         });
     }
     private void controls(){
