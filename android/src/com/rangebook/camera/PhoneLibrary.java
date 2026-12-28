@@ -13,6 +13,7 @@ import org.json.*;
 /** One private SQLite store and local recording spool, with optional Google Drive archive metadata. */
 final class PhoneLibrary extends SQLiteOpenHelper {
     static final String LOCAL="device";
+    static final int MAX_REVIEWS=50;
     static final class Rejected extends IOException {
         final int status;
         Rejected(int status){this.status=status;}
@@ -296,10 +297,27 @@ final class PhoneLibrary extends SQLiteOpenHelper {
     }
     synchronized JSONArray reviews(int owner)throws Exception{
         JSONArray items=new JSONArray();
-        try(Cursor c=getReadableDatabase().rawQuery("SELECT data FROM local_reviews WHERE owner=? ORDER BY rowid DESC",new String[]{""+owner})){
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT data FROM local_reviews WHERE owner=? ORDER BY rowid DESC LIMIT ?",
+                new String[]{""+owner,""+MAX_REVIEWS})){
             while(c.moveToNext())items.put(new JSONObject(c.getString(0)));
         }
         return items;
+    }
+    synchronized void trimReviews(int owner){
+        getWritableDatabase().execSQL(
+            "DELETE FROM local_reviews WHERE owner=? AND rowid NOT IN ("+
+            "SELECT rowid FROM local_reviews WHERE owner=? ORDER BY rowid DESC LIMIT ?)",
+            new Object[]{owner,owner,MAX_REVIEWS});
+    }
+    synchronized int nextSessionNumber(int owner){
+        String key="session_seq_"+owner;
+        int cur=aiPrefs.getInt(key,0);
+        if(cur<=0){
+            cur=number(getReadableDatabase(),"SELECT count(*) FROM local_reviews WHERE owner=?",""+owner);
+        }
+        int next=cur+1;
+        aiPrefs.edit().putInt(key,next).apply();
+        return next;
     }
     private static boolean clubMatches(String filter,String club){
         if(filter==null||filter.isEmpty()||"ALL".equalsIgnoreCase(filter))return true;
@@ -330,6 +348,7 @@ final class PhoneLibrary extends SQLiteOpenHelper {
                     String club=entry.optString("club","");
                     if(!clubMatches(clubCode,club))continue;
                     String hand=entry.optString("hand","RH");
+                    String view=entry.optString("view","");
                     double impact=entry.isNull("impact")?Double.NaN:entry.optDouble("impact",Double.NaN);
                     JSONObject m=entry.optJSONObject("monitor");
                     if(m!=null&&m.has("speed")){
@@ -340,11 +359,11 @@ final class PhoneLibrary extends SQLiteOpenHelper {
                         double axis=m.optDouble("axis",Double.NaN);
                         double back=m.optDouble("back",Double.NaN);
                         double side=m.optDouble("side",Double.NaN);
-                        rows.add(CoachPhysics.Shot.fromMonitor(club,hand,speed,vla,hla,spin,axis,back,side,clipId,impact));
+                        rows.add(CoachPhysics.Shot.fromMonitor(club,hand,speed,vla,hla,spin,axis,back,side,clipId,impact,view));
                         seen.add(id);
                     }else if(clipId!=null){
                         rows.add(new CoachPhysics.Shot(club,hand,Double.NaN,Double.NaN,Double.NaN,
-                            Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,clipId,impact));
+                            Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,Double.NaN,clipId,impact,view));
                         seen.add(id);
                     }
                     if(sinceMs<=0&&rows.size()>=maxCount)break;

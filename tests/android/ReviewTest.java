@@ -158,6 +158,14 @@ public final class ReviewTest {
         for(String f:playable.flags)if(f.contains("Playable window"))hasPlayable=true;
         assert hasPlayable:"Expected playable window recognition";
 
+        // 6. Video-aware system prompt includes visual analysis section and camera-angle guidance
+        String dtlPrompt=CoachPhysics.systemPrompt(true,"Down the line");
+        String foPrompt=CoachPhysics.systemPrompt(true,"Face on");
+        String numOnly=CoachPhysics.systemPrompt(false,"");
+        assert dtlPrompt.contains("What I see in the video")&&dtlPrompt.contains("Down the Line");
+        assert foPrompt.contains("What I see in the video")&&foPrompt.contains("Face On");
+        assert !numOnly.contains("What I see in the video");
+
         // 6. Alignment sanity check trigger
         CoachPhysics.BlockSummary stubborn=CoachPhysics.summarize(baseline,base,"trying to swing in to out opposite field");
         boolean hasAlign=false;

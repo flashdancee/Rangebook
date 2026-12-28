@@ -33,7 +33,7 @@ final class Coach {
     private String lastSessionReviewId="";
     // Active Coach Session state (multi-block coaching with voice-to-text feel)
     private boolean sessionActive,sessionBusy;
-    private int sessionBlock=1,sessionTarget=10;
+    private int sessionNumber=1,sessionBlock=1,sessionTarget=10;
     private long sessionBlockStart;
     private String sessionClub="ALL",sessionSport="None",sessionFeel="",sessionCue="";
     private CoachPhysics.BlockSummary priorBlockSummary;
@@ -416,6 +416,7 @@ final class Coach {
             }
             a.add(feed,card,0,-2);
         }
+        feed.addView(a.text("Keeps your last "+PhoneLibrary.MAX_REVIEWS+" coaching notes on this phone.",12,MUTED));
     }
     void render(){
         if(!hub.historyVisible()||feed==null)return;
@@ -566,7 +567,7 @@ final class Coach {
             BitmapFactory.Options options=new BitmapFactory.Options();
             options.inJustDecodeBounds=true;
             BitmapFactory.decodeByteArray(jpeg,0,jpeg.length,options);
-            if(options.outWidth<=0||options.outHeight<=0||options.outWidth>2304||options.outHeight>864)throw new JSONException("Unexpected sheet size");
+            if(options.outWidth<=0||options.outHeight<=0||options.outWidth>2304||options.outHeight>1600)throw new JSONException("Unexpected sheet size");
             Bitmap bitmap=BitmapFactory.decodeByteArray(jpeg,0,jpeg.length);
             if(bitmap==null)throw new JSONException("Missing image");
             form.addView(hub.caption((i==0?"A":"B")+"   ·   SIX FRAMES   ·   TAP TO ENLARGE"));
@@ -794,7 +795,7 @@ final class Coach {
         // Compact session header with inline club picker
         LinearLayout top=a.line(true);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        a.add(top,hub.caption("BLOCK #"+sessionBlock+"  ·  "+shots.size()+" / "+sessionTarget+" SHOTS"),1,-2);
+        a.add(top,hub.caption("SESSION #"+sessionNumber+" · BLOCK "+sessionBlock+"  ·  "+shots.size()+" / "+sessionTarget+" SHOTS"),1,-2);
         Button clubPill=a.button(clubLabel+" ▾",Color.WHITE,this::pickSessionClub);
         top.addView(clubPill,a.dp(96),a.dp(36));
         card.addView(top);
@@ -851,7 +852,7 @@ final class Coach {
                 LinearLayout cueActions=a.line(true);
                 cueActions.setPadding(0,a.dp(6),0,0);
                 String askLabel=qaCount>0?"💬 Follow-up ("+qaCount+")":"💬 Follow-up";
-                a.add(cueActions,a.button(askLabel,0xffe8f3d6,()->openFollowUpById(lastSessionReviewId,"Session Block #"+Math.max(1,sessionBlock-1))),1,38);
+                a.add(cueActions,a.button(askLabel,0xffe8f3d6,()->openFollowUpById(lastSessionReviewId,"Session #"+sessionNumber+" · Block "+Math.max(1,sessionBlock-1))),1,38);
                 if(linkedClip!=null){
                     View gap=new View(a);
                     cueActions.addView(gap,a.dp(6),1);
@@ -1078,6 +1079,7 @@ final class Coach {
                 sessionSport=CoachPhysics.SPORTS[sportChoice[0]];
                 a.phone.aiPrefs.edit().putString("sport_"+hub.owner,sessionSport).apply();
                 sessionUseRecent=useRecent.isChecked();
+                sessionNumber=a.phone.nextSessionNumber(hub.owner);
                 sessionBlock=1;
                 sessionBlockStart=System.currentTimeMillis();
                 sessionFeel="";
@@ -1123,7 +1125,7 @@ final class Coach {
     private void confirmSessionAnalysis(List<CoachPhysics.Shot> shots,CoachPhysics.BlockSummary summary){
         PhoneCoach phoneCoach=a.phone.coach;
         LinearLayout form=hub.panel();
-        form.addView(hub.caption("ACTIVE SESSION  ·  BLOCK #"+sessionBlock));
+        form.addView(hub.caption("SESSION #"+sessionNumber+"  ·  BLOCK "+sessionBlock));
         form.addView(a.text(phoneCoach.connected()
             ?phoneCoach.providerName()+"   ·   "+phoneCoach.activeModel()
             :"No API key connected — you can still share this block directly to the Gemini app ($0).",14,INK));
@@ -1143,7 +1145,7 @@ final class Coach {
         if(!"None".equals(sessionSport))form.addView(a.text("Sport background: "+sessionSport,13,MUTED));
         int who=hub.owner;
         AlertDialog.Builder builder=new AlertDialog.Builder(a)
-            .setTitle("Analyse Block #"+sessionBlock)
+            .setTitle("Analyse Session #"+sessionNumber+" · Block "+sessionBlock)
             .setView(hub.scroll(form))
             .setNegativeButton("Cancel",null)
             .setNeutralButton("Share to Gemini app",(d,i)->shareToExternalApp(shots,summary));
@@ -1155,7 +1157,7 @@ final class Coach {
                     render();
                     boolean useVideo=summary.videoCount>0&&attachVideo.isChecked();
                     final String[] jobRef=new String[1];
-                    String job=phoneCoach.analyseSessionBlock(who,sessionBlock,summary,priorBlockSummary,
+                    String job=phoneCoach.analyseSessionBlock(who,sessionNumber,sessionBlock,summary,priorBlockSummary,
                         shots,sessionFeel,sessionSport,sessionCue,useVideo,(reply,err)->hub.main.post(()->{
                             if(a.isDestroyed())return;
                             sessionBusy=false;
