@@ -191,12 +191,28 @@ public final class ReviewTest {
         String prompt=CoachPhysics.buildSessionInput(2,playable,base,fairway,"kept shoulders quiet","Baseball","Use opposite-field swing");
         assert prompt.contains("Baseball")&&prompt.contains("kept shoulders quiet")&&prompt.contains("BLOCK 2");
     }
+    private static void checkCaptureMath(){
+        assert CaptureMath.fpsRank(240)<CaptureMath.fpsRank(120);
+        assert CaptureMath.fpsRank(120)<CaptureMath.fpsRank(60);
+        assert CaptureMath.fpsRank(60)<CaptureMath.fpsRank(30);
+        // Prefer fixed [240,240] over [30,240]
+        assert CaptureMath.pickHighSpeedLower(new int[][]{{30,240},{240,240},{30,120}},240)==240;
+        // Accept Samsung-style variable [30,240] when fixed range is not listed
+        assert CaptureMath.pickHighSpeedLower(new int[][]{{30,240},{30,120}},240)==30;
+        assert CaptureMath.pickHighSpeedLower(new int[][]{{30,240},{120,240}},240)==120;
+        assert CaptureMath.pickHighSpeedLower(new int[][]{{30,120}},240)==-1;
+        // Lean high-speed bitrates
+        assert CaptureMath.bitrate(1920,1080,240,96L*1024*1024)==24_000_000;
+        assert CaptureMath.bitrate(1280,720,240,96L*1024*1024)==14_000_000;
+        assert CaptureMath.bitrate(1920,1080,120,96L*1024*1024)==20_000_000;
+    }
     public static void main(String[] args){
         for(int fps:new int[]{30,120,240})checkWindow(fps);
         checkPlayback();
         checkOverlays();
         checkDriveConfig();
         checkCoachPhysics();
-        System.out.println("Square and manual windows, comparison timeline, frame steps, aspect fit, overlays, Drive config and CoachPhysics passed.");
+        checkCaptureMath();
+        System.out.println("Square and manual windows, comparison timeline, frame steps, aspect fit, overlays, Drive config, CoachPhysics and CaptureMath passed.");
     }
 }

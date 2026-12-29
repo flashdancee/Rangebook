@@ -48,3 +48,11 @@
      ```
   4. Commit, `git push origin main`, and publish with `bash android/release.sh <BUILD_NUM> --publish`.
 - **Parked for Later (Do Not Implement Yet):** Play Store release items (`.aab` bundle, Play App Signing, removing in-app GitHub `AppUpdates`, Play Billing + backend Gemini proxy for \$4.99/mo Pro tier).
+
+## 6. GSPro Shot Archive Sub-App (`tools/gspro_archive/`)
+- **Purpose:** Standalone zero-dependency Python 3 sub-app that permanently captures GSPro course + driving range shots before GSPro restarts/wipes `DrivingRangeShot`, normalizes portal CSVs, and prepares clean CSV/SQLite exports for future Rangebook import.
+- **Files:** `gspro_shots.py` (SQLite store, portal CSV & NAS JSONL ingestion, deduplication by `Shot Key`, date/golfer/mode filters), `gspro_web.py` (local Tour-Sim-Dark Web GUI at `http://127.0.0.1:8765`), `gspro_collector.py` (read-only Windows Sim PC background watcher), `test_gspro_shots.py` (`python3 -m unittest discover -s tools/gspro_archive -v`).
+- **Deployment & Sync Paths (Local Write → NAS Inbox → Linux GUI, never write SQLite directly over SMB):**
+  - **Sim PC (`Golf-PC@192.168.1.170`):** Scheduled Task `GSProShotCollector` runs `pythonw.exe C:\Users\mac32\gspro_collector\gspro_collector.py` at logon, watching `C:\Users\mac32\AppData\LocalLow\GSPro\GSPro\GSPro.db` + `currentRound.dat`, buffering to `C:\Users\mac32\gspro_collector\outbox\`, and mirroring daily `.jsonl` files to `\\192.168.1.132\nas-root\apps\gspro_stats\inbox\`.
+  - **Linux PC:** Local SQLite DB at `/home/miles/gspro_archive/gspro_shots.db`, auto-syncs from `/mnt/nas-root/apps/gspro_stats/inbox/`, and mirrors clean CSV to `/mnt/nas-root/apps/gspro_stats/exports/gspro_shots.csv`. Personal `.db`/`.csv` files stay outside git.
+

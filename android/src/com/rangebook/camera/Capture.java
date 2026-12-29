@@ -52,13 +52,19 @@ final class Capture {
             boolean high=false;
             for(int cap:c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES))
                 high |= cap==CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO;
+            Size[] highSizes=high?map.getHighSpeedVideoSizes():null;
             for(Size size:Arrays.asList(new Size(1920,1080),new Size(1280,720),new Size(640,480))){
                 if(!Arrays.asList(view).contains(size)||!Arrays.asList(enc).contains(size))continue;
-                if(high && Arrays.asList(map.getHighSpeedVideoSizes()).contains(size)){
-                    for(Range<Integer> range:map.getHighSpeedVideoFpsRangesFor(size)){
-                        if(range.getLower().equals(range.getUpper()) && (range.getUpper()==120||range.getUpper()==240))
-                            modes.add(new Mode(id,c,size,range,true));
-                    }
+                if(high && highSizes!=null && Arrays.asList(highSizes).contains(size)){
+                    try{
+                        Range<Integer>[] ranges=map.getHighSpeedVideoFpsRangesFor(size);
+                        int[][] pairs=new int[ranges.length][2];
+                        for(int i=0;i<ranges.length;i++){pairs[i][0]=ranges[i].getLower();pairs[i][1]=ranges[i].getUpper();}
+                        for(int targetFps:new int[]{240,120}){
+                            int lower=CaptureMath.pickHighSpeedLower(pairs,targetFps);
+                            if(lower>0)modes.add(new Mode(id,c,size,new Range<>(lower,targetFps),true));
+                        }
+                    }catch(IllegalArgumentException ignored){}
                 }
                 long min=Math.max(map.getOutputMinFrameDuration(MediaCodec.class,size),
                                   map.getOutputMinFrameDuration(SurfaceTexture.class,size));
@@ -72,9 +78,9 @@ final class Capture {
                 }
             }
         }
-        // Prefer the main rear camera, 120 fps if exposed, then a sustainable regular rate.
+        // Prefer the main rear camera, 240 fps then 120 fps if exposed, then a sustainable regular rate.
         modes.sort(Comparator.comparingInt((Mode m)->m.front?1:0)
-            .thenComparingInt(m->m.fps()==120?0:m.fps()==60?1:m.fps()==30?2:3)
+            .thenComparingInt(m->CaptureMath.fpsRank(m.fps()))
             .thenComparingInt(m->-m.size.getHeight()));
         return modes;
     }
@@ -121,10 +127,20 @@ final class Capture {
             config.setInteger(MediaFormat.KEY_FRAME_RATE,fps);
             config.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
             config.setInteger(MediaFormat.KEY_MAX_B_FRAMES,0);
-            config.setInteger(MediaFormat.KEY_BIT_RATE,Math.max(4_000_000,Math.min((int)Math.min(48_000_000,CAPACITY*8/15),w*h*fps/8)));
+            config.setInteger(MediaFormat.KEY_BIT_RATE,CaptureMath.bitrate(w,h,fps,CAPACITY));
             codec=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
             codec.setCallback(callback,handler);
-            codec.configure(config,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
+            if(mode.fast){
+                config.setInteger(MediaFormat.KEY_OPERATING_RATE,fps);
+                try{codec.configure(config,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);}
+                catch(Exception retry){
+                    config.setInteger(MediaFormat.KEY_OPERATING_RATE,0);
+                    codec.release();
+                    codec=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+                    codec.setCallback(callback,handler);
+                    codec.configure(config,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
+                }
+            }else codec.configure(config,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
             encoder=codec.createInputSurface();
             codec.start();
             texture.setDefaultBufferSize(w,h);
@@ -157,6 +173,7 @@ final class Capture {
                 r.addTarget(encoder);
                 r.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,mode.range);
                 if(mode.fast){
+                    r.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF);
                     CameraConstrainedHighSpeedCaptureSession high=(CameraConstrainedHighSpeedCaptureSession)s;
                     high.setRepeatingBurst(high.createHighSpeedRequestList(r.build()),null,handler);
                 }else s.setRepeatingRequest(r.build(),null,handler);
