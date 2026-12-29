@@ -1,4 +1,3 @@
 Install **Rangebook.apk** on Android 12 or newer. To upgrade from an earlier build, open **Settings → Backups & App Updates → Check GitHub for updates** (or open the APK and choose **Update**).
 
-- **240 fps Slow-Motion Priority & Samsung High-Speed Support:** Prioritizes `240 fps` ahead of `120 fps` in the camera mode picker (`240 → 120 → 60 → 30`), supports Samsung Camera2 variable high-speed FPS ranges (`[30, 240]` and `[30, 120]`), disables EIS on high-speed capture sessions, sets hardware `KEY_OPERATING_RATE` for real-time 240 fps encoding, and keeps 240 fps clip bitrates lean (`24 Mbps` at 1080p, `14 Mbps` at 720p).
-- **GSPro Shot Archive Sub-App (`tools/gspro_archive/`):** Added a standalone zero-dependency Python SQLite archive, Sim PC live watcher, NAS inbox sync, and local Web GUI with date filters, Smart Sort, and shared range-session splitting.
+- **Locked High-Speed FPS Fix (`240` / `120 fps`):** Requires true locked high-speed Camera2 ranges (`[240, 240]` / `[120, 120]`) and rejects variable `[30, 240]` ranges that Samsung indoor Auto-Exposure silently throttles down to `60 fps`, while keeping `240 → 120 → 60 → 30` sort priority.

@@ -14,20 +14,17 @@ final class CaptureMath {
     }
 
     /**
-     * Picks the best lower FPS bound for a target high-speed upper bound (240 or 120).
-     * Prefers fixed [target, target] when available; otherwise accepts Samsung-style
-     * variable high-speed ranges like [30, 240] (preferring the highest lower bound).
-     * Returns -1 if targetFps is not present in ranges.
+     * Picks a locked (fixed) high-speed FPS range [targetFps, targetFps] for Camera2
+     * constrained high-speed capture. Variable ranges like [30, 240] are intentionally
+     * rejected because indoor Auto-Exposure drops them down to 30-60 fps.
+     * Returns targetFps if locked high-speed capture is supported, or -1 otherwise.
      */
     static int pickHighSpeedLower(int[][] ranges,int targetFps){
         if(ranges==null)return -1;
-        int best=-1;
         for(int[] r:ranges){
-            if(r==null||r.length<2||r[1]!=targetFps||r[0]<=0)continue;
-            if(r[0]==targetFps)return targetFps;
-            if(r[0]>best)best=r[0];
+            if(r!=null&&r.length>=2&&r[0]==targetFps&&r[1]==targetFps)return targetFps;
         }
-        return best;
+        return -1;
     }
 
     /**

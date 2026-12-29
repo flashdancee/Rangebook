@@ -195,12 +195,11 @@ public final class ReviewTest {
         assert CaptureMath.fpsRank(240)<CaptureMath.fpsRank(120);
         assert CaptureMath.fpsRank(120)<CaptureMath.fpsRank(60);
         assert CaptureMath.fpsRank(60)<CaptureMath.fpsRank(30);
-        // Prefer fixed [240,240] over [30,240]
+        // Accept only locked fixed [240,240]; reject variable [30,240] that AE drops to 60fps indoors
         assert CaptureMath.pickHighSpeedLower(new int[][]{{30,240},{240,240},{30,120}},240)==240;
-        // Accept Samsung-style variable [30,240] when fixed range is not listed
-        assert CaptureMath.pickHighSpeedLower(new int[][]{{30,240},{30,120}},240)==30;
-        assert CaptureMath.pickHighSpeedLower(new int[][]{{30,240},{120,240}},240)==120;
-        assert CaptureMath.pickHighSpeedLower(new int[][]{{30,120}},240)==-1;
+        assert CaptureMath.pickHighSpeedLower(new int[][]{{30,240},{30,120}},240)==-1;
+        assert CaptureMath.pickHighSpeedLower(new int[][]{{30,240},{120,240}},240)==-1;
+        assert CaptureMath.pickHighSpeedLower(new int[][]{{120,120},{30,120}},120)==120;
         // Lean high-speed bitrates
         assert CaptureMath.bitrate(1920,1080,240,96L*1024*1024)==24_000_000;
         assert CaptureMath.bitrate(1280,720,240,96L*1024*1024)==14_000_000;
