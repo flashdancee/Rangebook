@@ -359,6 +359,18 @@ class GsProShotsTest(unittest.TestCase):
         self.assertAlmostEqual(pkt["ClubData"]["AngleOfAttack"], -1.1)
         self.assertAlmostEqual(pkt["ClubData"]["Loft"], 15.8)
 
+        # Verify instant ConnectDebug.txt SquareForm line parser
+        line = "2026-12-30 08:58:32,110 [1] INFO  VGPconnect.SquareForm [(null)] - [122.7409,4.55,6.3,356.0,1300.0,1250.0,15.9,0.0]"
+        inst = gc.parse_connect_debug_ball_line(line)
+        self.assertIsNotNone(inst)
+        self.assertAlmostEqual(inst["ball_speed_mph"], 122.74)
+        self.assertAlmostEqual(inst["vla_deg"], 4.55)
+        self.assertAlmostEqual(inst["hla_deg"], 6.3)
+        self.assertEqual(inst["side_spin_rpm"], 356)
+        self.assertEqual(inst["total_spin_rpm"], 1300)
+        self.assertEqual(inst["back_spin_rpm"], 1250)
+        self.assertAlmostEqual(inst["spin_axis_deg"], 15.9)
+
 
 if __name__ == "__main__":
     unittest.main()

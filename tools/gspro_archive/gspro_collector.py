@@ -33,10 +33,112 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 DEFAULT_GSPRO_DIR = Path.home() / "AppData" / "LocalLow" / "GSPro" / "GSPro"
+DEFAULT_CONNECT_LOG = Path(r"C:\GSProV1\Core\GSPC\ConnectDebug.txt")
 DEFAULT_LOCAL_DIR = Path.home() / "gspro_collector"
 DEFAULT_NAS_DIR = Path(r"\\192.168.1.132\nas-root\apps\gspro_stats")
 RANGEBOOK_TCP_PORT = 9210
 RANGEBOOK_UDP_PORT = 9211
+
+
+def parse_connect_debug_ball_line(line: str) -> Optional[dict]:
+    """Parse an instant SquareForm ball array line from GSPro ConnectDebug.txt.
+
+    Format logged ~0.3s after impact (10s before GSPro.db writes after ball roll stops):
+      ... VGPconnect.SquareForm ... - [speed_mph, vla, hla, side_spin, total_spin, back_spin, spin_axis, 0.0]
+    """
+    if "SquareForm" not in line:
+        return None
+    idx = line.rfind(" - [")
+    if idx < 0:
+        return None
+    bracket = line[idx + 3 :].strip()
+    if not (bracket.startswith("[") and bracket.endswith("]")):
+        return None
+    try:
+        vals = json.loads(bracket)
+    except Exception:
+        return None
+    if not isinstance(vals, list) or len(vals) < 7:
+        return None
+    try:
+        speed = float(vals[0])
+        vla = float(vals[1])
+        hla = float(vals[2])
+        side_spin = float(vals[3])
+        total_spin = float(vals[4])
+        back_spin = float(vals[5])
+        spin_axis = float(vals[6])
+    except (TypeError, ValueError):
+        return None
+    if speed <= 0 or speed > 250:
+        return None
+    return {
+        "ball_speed_mph": round(speed, 2),
+        "vla_deg": round(vla, 2),
+        "hla_deg": round(hla, 2),
+        "side_spin_rpm": int(round(side_spin)),
+        "total_spin_rpm": int(round(total_spin)),
+        "back_spin_rpm": int(round(back_spin)),
+        "spin_axis_deg": round(spin_axis, 2),
+    }
+
+
+class ConnectDebugTailer:
+    """Tails GSPro ConnectDebug.txt for instant (<0.5s) ball impact relay to Rangebook."""
+
+    def __init__(self, log_path: Path) -> None:
+        self.log_path = log_path
+        self._offset = 0
+        self._last_sig = ""
+        self._last_at = 0.0
+        self._recent_speeds: list[tuple[float, float]] = []
+        if log_path.exists():
+            try:
+                self._offset = log_path.stat().st_size
+            except OSError:
+                self._offset = 0
+
+    def poll_new_shots(self) -> list[dict]:
+        if not self.log_path.exists():
+            return []
+        try:
+            size = self.log_path.stat().st_size
+        except OSError:
+            return []
+        if size < self._offset:
+            self._offset = 0  # log rotated
+        if size == self._offset:
+            return []
+        try:
+            with self.log_path.open("r", encoding="utf-8", errors="replace") as f:
+                f.seek(self._offset)
+                chunk = f.read()
+                self._offset = f.tell()
+        except OSError:
+            return []
+        shots: list[dict] = []
+        now = time.time()
+        for line in chunk.splitlines():
+            rec = parse_connect_debug_ball_line(line)
+            if rec is None:
+                continue
+            sig = f"{rec['ball_speed_mph']}|{rec['vla_deg']}|{rec['total_spin_rpm']}"
+            if sig == self._last_sig and (now - self._last_at) < 4.0:
+                continue  # Square logs every BLE packet twice ~50ms apart
+            self._last_sig = sig
+            self._last_at = now
+            self._recent_speeds.append((now, rec["ball_speed_mph"]))
+            self._recent_speeds = [(t, s) for t, s in self._recent_speeds if now - t < 45.0]
+            shots.append(rec)
+        return shots
+
+    def recently_relayed(self, speed_mph: Optional[float]) -> bool:
+        """True if this shot was already relayed instantaneously from ConnectDebug.txt."""
+        if speed_mph is None:
+            return False
+        now = time.time()
+        self._recent_speeds = [(t, s) for t, s in self._recent_speeds if now - t < 45.0]
+        return any(abs(s - speed_mph) < 0.25 for _, s in self._recent_speeds)
 
 
 def shot_to_open_connect(record: dict) -> Optional[dict]:
@@ -970,10 +1072,11 @@ class GSProCollector:
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Live GSPro shot collector -> local JSONL -> NAS inbox")
     parser.add_argument("--gspro-dir", type=Path, default=DEFAULT_GSPRO_DIR)
+    parser.add_argument("--connect-log", type=Path, default=DEFAULT_CONNECT_LOG)
     parser.add_argument("--local-dir", type=Path, default=DEFAULT_LOCAL_DIR)
     parser.add_argument("--nas-dir", type=Path, default=DEFAULT_NAS_DIR)
     parser.add_argument("--default-player", default="Miles")
-    parser.add_argument("--interval", type=float, default=0.5, help="Poll interval in seconds")
+    parser.add_argument("--interval", type=float, default=0.2, help="Poll interval in seconds")
     parser.add_argument("--relay-host", default="", help="Optional fixed Rangebook phone IP (auto-discovers LAN if empty)")
     parser.add_argument("--no-relay", action="store_true", help="Disable live LAN relay to Rangebook")
     parser.add_argument("--once", action="store_true", help="Run one poll + NAS sync and exit")
@@ -1012,14 +1115,26 @@ def main(argv: Optional[list[str]] = None) -> int:
     log(f"Initial NAS sync: {init_sync}")
 
     relay: Optional[RangebookRelay] = None
+    tailer: Optional[ConnectDebugTailer] = None
     if not args.no_relay:
         relay = RangebookRelay(relay_host=args.relay_host or None, log_fn=log)
         relay.start()
-        collector.on_shot = relay.send_shot
-        log("Rangebook live LAN relay enabled (UDP :9211 discovery -> TCP :9210)")
+        tailer = ConnectDebugTailer(args.connect_log)
+
+        def relay_from_db_if_needed(rec: dict) -> None:
+            if tailer and tailer.recently_relayed(rec.get("ball_speed_mph")):
+                return  # Already triggered Rangebook instantaneously at impact!
+            if relay:
+                relay.send_shot(rec)
+
+        collector.on_shot = relay_from_db_if_needed
+        log(f"Rangebook live LAN relay enabled (instant tail={args.connect_log} + GSPro.db fallback)")
 
     while True:
         try:
+            if tailer and relay:
+                for instant_rec in tailer.poll_new_shots():
+                    relay.send_shot(instant_rec)
             n = collector.poll_once()
             if n > 0:
                 sync = collector.sync_to_nas(force=True)
