@@ -86,7 +86,7 @@ final class ClubSpeedMath {
      * Returns the top circular white candidate, preferring lower (foreground) mat positions.
      */
     static BallPos findBall(byte[] yPlane,byte[] uPlane,byte[] vPlane,int fw,int fh){
-        List<BallPos> cands=findBallCandidates(yPlane,uPlane,vPlane,fw,fh,4);
+        List<BallPos> cands=findBallCandidates(yPlane,uPlane,vPlane,fw,fh,8);
         return cands.isEmpty()?null:cands.get(0);
     }
 
@@ -96,8 +96,8 @@ final class ClubSpeedMath {
      */
     static List<BallPos> findBallCandidates(byte[] yPlane,byte[] uPlane,byte[] vPlane,int fw,int fh,int maxCandidates){
         List<BallPos> out=new java.util.ArrayList<>();
-        int sx1=(int)(fw*0.22),sx2=(int)(fw*0.78);
-        int sy1=(int)(fh*0.50),sy2=(int)(fh*0.88);
+        int sx1=(int)(fw*0.18),sx2=(int)(fw*0.76);
+        int sy1=(int)(fh*0.50),sy2=(int)(fh*0.92);
         int cell=16;
         int gw=(sx2-sx1)/cell,gh=(sy2-sy1)/cell;
         if(gw<=2||gh<=2)return out;
@@ -124,7 +124,7 @@ final class ClubSpeedMath {
             for(int gx=1;gx<gw-1;gx++){
                 int inner=0;
                 for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++)inner+=grid[(gy+dy)*gw+(gx+dx)];
-                if(inner<18||inner>240)continue;
+                if(inner<6||inner>240)continue;
                 int ring=0;
                 for(int dy=-2;dy<=2;dy++)for(int dx=-2;dx<=2;dx++){
                     if(Math.abs(dx)<=1&&Math.abs(dy)<=1)continue;
@@ -170,7 +170,7 @@ final class ClubSpeedMath {
                         if(x>maxX)maxX=x;
                     }
                 }
-                if(rowCnt>=6){
+                if(rowCnt>=4){
                     if(y<minY)minY=y;
                     if(y>maxY)maxY=y;
                     int span=maxX-minX+1;
@@ -178,9 +178,9 @@ final class ClubSpeedMath {
                 }
             }
             int spanY=(maxY>=minY)?(maxY-minY+1):0;
-            if(count<80||maxRowSpan<14||maxRowSpan>64||spanY<12)continue;
+            if(count<35||maxRowSpan<10||maxRowSpan>64||spanY<8)continue;
             double aspect=maxRowSpan/(double)spanY;
-            if(aspect<0.65||aspect>1.65)continue; // reject flat wide socks/lines
+            if(aspect<0.65||aspect>2.35)continue; // allow overhead-lit half-moon golf balls while rejecting flat bars
             out.add(new BallPos(sumX/count,sumY/count,maxRowSpan,count));
         }
         // Sort most foreground (largest cy) and most circular first
@@ -299,18 +299,28 @@ final class ClubSpeedMath {
         }
         if(preCount<2)return null;
 
-        // Pick the closest valid consecutive pair moving toward the ball
+        // Pick the best pre-impact span: when 3 frames are tracked, prefer the 2-frame span (pre[0]->pre[2])
+        // which halves single-frame jitter and avoids tee-boundary clipping right at impact.
         double clubPxPerSec=0;
-        for(int i=preCount-1;i>=1;i--){
-            Point2D a=pre[i-1],b=pre[i];
-            double dt=(b.ptsUs-a.ptsUs)/1e6;
-            if(dt<0.002||dt>0.035)continue;
-            double dx=b.x-a.x;
-            // Must move in the golfer's swing direction (LH: dx < 0, RH: dx > 0)
-            if(leftHanded?dx>-15:dx<15)continue;
-            double dist=Math.hypot(dx,b.y-a.y);
-            clubPxPerSec=(dist/dt)/TOE_LEVER_FACTOR;
-            break;
+        if(preCount>=3){
+            Point2D a=pre[0],c=pre[preCount-1];
+            double dt=(c.ptsUs-a.ptsUs)/1e6;
+            double dx=c.x-a.x;
+            if(dt>=0.004 && dt<=0.045 && (leftHanded?dx<-30:dx>30)){
+                clubPxPerSec=(Math.hypot(dx,c.y-a.y)/dt)/TOE_LEVER_FACTOR;
+            }
+        }
+        if(clubPxPerSec<=0){
+            for(int i=preCount-1;i>=1;i--){
+                Point2D a=pre[i-1],b=pre[i];
+                double dt=(b.ptsUs-a.ptsUs)/1e6;
+                if(dt<0.002||dt>0.035)continue;
+                double dx=b.x-a.x;
+                if(leftHanded?dx>-15:dx<15)continue;
+                double dist=Math.hypot(dx,b.y-a.y);
+                clubPxPerSec=(dist/dt)/TOE_LEVER_FACTOR;
+                break;
+            }
         }
         if(clubPxPerSec<=0)return null;
 
