@@ -333,6 +333,32 @@ class GsProShotsTest(unittest.TestCase):
             gs.reassign_session(conn, dr["session_id"], "Guest")
             conn.close()
 
+    def test_shot_to_open_connect(self) -> None:
+        metrics = gc.parse_shot_data_json({
+            "club": "DR",
+            "BallSpeed": 138.2,
+            "VLA": 14.5,
+            "HLA": 1.2,
+            "BackSpin": 2850,
+            "SideSpin": 420,
+            "Path": 4.2,
+            "FaceToTarget": 0.5,
+            "AoA": -1.1,
+            "DynamicLoft": 15.8,
+        })
+        pkt = gc.shot_to_open_connect(metrics)
+        self.assertIsNotNone(pkt)
+        self.assertEqual(pkt["Club"], "DR")
+        self.assertAlmostEqual(pkt["BallData"]["Speed"], 138.2)
+        self.assertAlmostEqual(pkt["BallData"]["VLA"], 14.5)
+        self.assertAlmostEqual(pkt["BallData"]["HLA"], 1.2)
+        self.assertEqual(pkt["BallData"]["BackSpin"], 2850)
+        self.assertEqual(pkt["BallData"]["SideSpin"], 420)
+        self.assertTrue(pkt["ShotDataOptions"]["ContainsClubData"])
+        self.assertAlmostEqual(pkt["ClubData"]["Path"], 4.2)
+        self.assertAlmostEqual(pkt["ClubData"]["AngleOfAttack"], -1.1)
+        self.assertAlmostEqual(pkt["ClubData"]["Loft"], 15.8)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -42,9 +42,14 @@ RANGEBOOK_UDP_PORT = 9211
 def shot_to_open_connect(record: dict) -> Optional[dict]:
     """Convert a GSProCollector shot record into a standard GSPro Open Connect v1 JSON packet."""
     speed = record.get("ball_speed_mph")
-    vla = record.get("vla")
+    vla = record.get("vla_deg") if record.get("vla_deg") is not None else record.get("vla")
     if speed is None or vla is None or speed <= 0:
         return None
+    hla = record.get("hla_deg") if record.get("hla_deg") is not None else record.get("hla")
+    spin_axis = record.get("spin_axis_deg") if record.get("spin_axis_deg") is not None else record.get("spin_axis")
+    total_spin = record.get("total_spin_rpm") if record.get("total_spin_rpm") is not None else record.get("total_spin")
+    back_spin = record.get("back_spin_rpm") if record.get("back_spin_rpm") is not None else record.get("back_spin")
+    side_spin = record.get("side_spin_rpm") if record.get("side_spin_rpm") is not None else record.get("side_spin")
     payload: dict[str, Any] = {
         "DeviceID": "GSPro PC",
         "Units": "Yards",
@@ -53,11 +58,11 @@ def shot_to_open_connect(record: dict) -> Optional[dict]:
         "Club": str(record.get("club") or ""),
         "BallData": {
             "Speed": round(float(speed), 2),
-            "SpinAxis": round(float(record.get("spin_axis") or 0.0), 2),
-            "TotalSpin": int(round(float(record.get("total_spin") or 0))),
-            "BackSpin": int(round(float(record.get("back_spin") or 0))),
-            "SideSpin": int(round(float(record.get("side_spin") or 0))),
-            "HLA": round(float(record.get("hla") or 0.0), 2),
+            "SpinAxis": round(float(spin_axis or 0.0), 2),
+            "TotalSpin": int(round(float(total_spin or 0))),
+            "BackSpin": int(round(float(back_spin or 0))),
+            "SideSpin": int(round(float(side_spin or 0))),
+            "HLA": round(float(hla or 0.0), 2),
             "VLA": round(float(vla), 2),
         },
         "ShotDataOptions": {
@@ -71,14 +76,16 @@ def shot_to_open_connect(record: dict) -> Optional[dict]:
     club: dict[str, Any] = {}
     if record.get("club_speed_mph"):
         club["Speed"] = round(float(record["club_speed_mph"]), 2)
-    if record.get("aoa_deg") is not None:
-        club["AngleOfAttack"] = round(float(record["aoa_deg"]), 2)
+    aoa = record.get("club_aoa_deg") if record.get("club_aoa_deg") is not None else record.get("aoa_deg")
+    if aoa is not None:
+        club["AngleOfAttack"] = round(float(aoa), 2)
     if record.get("club_path_deg") is not None:
         club["Path"] = round(float(record["club_path_deg"]), 2)
     if record.get("face_to_target_deg") is not None:
         club["FaceToTarget"] = round(float(record["face_to_target_deg"]), 2)
-    if record.get("dynamic_loft_deg") is not None:
-        club["Loft"] = round(float(record["dynamic_loft_deg"]), 2)
+    loft = record.get("club_loft_deg") if record.get("club_loft_deg") is not None else record.get("dynamic_loft_deg")
+    if loft is not None:
+        club["Loft"] = round(float(loft), 2)
     if club:
         payload["ClubData"] = club
         payload["ShotDataOptions"]["ContainsClubData"] = True
