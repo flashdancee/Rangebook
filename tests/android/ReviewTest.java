@@ -54,34 +54,6 @@ public final class ReviewTest {
         assert Arrays.equals(ReplayMath.fit(640,320,9./16),new int[]{180,320});
         assert Arrays.equals(ReplayMath.fit(1920,1080,16./9),new int[]{1920,1080});
     }
-    private static void checkOverlays(){
-        OverlayModel m=new OverlayModel();
-        assert m.tool()==OverlayModel.Tool.NONE&&m.isEmpty();
-        m.toggle(OverlayModel.Tool.LINE);
-        assert m.tool()==OverlayModel.Tool.LINE;
-        m.toggle(OverlayModel.Tool.LINE);
-        assert m.tool()==OverlayModel.Tool.NONE;
-        m.toggle(OverlayModel.Tool.CIRCLE);
-        assert m.tool()==OverlayModel.Tool.CIRCLE;
-        // Ignore tiny accidental drags or invalid view bounds
-        assert OverlayModel.fromDrag(OverlayModel.Tool.LINE,0,10,10,12,12,400,600,8)==null;
-        assert OverlayModel.fromDrag(OverlayModel.Tool.NONE,0,0,0,100,100,400,600,8)==null;
-        assert OverlayModel.fromDrag(OverlayModel.Tool.LINE,0,0,0,100,100,0,600,8)==null;
-        // Line clamps to [0, 1] normalized coordinates
-        OverlayModel.Shape line=OverlayModel.fromDrag(OverlayModel.Tool.LINE,0,-20,300,500,600,400,600,8);
-        assert line!=null&&line.kind==OverlayModel.Tool.LINE&&line.track==0;
-        assert line.x1==0f&&Math.abs(line.y1-.5f)<1e-6f&&line.x2==1f&&line.y2==1f;
-        // Circle radius is normalized to min(width, height) so it stays circular across resizes
-        OverlayModel.Shape circle=OverlayModel.fromDrag(OverlayModel.Tool.CIRCLE,1,200,300,300,300,400,600,8);
-        assert circle!=null&&circle.kind==OverlayModel.Tool.CIRCLE&&circle.track==1;
-        assert Math.abs(circle.x1-.5f)<1e-6f&&Math.abs(circle.y1-.5f)<1e-6f&&Math.abs(circle.radius()-.25f)<1e-6f;
-        assert m.add(line)&&m.add(circle)&&m.size()==2;
-        assert m.undo()&&m.size()==1&&m.shapes().get(0)==line;
-        assert m.clear()&&m.isEmpty()&&!m.undo()&&!m.clear();
-        // Enforces MAX_SHAPES cap by dropping oldest
-        for(int i=0;i<OverlayModel.MAX_SHAPES+5;i++)m.add(OverlayModel.Shape.line(0,0,0,1,1));
-        assert m.size()==OverlayModel.MAX_SHAPES;
-    }
     private static void checkDriveConfig(){
         assert DriveConfig.folderName("").equals("Rangebook");
         assert DriveConfig.folderName("  My Golf Swings  ").equals("My Golf Swings");
@@ -204,14 +176,89 @@ public final class ReviewTest {
         assert CaptureMath.bitrate(1920,1080,240,96L*1024*1024)==24_000_000;
         assert CaptureMath.bitrate(1280,720,240,96L*1024*1024)==14_000_000;
         assert CaptureMath.bitrate(1920,1080,120,96L*1024*1024)==20_000_000;
+        // Brand-agnostic lens role labels (both rear and front)
+        assert CaptureMath.lensRole(true,5.4f,5.4f).equals("Main");
+        assert CaptureMath.lensRole(false,2.2f,5.4f).equals("Ultrawide");
+        assert CaptureMath.lensRole(false,7.5f,5.4f).equals("Tele");
+        assert CaptureMath.lensRole(true,2.8f,2.8f).equals("Main");
+        assert CaptureMath.lensRole(false,0f,2.8f).equals("");
+        // Live high-speed throttle detection
+        assert !CaptureMath.isThrottled(true,240,60,2_000_000L):"Do not flag during warmup";
+        assert CaptureMath.isThrottled(true,240,60,4_000_000L):"60 fps on 240 fps must flag";
+        assert !CaptureMath.isThrottled(true,240,222,4_000_000L):"222 fps on 240 fps is healthy";
+        assert !CaptureMath.isThrottled(false,60,30,4_000_000L):"Only flag high-speed modes";
+        assert CaptureMath.throttleHint(240).contains("120 fps");
+        assert CaptureMath.throttleHint(120).contains("60 fps");
+    }
+    private static ClubSpeedMath.YuvStrip makeStrip(long ptsUs,int x0,int y0,int w,int h,
+            int ballX,int ballY,int ballR,int clubX,int clubY,int flyX,int flyY){
+        byte[] y=new byte[w*h],u=new byte[(w/2)*(h/2)],v=new byte[(w/2)*(h/2)];
+        // Green hitting mat background: Y=95, U=108, V=112
+        Arrays.fill(y,(byte)95);Arrays.fill(u,(byte)108);Arrays.fill(v,(byte)112);
+        // Stationary white ball on tee
+        if(ballR>0){
+            for(int ly=0;ly<h;ly++)for(int lx=0;lx<w;lx++){
+                int dx=(x0+lx)-ballX,dy=(y0+ly)-ballY;
+                if(dx*dx+dy*dy<=ballR*ballR){
+                    y[ly*w+lx]=(byte)235;
+                    u[(ly>>1)*(w>>1)+(lx>>1)]=(byte)128;
+                    v[(ly>>1)*(w>>1)+(lx>>1)]=(byte)128;
+                }
+            }
+        }
+        // Moving orange toe sticker streak (60x14 px): Y=150, U=82, V=182
+        if(clubX>0){
+            for(int ly=0;ly<h;ly++)for(int lx=0;lx<w;lx++){
+                int ax=x0+lx,ay=y0+ly;
+                if(Math.abs(ax-clubX)<=30&&Math.abs(ay-clubY)<=7){
+                    y[ly*w+lx]=(byte)150;
+                    u[(ly>>1)*(w>>1)+(lx>>1)]=(byte)82;
+                    v[(ly>>1)*(w>>1)+(lx>>1)]=(byte)182;
+                }
+            }
+        }
+        // Flying white ball streak (80x16 px): Y=220, U=128, V=128
+        if(flyX>0){
+            for(int ly=0;ly<h;ly++)for(int lx=0;lx<w;lx++){
+                int ax=x0+lx,ay=y0+ly;
+                if(Math.abs(ax-flyX)<=40&&Math.abs(ay-flyY)<=8){
+                    y[ly*w+lx]=(byte)220;
+                    u[(ly>>1)*(w>>1)+(lx>>1)]=(byte)128;
+                    v[(ly>>1)*(w>>1)+(lx>>1)]=(byte)128;
+                }
+            }
+        }
+        return new ClubSpeedMath.YuvStrip(ptsUs,x0,y0,w,h,y,u,v);
+    }
+    private static void checkClubSpeedMath(){
+        // Synthetic LH 240fps swing: ball at (760,740), diam=36px, club moves 140px/frame left, ball moves 196px/frame left -> 1.40 smash
+        ClubSpeedMath.BallPos ball=new ClubSpeedMath.BallPos(760,740,36,800);
+        int x0=360,y0=540,w=880,h=280;
+        long dt=4167L; // 240 fps
+        List<ClubSpeedMath.YuvStrip> strips=Arrays.asList(
+            makeStrip(1_000_000L,       x0,y0,w,h, 760,740,18, -1,  -1,  -1,  -1), // bg
+            makeStrip(1_000_000L+dt*1,  x0,y0,w,h, 760,740,18, 1100,745, -1,  -1), // pre-2
+            makeStrip(1_000_000L+dt*2,  x0,y0,w,h, 760,740,18, 960, 750, -1,  -1), // pre-1
+            makeStrip(1_000_000L+dt*3,  x0,y0,w,h, 760,740,18, 820, 750, 700,720), // impact (club 140px, ball streak starts)
+            makeStrip(1_000_000L+dt*4,  x0,y0,w,h, -1, -1, 0,  680, 750, 504,670)  // post-1 (ball moved 196px left, 50px up)
+        );
+        // LM reports 140 mph ball speed (62.5856 m/s) -> with ~1.44 smash ratio, club speed ~97 mph
+        ClubSpeedMath.Result lmCal=ClubSpeedMath.analyze(strips,3,ball,true,140.0/ClubSpeedMath.MPS_TO_MPH);
+        assert lmCal!=null&&lmCal.calibratedByLm:"Expected LM-calibrated club speed";
+        assert lmCal.smash>1.35&&lmCal.smash<1.52:"Expected smash ~1.44, got "+lmCal.smash;
+        assert lmCal.clubSpeedMph()>90&&lmCal.clubSpeedMph()<105:"Expected club ~97 mph, got "+lmCal.clubSpeedMph();
+        // Camera-only fallback (no LM)
+        ClubSpeedMath.Result camOnly=ClubSpeedMath.analyze(strips,3,ball,true,Double.NaN);
+        assert camOnly!=null&&!camOnly.calibratedByLm:"Expected camera-only club speed";
+        assert camOnly.clubSpeedMph()>85&&camOnly.clubSpeedMph()<105:"Expected camera-only club ~94 mph, got "+camOnly.clubSpeedMph();
     }
     public static void main(String[] args){
         for(int fps:new int[]{30,120,240})checkWindow(fps);
         checkPlayback();
-        checkOverlays();
         checkDriveConfig();
         checkCoachPhysics();
         checkCaptureMath();
-        System.out.println("Square and manual windows, comparison timeline, frame steps, aspect fit, overlays, Drive config, CoachPhysics and CaptureMath passed.");
+        checkClubSpeedMath();
+        System.out.println("Square and manual windows, comparison timeline, frame steps, aspect fit, Drive config, CoachPhysics, CaptureMath and ClubSpeedMath passed.");
     }
 }

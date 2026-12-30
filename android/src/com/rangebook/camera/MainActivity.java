@@ -27,7 +27,7 @@ public final class MainActivity extends Activity implements Capture.Events, Laun
     private final Handler main=new Handler(Looper.getMainLooper());
     private final HandlerThread cameraThread=new HandlerThread("camera");
     private Handler camera;
-    private static final ExecutorService files=Executors.newSingleThreadExecutor();
+    static final ExecutorService files=Executors.newSingleThreadExecutor();
     private SharedPreferences prefs;
     PhoneLibrary phone;
     AppUpdates updates;
@@ -366,6 +366,7 @@ public final class MainActivity extends Activity implements Capture.Events, Laun
 
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
+        setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         prefs=getSharedPreferences("studio",MODE_PRIVATE);
         updates=new AppUpdates(this,prefs);
         phone=PhoneLibrary.get(this);
@@ -435,10 +436,6 @@ public final class MainActivity extends Activity implements Capture.Events, Laun
         super.onStop();
     }
     public boolean onKeyDown(int key,KeyEvent event){
-        if(active!=null && owner()>0 && (key==KeyEvent.KEYCODE_VOLUME_UP||key==KeyEvent.KEYCODE_VOLUME_DOWN)){
-            if(event.getRepeatCount()==0 && save.isEnabled())shot(null,clubIndex,left());
-            return true;
-        }
         return super.onKeyDown(key,event);
     }
     public void onDestroy(){
@@ -781,12 +778,19 @@ public final class MainActivity extends Activity implements Capture.Events, Laun
             .putString("lastLmAddr_"+driver,address)
             .putString("lastLmName_"+driver,name).apply();
     }
+    private boolean lmBallReady;
     public void bluetooth(String text,boolean connected){
         if(!connected){
             if(active!=null&&active.shortSquare)ready=false;
             monitor=null;
             lmBatt=-1;
+            lmBallReady=false;
             if(active==null)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }else{
+            boolean isReady=text.startsWith("LM ready");
+            if(isReady&&!lmBallReady)Chime.ballReady();
+            if(isReady)lmBallReady=true;
+            else if(text.equals("Waiting for ball")||text.equals("LM rearming…"))lmBallReady=false;
         }
         auto=connected&&(text.equals("Waiting for ball")||text.startsWith("LM ready")||
             text.equals("LM rearming…")||text.startsWith("Listening on ")||auto);
@@ -801,6 +805,8 @@ public final class MainActivity extends Activity implements Capture.Events, Laun
         boolean low=phone.folder.getUsableSpace()<192L*1024*1024;
         if(low&&reading==null){message("Low phone storage. Free space before saving.");return;}
         if(reading!=null){
+            lmBallReady=false;
+            Chime.shotRead();
             info.setText("Launch monitor detected a shot. Keep the app open while saving.");
             if(voiceReady&&speech!=null)speech.speak(String.format(Locale.US,
                 "Ball speed %.1f miles per hour. Launch %.1f degrees.",reading.optDouble("speed")/.44704,reading.optDouble("vla")),
@@ -826,7 +832,9 @@ public final class MainActivity extends Activity implements Capture.Events, Laun
                 return;
             }
             int degrees=physical>=0?physical:(360-getDisplay().getRotation()*90)%360;
-            boolean brief=reading!=null&&shortSquare();
+            // GSPro PC relay arrives ~1.5-2.5s after impact, so use the full 10s lead window for Open Connect
+            boolean isOc=monitor!=null&&LaunchMonitor.DRIVER_OPEN_CONNECT.equals(monitor.driverId());
+            boolean brief=reading!=null&&shortSquare()&&!isOc;
             meta.put("window",brief?3:10);
             camera.post(()->c.save(meta,degrees,brief));
         }catch(Exception e){message("Couldn’t prepare swing.");}
@@ -834,6 +842,35 @@ public final class MainActivity extends Activity implements Capture.Events, Laun
     public void saved(File file,JSONObject meta){
         try{
             phone.saved(file,meta);
+            double savedFps=meta.optDouble("fps",0);
+            String savedView=meta.optString("view");
+            JSONObject savedReading=meta.optJSONObject("reading");
+            if(savedFps>=100 && "Face on".equalsIgnoreCase(savedView) && (savedReading==null||!savedReading.has("clubSpeed"))){
+                final int shotOwner=meta.optInt("owner");
+                final String shotId=meta.optString("id");
+                final boolean shotLeft="LH".equalsIgnoreCase(meta.optString("hand"));
+                boolean isGspro=savedReading!=null&&savedReading.optString("source","").toLowerCase(Locale.ROOT).contains("gspro");
+                double leadSec=meta.optDouble("lead",0);
+                final double approxImpact=isGspro?(leadSec>2.5?leadSec-2.2:-1)
+                    :(leadSec>1.2?leadSec-1.15:(leadSec>0.75?leadSec-0.45:-1));
+                final double lmBallSpeed=savedReading!=null?savedReading.optDouble("speed",Double.NaN):Double.NaN;
+                files.execute(()->{
+                    ClubSpeedMath.Result r=ClubSpeedTracker.analyze(file,approxImpact,shotLeft,lmBallSpeed);
+                    if(r==null)return;
+                    try{
+                        phone.updateClubSpeed(shotOwner,shotId,r);
+                        android.util.Log.i("Rangebook",String.format(Locale.US,
+                            "ClubSpeedTracker id=%s club=%.1f mph smash=%.2f cal=%s",
+                            shotId,r.clubSpeedMph(),r.smash,r.calibratedByLm));
+                        main.post(()->{
+                            if(isDestroyed()||owner()!=shotOwner)return;
+                            localChanged();
+                            String sm=Double.isFinite(r.smash)?String.format(Locale.US," · %.2f smash",r.smash):"";
+                            info.setText(String.format(Locale.US,"Club speed %.1f mph%s (Camera)",r.clubSpeedMph(),sm));
+                        });
+                    }catch(Exception ignored){}
+                });
+            }
             main.post(()->{
                 if(isDestroyed())return;
                 double before=meta.optDouble("lead"),after=meta.optDouble("tail");

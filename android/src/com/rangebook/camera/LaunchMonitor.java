@@ -12,12 +12,12 @@ interface LaunchMonitor {
     String[] DRIVER_LABELS={
         "Square Golf (Bluetooth)",
         "Garmin Approach R10 (Bluetooth)",
-        "Universal Open Connect (Wi-Fi TCP :9210)"
+        "GSPro PC / Open Connect (Wi-Fi)"
     };
 
     static String label(String id){
         if(DRIVER_GARMIN_R10.equals(id))return "Garmin R10";
-        if(DRIVER_OPEN_CONNECT.equals(id))return "Open Connect";
+        if(DRIVER_OPEN_CONNECT.equals(id))return "GSPro PC";
         return "Square";
     }
 

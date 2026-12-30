@@ -35,9 +35,13 @@ final class Square extends BluetoothGattCallback implements LaunchMonitor {
         }catch(Exception e){return null;}
     }
 
-    /** Decodes Square BLE 0x07 club-sticker metrics packet (19 bytes, answering 0x87). */
+    /**
+     * Decodes Square BLE 0x07 club-sticker metrics packet (answering 0x87).
+     * Square Home Edition sends 11 bytes (mask + path/face/attack/loft) or 3 bytes when unmeasured;
+     * Square Omni sends all 19 bytes (8 fields with 0xFFFF sentinels).
+     */
     static JSONObject decodeClub(byte[] data){
-        if(data==null || data.length<19 || data[0]!=0x11 || data[1]!=0x07)return null;
+        if(data==null || data.length<3 || data[0]!=0x11 || data[1]!=0x07)return null;
         int mask=data[2]&0xff;
         if(mask==0)return null;
         ByteBuffer b=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
@@ -45,6 +49,7 @@ final class Square extends BluetoothGattCallback implements LaunchMonitor {
         try{
             JSONObject club=new JSONObject();
             for(int i=0;i<names.length;i++){
+                if(3+i*2+2>data.length)break;
                 if((mask&(1<<i))==0)continue;
                 short raw=b.getShort(3+i*2);
                 if(raw==-1)continue; // 0xFFFF sentinel = unmeasured
@@ -209,7 +214,8 @@ final class Square extends BluetoothGattCallback implements LaunchMonitor {
             if(rearm==0)events.bluetooth((data[3]==1||data[3]==2)&&data[4]==1?"LM ready":"Waiting for ball",true);
             return;
         }
-        if(data.length>=19 && data[0]==0x11 && data[1]==0x07){
+        if(data.length>=3 && data[0]==0x11 && data[1]==0x07){
+            android.util.Log.i("Rangebook",String.format(Locale.US,"Square 0x07 club packet len=%d mask=0x%02x",data.length,data[2]&0xff));
             if(pendingShot!=null){
                 JSONObject club=decodeClub(data);
                 if(club!=null){
@@ -235,7 +241,7 @@ final class Square extends BluetoothGattCallback implements LaunchMonitor {
         pendingClub=applied;
         pendingLeft=left;
         requestClubMetrics();
-        main.postDelayed(emitPending,450);
+        main.postDelayed(emitPending,1000);
     }
     private void requestClubMetrics(){
         if(closed||gatt==null||command==null)return;
@@ -245,7 +251,8 @@ final class Square extends BluetoothGattCallback implements LaunchMonitor {
             command.setWriteType((command.getProperties()&BluetoothGattCharacteristic.PROPERTY_WRITE)!=0?
                 BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT:BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
             command.setValue(packet);
-            gatt.writeCharacteristic(command);
+            boolean ok=gatt.writeCharacteristic(command);
+            android.util.Log.i("Rangebook","Square 0x87 club request sent ok="+ok);
         }catch(RuntimeException ignored){}
     }
     private void flushPendingShot(){

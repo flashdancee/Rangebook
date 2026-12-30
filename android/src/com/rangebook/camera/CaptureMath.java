@@ -39,4 +39,32 @@ final class CaptureMath {
         else target=(long)width*height*fps/8L;
         return (int)Math.max(4_000_000L,Math.min(cap,target));
     }
+
+    /**
+     * Brand-agnostic lens role classification relative to the primary lens focal length
+     * on the same side (rear or front). Returns "Main", "Ultrawide", "Tele", or "".
+     */
+    static String lensRole(boolean isFirstOnSide,float focalMm,float mainFocalMm){
+        if(isFirstOnSide)return "Main";
+        if(focalMm<=0f || mainFocalMm<=0f)return "";
+        float ratio=focalMm/mainFocalMm;
+        if(ratio<0.85f)return "Ultrawide";
+        if(ratio>1.35f)return "Tele";
+        return "Main";
+    }
+
+    /**
+     * Detects when a constrained high-speed mode (120/240 fps) is being silently throttled
+     * by the camera HAL/lens (e.g., ultrawide stalling to 60 fps on a 240 fps request).
+     * Waits 3 seconds of buffered frames so camera warmup settles before flagging.
+     */
+    static boolean isThrottled(boolean fastMode,int targetFps,int actualFps,long durationUs){
+        if(!fastMode || targetFps<120 || durationUs<3_000_000L || actualFps<=0)return false;
+        return actualFps*4 < targetFps*3;
+    }
+
+    /** Concise HUD warning shown when a high-speed lens is throttled below 75% of target FPS. */
+    static String throttleHint(int targetFps){
+        return targetFps>=240 ? "⚠ Throttled (try Main / 120 fps)" : "⚠ Throttled (try Main / 60 fps)";
+    }
 }

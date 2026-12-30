@@ -250,6 +250,33 @@ final class PhoneLibrary extends SQLiteOpenHelper {
         sweep();
     }
 
+    synchronized boolean updateClubSpeed(int owner,String id,ClubSpeedMath.Result r)throws Exception{
+        if(r==null)return false;
+        SQLiteDatabase db=getWritableDatabase();
+        db.beginTransaction();
+        try{
+            JSONObject entry=shot(owner,id);
+            JSONObject m=entry.optJSONObject("monitor");
+            boolean createdMonitor=false;
+            if(m==null){
+                m=new JSONObject().put("id",id).put("hand",entry.optString("hand"))
+                    .put("club",entry.optString("club")).put("view",entry.optString("view"));
+                if(Double.isFinite(r.ballSpeedMps))m.put("speed",r.ballSpeedMps);
+                entry.put("monitor",m).put("hasData",true);
+                createdMonitor=true;
+            }
+            if(!m.has("clubSpeed"))m.put("clubSpeed",r.clubSpeedMps);
+            if(!m.has("smash")&&Double.isFinite(r.smash))m.put("smash",r.smash);
+            m.put("clubSpeedSource",r.calibratedByLm?"Camera · LM-calibrated":"Camera");
+            if(r.impactSec>0 && (entry.optJSONArray("marks")==null||entry.optJSONArray("marks").isNull(2)))
+                entry.put("impact",r.impactSec);
+            db.execSQL("UPDATE local_swings SET data=? WHERE owner=? AND id=?",new Object[]{entry.toString(),owner,id});
+            db.execSQL("UPDATE local_profiles SET rev=rev+1 WHERE id=?",new Object[]{owner});
+            db.setTransactionSuccessful();
+            return createdMonitor||m.has("clubSpeed");
+        }finally{db.endTransaction();}
+    }
+
     synchronized JSONObject shot(int owner,String id)throws Exception{
         try(Cursor c=getReadableDatabase().rawQuery("SELECT data FROM local_swings WHERE owner=? AND id=? AND video IS NOT NULL",new String[]{""+owner,id})){
             if(!c.moveToFirst())throw invalid("Recording not on this phone. Download from cloud first.");

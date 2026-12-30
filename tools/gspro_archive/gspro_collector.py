@@ -27,13 +27,192 @@ import shutil
 import socket
 import sqlite3
 import sys
+import threading
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 DEFAULT_GSPRO_DIR = Path.home() / "AppData" / "LocalLow" / "GSPro" / "GSPro"
 DEFAULT_LOCAL_DIR = Path.home() / "gspro_collector"
 DEFAULT_NAS_DIR = Path(r"\\192.168.1.132\nas-root\apps\gspro_stats")
+RANGEBOOK_TCP_PORT = 9210
+RANGEBOOK_UDP_PORT = 9211
+
+
+def shot_to_open_connect(record: dict) -> Optional[dict]:
+    """Convert a GSProCollector shot record into a standard GSPro Open Connect v1 JSON packet."""
+    speed = record.get("ball_speed_mph")
+    vla = record.get("vla")
+    if speed is None or vla is None or speed <= 0:
+        return None
+    payload: dict[str, Any] = {
+        "DeviceID": "GSPro PC",
+        "Units": "Yards",
+        "ShotNumber": int(record.get("shot_number") or 1),
+        "APIversion": "1",
+        "Club": str(record.get("club") or ""),
+        "BallData": {
+            "Speed": round(float(speed), 2),
+            "SpinAxis": round(float(record.get("spin_axis") or 0.0), 2),
+            "TotalSpin": int(round(float(record.get("total_spin") or 0))),
+            "BackSpin": int(round(float(record.get("back_spin") or 0))),
+            "SideSpin": int(round(float(record.get("side_spin") or 0))),
+            "HLA": round(float(record.get("hla") or 0.0), 2),
+            "VLA": round(float(vla), 2),
+        },
+        "ShotDataOptions": {
+            "ContainsBallData": True,
+            "ContainsClubData": False,
+            "LaunchMonitorIsReady": True,
+            "LaunchMonitorBallDetected": True,
+            "IsHeartBeat": False,
+        },
+    }
+    club: dict[str, Any] = {}
+    if record.get("club_speed_mph"):
+        club["Speed"] = round(float(record["club_speed_mph"]), 2)
+    if record.get("aoa_deg") is not None:
+        club["AngleOfAttack"] = round(float(record["aoa_deg"]), 2)
+    if record.get("club_path_deg") is not None:
+        club["Path"] = round(float(record["club_path_deg"]), 2)
+    if record.get("face_to_target_deg") is not None:
+        club["FaceToTarget"] = round(float(record["face_to_target_deg"]), 2)
+    if record.get("dynamic_loft_deg") is not None:
+        club["Loft"] = round(float(record["dynamic_loft_deg"]), 2)
+    if club:
+        payload["ClubData"] = club
+        payload["ShotDataOptions"]["ContainsClubData"] = True
+    return payload
+
+
+class RangebookRelay:
+    """Firewall-friendly LAN relay: discovers Rangebook via outbound UDP probe and pushes shots over TCP :9210."""
+
+    def __init__(
+        self,
+        relay_host: Optional[str] = None,
+        tcp_port: int = RANGEBOOK_TCP_PORT,
+        udp_port: int = RANGEBOOK_UDP_PORT,
+        log_fn: Optional[Callable[[str], None]] = None,
+    ) -> None:
+        self.fixed_host = (relay_host or "").strip() or None
+        self.tcp_port = tcp_port
+        self.udp_port = udp_port
+        self.log = log_fn or (lambda msg: None)
+        self._lock = threading.Lock()
+        self._sock: Optional[socket.socket] = None
+        self._peer: Optional[tuple[str, int]] = None
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._loop, name="rangebook-relay", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._close_sock()
+
+    def _close_sock(self) -> None:
+        with self._lock:
+            if self._sock is not None:
+                try:
+                    self._sock.close()
+                except OSError:
+                    pass
+                self._sock = None
+
+    def _discover_phone(self) -> Optional[tuple[str, int]]:
+        if self.fixed_host:
+            return (self.fixed_host, self.tcp_port)
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                s.settimeout(1.2)
+                s.sendto(b"RANGEBOOK_DISCOVER", ("255.255.255.255", self.udp_port))
+                data, addr = s.recvfrom(256)
+                text = data.decode("utf-8", errors="ignore").strip()
+                if text.startswith("RANGEBOOK_OK"):
+                    parts = text.split(":")
+                    port = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else self.tcp_port
+                    return (addr[0], port)
+        except OSError:
+            pass
+        return None
+
+    def _connect(self, target: tuple[str, int]) -> bool:
+        try:
+            s = socket.create_connection(target, timeout=2.0)
+            s.settimeout(1.0)
+            with self._lock:
+                self._sock = s
+                self._peer = target
+            self.log(f"Rangebook relay connected -> {target[0]}:{target[1]}")
+            return True
+        except OSError:
+            return False
+
+    def _send_json(self, payload: dict) -> bool:
+        raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        with self._lock:
+            s = self._sock
+        if s is None:
+            return False
+        try:
+            s.sendall(raw)
+            try:
+                s.recv(512)  # drain Rangebook 200 OK ack if ready
+            except socket.timeout:
+                pass
+            return True
+        except OSError:
+            self._close_sock()
+            return False
+
+    def send_shot(self, record: dict) -> bool:
+        pkt = shot_to_open_connect(record)
+        if pkt is None:
+            return False
+        if self._send_json(pkt):
+            self.log(f"Relayed shot to Rangebook ({pkt['BallData']['Speed']} mph, club={pkt.get('Club') or '?'})")
+            return True
+        # One quick reconnect attempt if phone was already known
+        target = self._peer or self._discover_phone()
+        if target and self._connect(target) and self._send_json(pkt):
+            self.log(f"Relayed shot to Rangebook ({pkt['BallData']['Speed']} mph)")
+            return True
+        return False
+
+    def _loop(self) -> None:
+        hb = {
+            "DeviceID": "GSPro PC",
+            "Units": "Yards",
+            "APIversion": "1",
+            "ShotDataOptions": {
+                "ContainsBallData": False,
+                "ContainsClubData": False,
+                "LaunchMonitorIsReady": True,
+                "LaunchMonitorBallDetected": False,
+                "IsHeartBeat": True,
+            },
+        }
+        last_hb = 0.0
+        while not self._stop.is_set():
+            with self._lock:
+                connected = self._sock is not None
+            if not connected:
+                target = self._discover_phone()
+                if target:
+                    self._connect(target)
+                    last_hb = time.time()
+                self._stop.wait(2.5)
+            else:
+                now = time.time()
+                if now - last_hb >= 10.0:
+                    if not self._send_json(hb):
+                        self.log("Rangebook relay disconnected; scanning LAN...")
+                    last_hb = now
+                self._stop.wait(1.0)
 
 
 def round_opt(val: Any, ndigits: int = 2) -> Optional[float]:
@@ -221,6 +400,7 @@ class GSProCollector:
         self.nas_dir = nas_dir
         self.default_player = default_player
         self.range_gap_minutes = range_gap_minutes
+        self.on_shot: Optional[Callable[[dict], None]] = None
 
         self.outbox_dir.mkdir(parents=True, exist_ok=True)
         self.state = self._load_state()
@@ -228,6 +408,7 @@ class GSProCollector:
         self._course_map_loaded_at = 0.0
         self._round_cache: list[dict] = []
         self._round_mtime = 0.0
+        self._last_db_sig: Optional[tuple[int, int, int]] = None
         self._last_nas_sync_at = 0.0
 
     def _load_state(self) -> dict:
@@ -337,6 +518,11 @@ class GSProCollector:
 
         self.state["seen_keys"].append(key)
         self._save_state()
+        if self.on_shot is not None:
+            try:
+                self.on_shot(record)
+            except Exception:
+                pass
         return True
 
     def _lookup_round_start(self, conn: sqlite3.Connection, round_id: Any) -> Optional[str]:
@@ -351,6 +537,18 @@ class GSProCollector:
         return None
 
     def poll_once(self) -> int:
+        if not self.db_path.exists():
+            return 0
+        try:
+            st = self.db_path.stat()
+            wal = self.db_path.with_name(self.db_path.name + "-wal")
+            wal_m = wal.stat().st_mtime_ns if wal.exists() else 0
+            sig = (st.st_mtime_ns, st.st_size, wal_m)
+            if sig == self._last_db_sig:
+                return 0
+            self._last_db_sig = sig
+        except OSError:
+            pass
         emitted = 0
         try:
             conn = self._open_gspro_db_ro()
@@ -550,7 +748,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--local-dir", type=Path, default=DEFAULT_LOCAL_DIR)
     parser.add_argument("--nas-dir", type=Path, default=DEFAULT_NAS_DIR)
     parser.add_argument("--default-player", default="Miles")
-    parser.add_argument("--interval", type=float, default=2.0, help="Poll interval in seconds")
+    parser.add_argument("--interval", type=float, default=0.5, help="Poll interval in seconds")
+    parser.add_argument("--relay-host", default="", help="Optional fixed Rangebook phone IP (auto-discovers LAN if empty)")
+    parser.add_argument("--no-relay", action="store_true", help="Disable live LAN relay to Rangebook")
     parser.add_argument("--once", action="store_true", help="Run one poll + NAS sync and exit")
     args = parser.parse_args(argv)
 
@@ -581,8 +781,18 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
 
     log(f"GSPro Collector started | watching={args.gspro_dir} | nas={args.nas_dir} | default_player={args.default_player}")
+    # Initial backfill poll BEFORE enabling live Rangebook relay so historical shots are not replayed
+    collector.poll_once()
     init_sync = collector.sync_to_nas(force=True)
     log(f"Initial NAS sync: {init_sync}")
+
+    relay: Optional[RangebookRelay] = None
+    if not args.no_relay:
+        relay = RangebookRelay(relay_host=args.relay_host or None, log_fn=log)
+        relay.start()
+        collector.on_shot = relay.send_shot
+        log("Rangebook live LAN relay enabled (UDP :9211 discovery -> TCP :9210)")
+
     while True:
         try:
             n = collector.poll_once()
@@ -592,6 +802,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             else:
                 collector.sync_to_nas(force=False)
         except KeyboardInterrupt:
+            if relay:
+                relay.stop()
             log("Collector stopped.")
             return 0
         except Exception as exc:

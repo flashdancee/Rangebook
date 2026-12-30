@@ -14,14 +14,16 @@ import org.json.*;
  */
 final class OpenConnectMonitor implements LaunchMonitor {
     static final int PORT=9210;
+    static final int DISCOVERY_PORT=9211;
     private static final double MPH_TO_MPS=0.44704;
 
     private final Events events;
     private final Handler main=new Handler(Looper.getMainLooper());
     private volatile boolean closed;
     private ServerSocket server;
+    private DatagramSocket discovery;
     private Socket client;
-    private Thread thread;
+    private Thread thread,discoveryThread;
 
     OpenConnectMonitor(Events events){this.events=events;}
     @Override public String driverId(){return DRIVER_OPEN_CONNECT;}
@@ -76,6 +78,7 @@ final class OpenConnectMonitor implements LaunchMonitor {
 
             String device=root.optString("DeviceID","Open Connect").trim();
             if(device.isEmpty())device="Open Connect";
+            String clubCode=root.optString("Club","").trim();
             boolean putt=speedMph<=18&&Math.abs(vla)<5&&totalSpin<500;
             JSONObject out=new JSONObject()
                 .put("kind",putt?"putt":"full")
@@ -83,6 +86,7 @@ final class OpenConnectMonitor implements LaunchMonitor {
                 .put("speed",speedMps)
                 .put("vla",round2(vla))
                 .put("hla",round2(hla));
+            if(!clubCode.isEmpty())out.put("gsproClub",clubCode);
             if(!putt){
                 out.put("spin",(int)Math.round(totalSpin))
                    .put("axis",round2(spinAxis))
@@ -114,31 +118,69 @@ final class OpenConnectMonitor implements LaunchMonitor {
 
     private static double round2(double v){return Math.round(v*100.)/100.;}
 
+    /** Maps an optional GSPro club code (e.g. "DR", "7I", "PW") to Square.CLUBS index, or fallback. */
+    static int resolveClubIndex(String code,int fallback){
+        if(code==null||code.trim().isEmpty())return fallback;
+        String norm=code.trim().toUpperCase(Locale.ROOT);
+        if(norm.equals("DRIVER")||norm.equals("1W"))norm="DR";
+        else if(norm.equals("3W"))norm="W3";
+        else if(norm.equals("5W"))norm="W5";
+        else if(norm.equals("7W"))norm="W7";
+        for(int i=0;i<Square.CLUBS.length;i++)if(Square.CLUBS[i].equalsIgnoreCase(norm))return i;
+        return fallback;
+    }
+
     @Override public void start(String savedAddress){
         String ip=localIpAddress();
         String endpoint=(ip.isEmpty()?"phone-ip":ip)+":"+PORT;
         events.bluetooth("Listening on "+endpoint,true);
+        startDiscoveryResponder();
         thread=new Thread(()->{
             try{
                 server=new ServerSocket();
                 server.setReuseAddress(true);
                 server.bind(new InetSocketAddress(PORT));
-                main.post(()->{if(!closed)events.paired(DRIVER_OPEN_CONNECT,endpoint,"Open Connect ("+endpoint+")");});
+                main.post(()->{if(!closed)events.paired(DRIVER_OPEN_CONNECT,endpoint,"GSPro PC ("+endpoint+")");});
                 while(!closed){
                     Socket s=server.accept();
                     client=s;
-                    String peer=s.getInetAddress()!=null?s.getInetAddress().getHostAddress():"bridge";
+                    String peer=s.getInetAddress()!=null?s.getInetAddress().getHostAddress():"GSPro PC";
                     main.post(()->{if(!closed)events.bluetooth("LM ready · "+peer,true);});
                     handleClient(s);
                     client=null;
                     if(!closed)main.post(()->events.bluetooth("Listening on "+endpoint,true));
                 }
             }catch(IOException e){
-                if(!closed)main.post(()->stop("Open Connect listener stopped."));
+                if(!closed)main.post(()->stop("GSPro PC listener stopped."));
             }
         },"rangebook-openconnect");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    /** Responds to LAN UDP discovery probes from gspro_collector.py so no IP entry is ever needed. */
+    private void startDiscoveryResponder(){
+        discoveryThread=new Thread(()->{
+            try{
+                discovery=new DatagramSocket(null);
+                discovery.setReuseAddress(true);
+                discovery.setBroadcast(true);
+                discovery.bind(new InetSocketAddress(DISCOVERY_PORT));
+                byte[] buf=new byte[256];
+                byte[] reply=("RANGEBOOK_OK:"+PORT).getBytes(StandardCharsets.UTF_8);
+                while(!closed){
+                    DatagramPacket pkt=new DatagramPacket(buf,buf.length);
+                    discovery.receive(pkt);
+                    String msg=new String(pkt.getData(),pkt.getOffset(),pkt.getLength(),StandardCharsets.UTF_8).trim();
+                    if(msg.startsWith("RANGEBOOK_DISCOVER")){
+                        DatagramPacket resp=new DatagramPacket(reply,reply.length,pkt.getAddress(),pkt.getPort());
+                        discovery.send(resp);
+                    }
+                }
+            }catch(IOException ignored){}
+        },"rangebook-oc-discover");
+        discoveryThread.setDaemon(true);
+        discoveryThread.start();
     }
 
     private void handleClient(Socket s){
@@ -180,8 +222,10 @@ final class OpenConnectMonitor implements LaunchMonitor {
     private void handleMessage(String raw,OutputStream out)throws IOException{
         JSONObject reading=parseShotJson(raw);
         if(reading!=null){
+            final int shotClub=resolveClubIndex(reading.optString("gsproClub",""),events.club());
+            reading.remove("gsproClub");
             main.post(()->{
-                if(!closed)events.shot(reading,events.club(),events.left());
+                if(!closed)events.shot(reading,shotClub,events.left());
             });
         }
         String clubCode=Square.CLUBS[Math.max(0,Math.min(Square.CLUBS.length-1,events.club()))];
@@ -193,6 +237,7 @@ final class OpenConnectMonitor implements LaunchMonitor {
     @Override public void stop(String reason){
         if(closed)return;
         closed=true;
+        try{if(discovery!=null)discovery.close();}catch(RuntimeException ignored){}
         try{if(client!=null)client.close();}catch(IOException ignored){}
         try{if(server!=null)server.close();}catch(IOException ignored){}
         main.post(()->events.bluetooth(reason,false));

@@ -22,10 +22,10 @@ final class Capture {
     static final class Mode {
         final String id, lens;
         final int sensor;
-        final boolean front, fast;
+        final boolean front, fast, main;
         final Size size;
         final Range<Integer> range;
-        Mode(String id, CameraCharacteristics c, Size size, Range<Integer> range, boolean fast) {
+        Mode(String id, CameraCharacteristics c, Size size, Range<Integer> range, boolean fast, boolean firstOnSide, float mainSideFocal) {
             this.id=id;
             this.size=size;
             this.range=range;
@@ -33,8 +33,11 @@ final class Capture {
             sensor=c.get(CameraCharacteristics.SENSOR_ORIENTATION);
             front=c.get(CameraCharacteristics.LENS_FACING)==CameraCharacteristics.LENS_FACING_FRONT;
             float[] focal=c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
-            lens=(front?"Front":"Rear")+" "+id+(focal!=null && focal.length>0?
-                String.format(Locale.US,"  ·  %.1f mm",focal[0]):"");
+            float f=(focal!=null && focal.length>0)?focal[0]:0f;
+            String role=CaptureMath.lensRole(firstOnSide,f,mainSideFocal);
+            this.main="Main".equals(role);
+            String base=(front?"Front":"Rear")+" "+id+(role.isEmpty()?"":" ("+role+")");
+            lens=base+(f>0f?String.format(Locale.US,"  ·  %.1f mm",f):"");
         }
         int fps(){return range.getUpper();}
         int rotation(int physical){return (sensor+(front?-physical:physical)+360)%360;}
@@ -43,12 +46,25 @@ final class Capture {
 
     static List<Mode> modes(CameraManager manager) throws CameraAccessException {
         List<Mode> modes=new ArrayList<>();
+        String firstRearId=null, firstFrontId=null;
+        float mainRearFocal=0f, mainFrontFocal=0f;
+        for(String id:manager.getCameraIdList()){
+            CameraCharacteristics c=manager.getCameraCharacteristics(id);
+            boolean isFront=c.get(CameraCharacteristics.LENS_FACING)==CameraCharacteristics.LENS_FACING_FRONT;
+            float[] focal=c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+            float f=(focal!=null && focal.length>0)?focal[0]:0f;
+            if(!isFront && firstRearId==null){firstRearId=id;mainRearFocal=f;}
+            if(isFront && firstFrontId==null){firstFrontId=id;mainFrontFocal=f;}
+        }
         for(String id:manager.getCameraIdList()){
             CameraCharacteristics c=manager.getCameraCharacteristics(id);
             StreamConfigurationMap map=c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
             if(map==null)continue;
             Size[] enc=map.getOutputSizes(MediaCodec.class), view=map.getOutputSizes(SurfaceTexture.class);
             if(enc==null || view==null)continue;
+            boolean isFront=c.get(CameraCharacteristics.LENS_FACING)==CameraCharacteristics.LENS_FACING_FRONT;
+            boolean firstOnSide=id.equals(isFront?firstFrontId:firstRearId);
+            float mainSideFocal=isFront?mainFrontFocal:mainRearFocal;
             boolean high=false;
             for(int cap:c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES))
                 high |= cap==CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO;
@@ -62,7 +78,7 @@ final class Capture {
                         for(int i=0;i<ranges.length;i++){pairs[i][0]=ranges[i].getLower();pairs[i][1]=ranges[i].getUpper();}
                         for(int targetFps:new int[]{240,120}){
                             int lower=CaptureMath.pickHighSpeedLower(pairs,targetFps);
-                            if(lower>0)modes.add(new Mode(id,c,size,new Range<>(lower,targetFps),true));
+                            if(lower>0)modes.add(new Mode(id,c,size,new Range<>(lower,targetFps),true,firstOnSide,mainSideFocal));
                         }
                     }catch(IllegalArgumentException ignored){}
                 }
@@ -74,12 +90,13 @@ final class Capture {
                         if(r.getUpper()==fps && min*fps<=1_050_000_000L &&
                             (best==null||best.getLower()<r.getLower()))best=r;
                     }
-                    if(best!=null)modes.add(new Mode(id,c,size,best,false));
+                    if(best!=null)modes.add(new Mode(id,c,size,best,false,firstOnSide,mainSideFocal));
                 }
             }
         }
         // Prefer the main rear camera, 240 fps then 120 fps if exposed, then a sustainable regular rate.
         modes.sort(Comparator.comparingInt((Mode m)->m.front?1:0)
+            .thenComparingInt(m->m.main?0:1)
             .thenComparingInt(m->CaptureMath.fpsRank(m.fps()))
             .thenComparingInt(m->-m.size.getHeight()));
         return modes;
@@ -225,9 +242,13 @@ final class Capture {
             remaining=(int)Math.max(0,Math.ceil((until-buffer.now())/1e6));
         }
         boolean brief=shortSquare;
+        int actualFps=buffer.rate();
         String text=remaining>0?"Shot detected  ·  "+remaining+"s left":
             buffer.ready(brief)?"Ready":"Buffering  "+buffer.duration()/1_000_000+" / "+(brief?"3.6":"10.6")+"s";
-        events.state(this,text+"  ·  "+mode.size.getHeight()+"p  ·  "+buffer.rate()+" fps",buffer.ready(brief),remaining);
+        String hud=text+"  ·  "+mode.size.getHeight()+"p  ·  "+actualFps+" fps";
+        if(remaining==0 && CaptureMath.isThrottled(mode.fast,mode.fps(),actualFps,buffer.duration()))
+            hud+="  ·  "+CaptureMath.throttleHint(mode.fps());
+        events.state(this,hud,buffer.ready(brief),remaining);
     }
 
     void save(JSONObject meta,int degrees,boolean brief){

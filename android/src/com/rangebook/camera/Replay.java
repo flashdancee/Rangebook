@@ -22,8 +22,7 @@ final class Replay {
     private final SeekBar seek;
     private final Button play,expand;
     private Button speed;
-    private final Button impactButton,lineTool,circleTool,undoTool,clearTool;
-    private final OverlayModel overlays=new OverlayModel();
+    private final Button impactButton;
     private final StringBuilder clockBuf=new StringBuilder(10);
     private final ReplayMath range=new ReplayMath();
     private final Handler handler=new Handler(Looper.getMainLooper());
@@ -153,20 +152,6 @@ final class Replay {
         speed.setContentDescription("Replay speed");
         for(Button b:new Button[]{play,step(-1),step(1),speed})a.add(transport,b,1,44);
         controls.addView(transport);
-        LinearLayout drawRow=a.line(true);
-        lineTool=a.button("Line",Color.WHITE,()->toggleTool(OverlayModel.Tool.LINE));
-        lineTool.setContentDescription("Draw swing plane line");
-        circleTool=a.button("Circle",Color.WHITE,()->toggleTool(OverlayModel.Tool.CIRCLE));
-        circleTool.setContentDescription("Draw head reference circle");
-        undoTool=a.button("Undo",Color.WHITE,()->{
-            if(overlays.undo())refreshOverlays();
-        });
-        clearTool=a.button("Clear",PAPER,()->{
-            if(overlays.clear())refreshOverlays();
-        });
-        for(Button b:new Button[]{lineTool,circleTool,undoTool,clearTool})a.add(drawRow,b,1,42);
-        controls.addView(drawRow);
-        syncOverlayButtons();
         impactButton=a.button("Jump to impact",PAPER,()->jump(tracks[0].hit));
         impactButton.setVisibility(View.GONE);
         if(tracks.length==1){
@@ -180,7 +165,6 @@ final class Replay {
         }
         hint=a.text("",12,MUTED);
         controls.addView(hint);
-        if(hub.enabled)a.add(controls,a.button(shots.length==1?"Analyse swing with AI":"Compare with AI",INK,this::analyse),0,48);
         for(Player t:tracks){
             JSONObject s=shots[t.index];
             LinearLayout label=a.line(true);
@@ -189,15 +173,46 @@ final class Replay {
             controls.addView(label);
             JSONObject m=s.optJSONObject("monitor");
             if(m!=null){
-                LinearLayout metrics=a.line(true);
-                metric(metrics,"Ball speed",fmt(m.optDouble("speed")/.44704)+" mph");
-                metric(metrics,"Launch",fmt(m.optDouble("vla"))+"°");
-                if(m.has("axis")){
-                    double axis=m.optDouble("axis");
-                    metric(metrics,"Spin axis",fmt(Math.abs(axis))+"°"+(axis==0?"":axis>0?" R":" L"));
-                }else metric(metrics,"Start",fmt(m.optDouble("hla"))+"°");
-                controls.addView(metrics);
-                if(m.has("path")||m.has("face")||m.has("attack")||m.has("loft")||m.has("clubSpeed")||m.has("smash")){
+                LinearLayout ballCard=a.line(false);
+                android.graphics.drawable.GradientDrawable bBg=new android.graphics.drawable.GradientDrawable();
+                bBg.setCornerRadius(a.dp(12));
+                bBg.setColor(SURFACE);
+                bBg.setStroke(a.dp(1),BORDER);
+                ballCard.setBackground(bBg);
+                ballCard.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));
+                ballCard.addView(hub.caption("BALL FLIGHT  ·  LAUNCH MONITOR"));
+                double speedMps=m.optDouble("speed",Double.NaN);
+                double vla=m.optDouble("vla",Double.NaN);
+                double hla=m.optDouble("hla",0);
+                double spin=m.has("spin")?m.optDouble("spin",Double.NaN):Double.NaN;
+                double axis=m.has("axis")?m.optDouble("axis",Double.NaN):Double.NaN;
+                double[] fl=(Double.isFinite(speedMps)&&Double.isFinite(vla)&&Double.isFinite(spin)&&Double.isFinite(axis))
+                    ?TrainingMath.flight(speedMps,vla,hla,spin,axis):null;
+                LinearLayout br1=a.line(true);
+                metric(br1,"Ball speed",Double.isFinite(speedMps)?fmt(speedMps/.44704)+" mph":"—");
+                metric(br1,"Carry",fl!=null?Math.round(fl[0])+" yd":"—");
+                metric(br1,"Offline",fl!=null?TrainingMath.side(fl[1]):"—");
+                ballCard.addView(br1);
+                LinearLayout br2=a.line(true);
+                metric(br2,"Launch (VLA)",Double.isFinite(vla)?fmt(vla)+"°":"—");
+                String startStr=m.has("hla")?(Math.abs(hla)<0.05?"0.0°":fmt(Math.abs(hla))+"°"+(hla>0?" R":" L")):"—";
+                metric(br2,"Start (HLA)",startStr);
+                metric(br2,"Total spin",Double.isFinite(spin)?String.format(Locale.US,"%,d rpm",Math.round(spin)):"—");
+                ballCard.addView(br2);
+                if(m.has("back")||m.has("side")||m.has("axis")){
+                    LinearLayout br3=a.line(true);
+                    metric(br3,"Backspin",m.has("back")?String.format(Locale.US,"%,d rpm",m.optInt("back")):"—");
+                    String sideStr="—";
+                    if(m.has("side")){
+                        int sideVal=m.optInt("side");
+                        sideStr=sideVal==0?"0 rpm":String.format(Locale.US,"%,d %s",Math.abs(sideVal),sideVal>0?"R":"L");
+                    }
+                    metric(br3,"Sidespin",sideStr);
+                    metric(br3,"Spin axis",Double.isFinite(axis)?(fmt(Math.abs(axis))+"°"+(Math.abs(axis)<0.05?"":axis>0?" R":" L")):"—");
+                    ballCard.addView(br3);
+                }
+                a.add(controls,ballCard,0,-2);
+                if(m.has("path")||m.has("face")||m.has("faceToPath")||m.has("attack")||m.has("loft")||m.has("clubSpeed")||m.has("smash")||m.has("impactH")||m.has("impactV")){
                     String hand=s.optString("hand",a.left()?"LH":"RH");
                     LinearLayout clubCard=a.line(false);
                     android.graphics.drawable.GradientDrawable cBg=new android.graphics.drawable.GradientDrawable();
@@ -206,13 +221,17 @@ final class Replay {
                     cBg.setStroke(a.dp(1),BORDER);
                     clubCard.setBackground(cBg);
                     clubCard.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));
-                    clubCard.addView(hub.caption("CLUB DELIVERY  ·  STICKER DATA"));
+                    String csrc=m.optString("clubSpeedSource");
+                    boolean hasSticker=m.has("path")||m.has("face")||m.has("attack")||m.has("loft");
+                    String cTitle=hasSticker?(csrc.isEmpty()?"CLUB DELIVERY  ·  STICKER DATA":"CLUB DELIVERY  ·  STICKER + CAMERA")
+                        :("CLUB DELIVERY  ·  "+(csrc.isEmpty()?"LAUNCH MONITOR":csrc.toUpperCase(Locale.US)));
+                    clubCard.addView(hub.caption(cTitle));
                     LinearLayout r1=a.line(true);
                     metric(r1,"Club path",CoachPhysics.formatPath(m.optDouble("path",Double.NaN),hand));
                     double ftp=m.has("faceToPath")?m.optDouble("faceToPath",Double.NaN):
                         (m.has("face")&&m.has("path")?m.optDouble("face")-m.optDouble("path"):Double.NaN);
                     metric(r1,"Face to path",CoachPhysics.formatFace(ftp,hand));
-                    metric(r1,"Attack angle",CoachPhysics.formatAoA(m.optDouble("attack",Double.NaN)));
+                    metric(r1,"Attack (AoA)",CoachPhysics.formatAoA(m.optDouble("attack",Double.NaN)));
                     clubCard.addView(r1);
                     LinearLayout r2=a.line(true);
                     metric(r2,"Face angle",CoachPhysics.formatFace(m.optDouble("face",Double.NaN),hand));
@@ -233,6 +252,43 @@ final class Replay {
             t.detail=a.text("",13,INK);
             controls.addView(t.detail);
         }
+        if(shots.length==1 && shots[0].optDouble("fps",0)>=100 && "Face on".equalsIgnoreCase(shots[0].optString("view"))){
+            JSONObject sm=shots[0].optJSONObject("monitor");
+            if(sm==null||!sm.has("clubSpeed")){
+                Button[] measureBtn=new Button[1];
+                measureBtn[0]=a.button("Measure club speed (240fps math)",SURFACE2,()->{
+                    measureBtn[0].setEnabled(false);
+                    measureBtn[0].setText("Analyzing impact frames…");
+                    JSONObject s0=shots[0];
+                    String sid=s0.optString("id");
+                    int shotOwner=hub.owner;
+                    boolean lh="LH".equalsIgnoreCase(s0.optString("hand",a.left()?"LH":"RH"));
+                    double approx=s0.has("impact")?s0.optDouble("impact",-1):-1;
+                    double lmSpd=sm!=null?sm.optDouble("speed",Double.NaN):Double.NaN;
+                    MainActivity.files.execute(()->{
+                        ClubSpeedMath.Result res=null;
+                        try{
+                            res=ClubSpeedTracker.analyze(a.phone.file(sid),approx,lh,lmSpd);
+                            if(res!=null)a.phone.updateClubSpeed(shotOwner,sid,res);
+                        }catch(Exception ignored){}
+                        final ClubSpeedMath.Result found=res;
+                        handler.post(()->{
+                            if(closed)return;
+                            if(found==null){
+                                measureBtn[0].setEnabled(true);
+                                measureBtn[0].setText("Measure club speed (no orange sticker found)");
+                                return;
+                            }
+                            String smTxt=Double.isFinite(found.smash)?String.format(Locale.US,"  ·  %.2f smash",found.smash):"";
+                            measureBtn[0].setText(String.format(Locale.US,"Club speed: %.1f mph%s",found.clubSpeedMph(),smTxt));
+                            a.localChanged();
+                        });
+                    });
+                });
+                a.add(controls,measureBtn[0],0,46);
+            }
+        }
+        if(hub.enabled)a.add(controls,a.button(shots.length==1?"Analyse swing with AI":"Compare with AI",INK,this::analyse),0,48);
         controls.addView(a.text("Impact changes apply to this replay and its coach preview only. Frame steps use average fps.",12,MUTED));
         if(shots.length==1&&shots[0].has("monitor")&&!shots[0].optBoolean("course"))
             a.add(controls,a.button("Shot consistency",Color.WHITE,()->{
@@ -253,35 +309,6 @@ final class Replay {
             ()->jump(ReplayMath.frame(position,shots[0].optDouble("fps"),direction)));
         b.setContentDescription(direction<0?"Previous frame":"Next frame");
         return b;
-    }
-    private void toggleTool(OverlayModel.Tool choice){
-        takeOver();
-        overlays.toggle(choice);
-        syncOverlayButtons();
-    }
-    private void refreshOverlays(){
-        for(Player t:tracks)t.overlay.invalidate();
-        syncOverlayButtons();
-    }
-    private void styleTool(Button b,boolean active){
-        b.setSelected(active);
-        b.setTextColor(active?DARK_TXT:INK);
-        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-        bg.setColor(active?GREEN:SURFACE2);
-        bg.setCornerRadius(a.dp(12));
-        if(!active)bg.setStroke(a.dp(1),BORDER);
-        b.setBackground(new android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x38c8f558),bg,null));
-    }
-    private void syncOverlayButtons(){
-        OverlayModel.Tool tool=overlays.tool();
-        styleTool(lineTool,tool==OverlayModel.Tool.LINE);
-        styleTool(circleTool,tool==OverlayModel.Tool.CIRCLE);
-        boolean hasShapes=!overlays.isEmpty();
-        undoTool.setEnabled(hasShapes);
-        clearTool.setEnabled(hasShapes);
-        undoTool.setAlpha(hasShapes?1f:.42f);
-        clearTool.setAlpha(hasShapes?1f:.42f);
     }
     private String formatClock(int ms){
         int clamped=Math.max(0,ms);
@@ -444,7 +471,6 @@ final class Replay {
         final MediaPlayer media=new MediaPlayer();
         final FrameLayout stage=new FrameLayout(a),picture=new FrameLayout(a);
         final TextureView texture=new TextureView(a);
-        final ReplayOverlay overlay;
         int hit=-1;
         Surface surface;
         TextView detail;
@@ -456,8 +482,6 @@ final class Replay {
             JSONObject s=shots[index];
             texture.setSurfaceTextureListener(this);
             picture.addView(texture);
-            overlay=new ReplayOverlay(a,overlays,index,Replay.this::syncOverlayButtons);
-            picture.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
             picture.setOnClickListener(v->toggle());
             stage.addView(picture);
             TextView label=a.text((shots.length==2?letter()+"   ·   ":"")+s.optString("view"),12,INK);
