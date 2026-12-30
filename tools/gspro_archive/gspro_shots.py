@@ -85,6 +85,20 @@ CREATE TABLE IF NOT EXISTS shots (
     vertical_impact_mm REAL,
     horizontal_impact_mm REAL,
     closure_rate_dps REAL,
+    round_id INTEGER,
+    user_guid TEXT,
+    hole_par INTEGER,
+    hole_result INTEGER,
+    shot_result INTEGER,
+    starting_surface INTEGER,
+    ending_surface INTEGER,
+    distance_to_pin_m REAL,
+    is_putt INTEGER,
+    is_gimme INTEGER,
+    is_holed INTEGER,
+    water_hit INTEGER,
+    leaves_hit INTEGER,
+    hit_flag INTEGER,
     imported_at TEXT NOT NULL,
     FOREIGN KEY (session_id) REFERENCES sessions(session_id)
 );
@@ -92,6 +106,38 @@ CREATE TABLE IF NOT EXISTS shots (
 CREATE INDEX IF NOT EXISTS idx_shots_player_time ON shots(player, shot_at);
 CREATE INDEX IF NOT EXISTS idx_shots_player_mode_club ON shots(player, mode, club);
 CREATE INDEX IF NOT EXISTS idx_shots_session ON shots(session_id);
+
+CREATE TABLE IF NOT EXISTS round_handicaps (
+    hcp_id INTEGER PRIMARY KEY,
+    user_guid TEXT NOT NULL,
+    player TEXT NOT NULL,
+    round_id INTEGER,
+    created_at TEXT,
+    course_code TEXT,
+    course_name TEXT,
+    course_par INTEGER,
+    course_difficulty INTEGER,
+    round_handicap REAL,
+    calculated_handicap REAL,
+    number_of_players INTEGER,
+    active_hole INTEGER,
+    round_status INTEGER,
+    is_glitch INTEGER NOT NULL DEFAULT 0,
+    imported_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_round_handicaps_player_time ON round_handicaps(player, created_at);
+
+CREATE TABLE IF NOT EXISTS skills_tests (
+    skills_id INTEGER PRIMARY KEY,
+    player TEXT NOT NULL,
+    session_at TEXT,
+    hcp REAL,
+    metric INTEGER,
+    score REAL,
+    target_data TEXT,
+    imported_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS sync_state (
     file_path TEXT PRIMARY KEY,
@@ -141,6 +187,20 @@ EXPORT_COLUMNS = [
     "vertical_impact_mm",
     "horizontal_impact_mm",
     "closure_rate_dps",
+    "round_id",
+    "user_guid",
+    "hole_par",
+    "hole_result",
+    "shot_result",
+    "starting_surface",
+    "ending_surface",
+    "distance_to_pin_m",
+    "is_putt",
+    "is_gimme",
+    "is_holed",
+    "water_hit",
+    "leaves_hit",
+    "hit_flag",
 ]
 
 # Matches e.g. "Monday, Dec 28, 2026 (18:25)"
@@ -177,6 +237,29 @@ def open_db(db_path: Path) -> sqlite3.Connection:
             WHERE handedness IS NULL AND player_source = 'explicit'
             """
         )
+        conn.commit()
+    extra_cols = [
+        ("round_id", "INTEGER"),
+        ("user_guid", "TEXT"),
+        ("hole_par", "INTEGER"),
+        ("hole_result", "INTEGER"),
+        ("shot_result", "INTEGER"),
+        ("starting_surface", "INTEGER"),
+        ("ending_surface", "INTEGER"),
+        ("distance_to_pin_m", "REAL"),
+        ("is_putt", "INTEGER"),
+        ("is_gimme", "INTEGER"),
+        ("is_holed", "INTEGER"),
+        ("water_hit", "INTEGER"),
+        ("leaves_hit", "INTEGER"),
+        ("hit_flag", "INTEGER"),
+    ]
+    added_any = False
+    for col_name, col_type in extra_cols:
+        if col_name not in cols:
+            conn.execute(f"ALTER TABLE shots ADD COLUMN {col_name} {col_type}")
+            added_any = True
+    if added_any:
         conn.commit()
     return conn
 
@@ -776,6 +859,86 @@ def import_jsonl_file(conn: sqlite3.Connection, jsonl_path: Path) -> dict:
                 except json.JSONDecodeError:
                     invalid += 1
                     continue
+                rec_type = str(rec.get("record_type") or "shot").strip().lower()
+
+                if rec_type == "round_handicap":
+                    hcp_id = rec.get("hcp_id")
+                    if hcp_id is None:
+                        invalid += 1
+                        continue
+                    player = str(rec.get("player") or "Miles").strip() or "Miles"
+                    upsert_player(conn, player, None)
+                    rh = rec.get("round_handicap")
+                    is_glitch = 1 if (rh is None or float(rh) < -10.0 or float(rh) > 54.0) else 0
+                    cur = conn.execute(
+                        """
+                        INSERT INTO round_handicaps(
+                            hcp_id, user_guid, player, round_id, created_at,
+                            course_code, course_name, course_par, course_difficulty,
+                            round_handicap, calculated_handicap, number_of_players,
+                            active_hole, round_status, is_glitch, imported_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(hcp_id) DO UPDATE SET
+                            player = excluded.player,
+                            course_name = COALESCE(excluded.course_name, round_handicaps.course_name),
+                            course_par = COALESCE(excluded.course_par, round_handicaps.course_par),
+                            is_glitch = excluded.is_glitch
+                        """,
+                        (
+                            int(hcp_id),
+                            str(rec.get("user_guid") or ""),
+                            player,
+                            rec.get("round_id"),
+                            rec.get("created_at"),
+                            rec.get("course_code"),
+                            rec.get("course_name"),
+                            rec.get("course_par"),
+                            rec.get("course_difficulty"),
+                            rh,
+                            rec.get("calculated_handicap"),
+                            rec.get("number_of_players"),
+                            rec.get("active_hole"),
+                            rec.get("round_status"),
+                            is_glitch,
+                            now_iso,
+                        ),
+                    )
+                    if cur.rowcount == 1:
+                        inserted += 1
+                    else:
+                        skipped += 1
+                    continue
+
+                if rec_type == "skills_test":
+                    skills_id = rec.get("skills_id")
+                    if skills_id is None:
+                        invalid += 1
+                        continue
+                    player = str(rec.get("player") or "Miles").strip() or "Miles"
+                    upsert_player(conn, player, None)
+                    cur = conn.execute(
+                        """
+                        INSERT OR IGNORE INTO skills_tests(
+                            skills_id, player, session_at, hcp, metric, score, target_data, imported_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            int(skills_id),
+                            player,
+                            rec.get("session_at"),
+                            rec.get("hcp"),
+                            rec.get("metric"),
+                            rec.get("score"),
+                            rec.get("target_data"),
+                            now_iso,
+                        ),
+                    )
+                    if cur.rowcount == 1:
+                        inserted += 1
+                    else:
+                        skipped += 1
+                    continue
+
                 shot_key = str(rec.get("shot_key") or "").strip()
                 if not shot_key:
                     invalid += 1
@@ -832,6 +995,9 @@ def import_jsonl_file(conn: sqlite3.Connection, jsonl_path: Path) -> dict:
                         spin_axis_deg, side_spin_rpm, has_club_data, club_aoa_deg, club_path_deg,
                         face_to_path_deg, face_to_target_deg, club_lie_deg, club_loft_deg,
                         speed_at_impact_mph, vertical_impact_mm, horizontal_impact_mm, closure_rate_dps,
+                        round_id, user_guid, hole_par, hole_result, shot_result,
+                        starting_surface, ending_surface, distance_to_pin_m,
+                        is_putt, is_gimme, is_holed, water_hit, leaves_hit, hit_flag,
                         imported_at
                     ) VALUES (
                         ?, ?, ?, ?, ?, ?, ?, ?,
@@ -841,6 +1007,9 @@ def import_jsonl_file(conn: sqlite3.Connection, jsonl_path: Path) -> dict:
                         ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?,
+                        ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?,
                         ?
                     )
                     """,
@@ -885,6 +1054,20 @@ def import_jsonl_file(conn: sqlite3.Connection, jsonl_path: Path) -> dict:
                         rec.get("vertical_impact_mm"),
                         rec.get("horizontal_impact_mm"),
                         rec.get("closure_rate_dps"),
+                        rec.get("round_id"),
+                        rec.get("user_guid"),
+                        rec.get("hole_par"),
+                        rec.get("hole_result"),
+                        rec.get("shot_result"),
+                        rec.get("starting_surface"),
+                        rec.get("ending_surface"),
+                        rec.get("distance_to_pin_m"),
+                        rec.get("is_putt"),
+                        rec.get("is_gimme"),
+                        rec.get("is_holed"),
+                        rec.get("water_hit"),
+                        rec.get("leaves_hit"),
+                        rec.get("hit_flag"),
                         now_iso,
                     ),
                 )
@@ -1106,6 +1289,129 @@ def club_stats(
     return summary
 
 
+def compute_whs_index(differentials: list[float]) -> Optional[float]:
+    """Compute a clean WHS Handicap Index from the most recent up to 20 round differentials."""
+    recent = [float(d) for d in differentials[:20] if d is not None]
+    n = len(recent)
+    if n == 0:
+        return None
+    # Standard WHS Best-N-of-Last-20 count
+    if n >= 20:
+        k = 8
+    elif n == 19:
+        k = 7
+    elif n >= 17:
+        k = 6
+    elif n >= 15:
+        k = 5
+    elif n >= 12:
+        k = 4
+    elif n >= 9:
+        k = 3
+    elif n >= 6:
+        k = 2
+    else:
+        k = 1
+    best = sorted(recent)[:k]
+    return round(sum(best) / len(best), 1)
+
+
+def handicap_summary(
+    conn: sqlite3.Connection,
+    player: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    limit: int = 60,
+) -> dict:
+    clauses = []
+    params: list = []
+    if player:
+        clauses.append("LOWER(player) = LOWER(?)")
+        params.append(player)
+    if date_from:
+        clauses.append("substr(created_at, 1, 10) >= ?")
+        params.append(date_from[:10])
+    if date_to:
+        clauses.append("substr(created_at, 1, 10) <= ?")
+        params.append(date_to[:10])
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            f"""
+            SELECT hcp_id, user_guid, player, round_id, created_at,
+                   course_code, course_name, course_par, course_difficulty,
+                   round_handicap, calculated_handicap, number_of_players,
+                   active_hole, round_status, is_glitch
+            FROM round_handicaps
+            {where}
+            ORDER BY created_at DESC, hcp_id DESC
+            """,
+            params,
+        )
+    ]
+    by_player: dict[str, list[dict]] = {}
+    for r in rows:
+        by_player.setdefault(r["player"], []).append(r)
+
+    player_summaries = []
+    for pname, items in by_player.items():
+        clean = [x for x in items if not x["is_glitch"] and x["round_handicap"] is not None]
+        glitches = [x for x in items if x["is_glitch"]]
+        diffs = [float(x["round_handicap"]) for x in clean]
+        recent20 = diffs[:20]
+        whs = compute_whs_index(diffs)
+        avg20 = round(sum(recent20) / len(recent20), 1) if recent20 else None
+        best_row = min(clean, key=lambda x: float(x["round_handicap"])) if clean else None
+        player_summaries.append(
+            {
+                "player": pname,
+                "clean_whs_index": whs,
+                "avg_diff_20": avg20,
+                "best_diff": round(float(best_row["round_handicap"]), 1) if best_row else None,
+                "best_course": best_row["course_name"] if best_row else None,
+                "best_date": (best_row["created_at"] or "")[:10] if best_row else None,
+                "gspro_raw_index": round(float(items[0]["calculated_handicap"]), 1)
+                if items and items[0]["calculated_handicap"] is not None
+                else None,
+                "clean_rounds": len(clean),
+                "glitch_rounds": len(glitches),
+                "latest_date": (items[0]["created_at"] or "")[:10] if items else None,
+            }
+        )
+    player_summaries.sort(key=lambda d: (-d["clean_rounds"], d["player"]))
+    return {
+        "players": player_summaries,
+        "rounds": rows[:limit],
+        "total_rounds": len(rows),
+    }
+
+
+def list_skills_tests(
+    conn: sqlite3.Connection,
+    player: Optional[str] = None,
+    limit: int = 50,
+) -> list[dict]:
+    clauses = []
+    params: list = []
+    if player:
+        clauses.append("LOWER(player) = LOWER(?)")
+        params.append(player)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.append(limit)
+    rows = conn.execute(
+        f"""
+        SELECT skills_id, player, session_at, hcp, metric, score, target_data
+        FROM skills_tests
+        {where}
+        ORDER BY session_at DESC, skills_id DESC
+        LIMIT ?
+        """,
+        params,
+    )
+    return [dict(r) for r in rows]
+
+
 def fmt(val: Optional[float], suffix: str = "") -> str:
     return "-" if val is None else f"{val:.1f}{suffix}"
 
@@ -1146,6 +1452,10 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     p_sync = sub.add_parser("sync-nas", help="Sync live JSONL shot logs from NAS inbox and refresh NAS clean CSV")
     p_sync.add_argument("--nas", type=Path, default=DEFAULT_NAS_DIR, help=f"NAS directory (default: {DEFAULT_NAS_DIR})")
+
+    p_hcp = sub.add_parser("handicap", help="Show WHS Handicap Index & recent round differentials")
+    p_hcp.add_argument("--player", help="Filter by player name")
+    p_hcp.add_argument("--limit", type=int, default=20)
 
     args = parser.parse_args(argv)
     conn = open_db(args.db)
@@ -1208,6 +1518,29 @@ def main(argv: Optional[list[str]] = None) -> int:
         if not args.no_export:
             total = export_clean_csv(conn, default_csv)
             print(f"Refreshed {total} shots -> {default_csv}")
+        return 0
+
+    if args.cmd == "handicap":
+        hsum = handicap_summary(conn, player=args.player, limit=args.limit)
+        if not hsum["players"]:
+            print("No round handicaps recorded yet.")
+            return 0
+        print(f"{'PLAYER':<14} {'WHS_IDX':>8} {'AVG20':>7} {'BEST':>7} {'GSPRO_RAW':>10} {'CLEAN':>6} {'GLITCH':>6}")
+        for p in hsum["players"]:
+            print(
+                f"{p['player']:<14} {fmt(p['clean_whs_index']):>8} {fmt(p['avg_diff_20']):>7} "
+                f"{fmt(p['best_diff']):>7} {fmt(p['gspro_raw_index']):>10} "
+                f"{p['clean_rounds']:>6} {p['glitch_rounds']:>6}"
+            )
+        print()
+        print(f"{'DATE':<10} {'PLAYER':<12} {'DIFF':>6} {'RAW':>6} {'PAR':>4} {'FLAG':<7} COURSE")
+        for r in hsum["rounds"]:
+            flag = "GLITCH" if r["is_glitch"] else "OK"
+            par = str(r["course_par"]) if r["course_par"] else "-"
+            print(
+                f"{(r['created_at'] or '')[:10]:<10} {r['player']:<12} {fmt(r['round_handicap']):>6} "
+                f"{fmt(r['calculated_handicap']):>6} {par:>4} {flag:<7} {r['course_name'] or r['course_code'] or ''}"
+            )
         return 0
 
     if args.cmd == "stats":

@@ -405,6 +405,7 @@ class GSProCollector:
         self.outbox_dir.mkdir(parents=True, exist_ok=True)
         self.state = self._load_state()
         self._course_map: dict[str, str] = {}
+        self._course_meta: dict[str, dict] = {}
         self._course_map_loaded_at = 0.0
         self._round_cache: list[dict] = []
         self._round_mtime = 0.0
@@ -419,6 +420,9 @@ class GSProCollector:
                 data.setdefault("last_shot_sig", "")
                 data.setdefault("range_session_id", "")
                 data.setdefault("range_last_at", "")
+                data.setdefault("last_hcp_id", 0)
+                data.setdefault("last_skills_id", 0)
+                data.setdefault("guid_players", {})
                 return data
             except Exception:
                 pass
@@ -427,6 +431,9 @@ class GSProCollector:
             "last_shot_sig": "",
             "range_session_id": "",
             "range_last_at": "",
+            "last_hcp_id": 0,
+            "last_skills_id": 0,
+            "guid_players": {},
         }
 
     def _save_state(self) -> None:
@@ -450,17 +457,36 @@ class GSProCollector:
         if self._course_map and (now - self._course_map_loaded_at) < 300:
             return
         try:
-            rows = conn.execute("SELECT CourseFolder, CourseKey, Name FROM CourseRepoCourse").fetchall()
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(CourseRepoCourse)").fetchall()}
+            has_par = "Par" in cols
+            has_diff = "Difficulty" in cols
+            sel = "CourseFolder, CourseKey, Name"
+            if has_par:
+                sel += ", Par"
+            if has_diff:
+                sel += ", Difficulty"
+            rows = conn.execute(f"SELECT {sel} FROM CourseRepoCourse").fetchall()
             cmap = {}
+            cmeta = {}
             for r in rows:
                 name = (r["Name"] or "").strip()
                 if not name:
                     continue
+                meta = {
+                    "name": name,
+                    "par": r["Par"] if has_par else None,
+                    "difficulty": r["Difficulty"] if has_diff else None,
+                }
                 if r["CourseFolder"]:
-                    cmap[r["CourseFolder"].strip().lower()] = name
+                    key = r["CourseFolder"].strip().lower()
+                    cmap[key] = name
+                    cmeta[key] = meta
                 if r["CourseKey"]:
-                    cmap[r["CourseKey"].strip().lower()] = name
+                    key = r["CourseKey"].strip().lower()
+                    cmap[key] = name
+                    cmeta[key] = meta
             self._course_map = cmap
+            self._course_meta = cmeta
             self._course_map_loaded_at = now
         except sqlite3.Error:
             pass
@@ -470,6 +496,178 @@ class GSProCollector:
         if not raw:
             return ""
         return self._course_map.get(raw.lower(), raw)
+
+    def _resolve_course_meta(self, course_key: str) -> dict:
+        raw = (course_key or "").strip()
+        if not raw:
+            return {"name": "", "par": None, "difficulty": None}
+        return self._course_meta.get(raw.lower(), {"name": raw, "par": None, "difficulty": None})
+
+    def _refresh_guid_players(self, conn: sqlite3.Connection) -> dict[str, str]:
+        gmap: dict[str, str] = dict(self.state.get("guid_players") or {})
+        changed = False
+        # 1. Exact mappings from currentRound.dat
+        for item in self._read_current_round():
+            if not isinstance(item, dict):
+                continue
+            ug = str(item.get("UserGuid") or "").strip().lower()
+            pn = str(item.get("PlayerName") or "").strip()
+            if ug and pn and gmap.get(ug) != pn:
+                gmap[ug] = pn
+                changed = True
+        # 2. Single-player rounds in PlayerGSPHCv1 JOIN Round
+        try:
+            rcols = {r[1] for r in conn.execute("PRAGMA table_info(Round)").fetchall()}
+            if "NumberOfPlayers" in rcols:
+                rows = conn.execute(
+                    """
+                    SELECT h.UserGuid, r.PlayerName, COUNT(*) AS cnt
+                    FROM PlayerGSPHCv1 h
+                    JOIN Round r ON r.ID = h.RoundID
+                    WHERE r.NumberOfPlayers = 1 AND r.PlayerName IS NOT NULL AND TRIM(r.PlayerName) != ''
+                    GROUP BY LOWER(h.UserGuid), r.PlayerName
+                    ORDER BY cnt DESC
+                    """
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT h.UserGuid, r.PlayerName, COUNT(*) AS cnt
+                    FROM PlayerGSPHCv1 h
+                    JOIN Round r ON r.ID = h.RoundID
+                    WHERE r.PlayerName IS NOT NULL AND TRIM(r.PlayerName) != ''
+                    GROUP BY LOWER(h.UserGuid), r.PlayerName
+                    ORDER BY cnt DESC
+                    """
+                ).fetchall()
+            for r in rows:
+                ug = str(r["UserGuid"] or "").strip().lower()
+                pn = str(r["PlayerName"] or "").strip()
+                if ug and pn and ug not in gmap:
+                    gmap[ug] = pn
+                    changed = True
+            # 3. Multiplayer-only GUIDs: pick a Round.PlayerName not already owned by another GUID
+            owned_names = {v.lower() for v in gmap.values()}
+            mp_rows = conn.execute(
+                """
+                SELECT LOWER(h.UserGuid) AS ug, r.PlayerName, COUNT(*) AS cnt
+                FROM PlayerGSPHCv1 h
+                JOIN Round r ON r.ID = h.RoundID
+                WHERE r.PlayerName IS NOT NULL AND TRIM(r.PlayerName) != ''
+                GROUP BY LOWER(h.UserGuid), r.PlayerName
+                ORDER BY cnt DESC
+                """
+            ).fetchall()
+            for r in mp_rows:
+                ug = str(r["ug"] or "").strip().lower()
+                pn = str(r["PlayerName"] or "").strip()
+                if ug and pn and ug not in gmap and pn.lower() not in owned_names:
+                    gmap[ug] = pn
+                    owned_names.add(pn.lower())
+                    changed = True
+        except sqlite3.Error:
+            pass
+        if changed:
+            self.state["guid_players"] = gmap
+            self._save_state()
+        return gmap
+
+    def _emit_aux_record(self, filename: str, record: dict) -> None:
+        out_file = self.outbox_dir / filename
+        with out_file.open("a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(record, separators=(",", ":")) + "\n")
+
+    def _poll_handicaps_and_skills(self, conn: sqlite3.Connection) -> int:
+        emitted = 0
+        gmap = self._refresh_guid_players(conn)
+
+        # A. PlayerGSPHCv1 + Round + CourseRepoCourse
+        last_hcp_id = int(self.state.get("last_hcp_id") or 0)
+        try:
+            rcols = {r[1] for r in conn.execute("PRAGMA table_info(Round)").fetchall()}
+            extra_r = []
+            for col in ("NumberOfPlayers", "ActiveHole", "RoundStatus"):
+                extra_r.append(f"r.{col}" if col in rcols else f"NULL AS {col}")
+            rows = conn.execute(
+                f"""
+                SELECT h.ID, h.UserGuid, h.RoundID, h.CreatedDate,
+                       h.RoundHandicap, h.CalculatedHandicap,
+                       r.PlayerName, r.CourseName, {", ".join(extra_r)}
+                FROM PlayerGSPHCv1 h
+                LEFT JOIN Round r ON r.ID = h.RoundID
+                WHERE h.ID > ?
+                ORDER BY h.ID ASC
+                """,
+                (last_hcp_id,),
+            ).fetchall()
+            max_id = last_hcp_id
+            for r in rows:
+                ug = str(r["UserGuid"] or "").strip().lower()
+                player = gmap.get(ug) or str(r["PlayerName"] or self.default_player).strip() or self.default_player
+                course_code = str(r["CourseName"] or "").strip()
+                cmeta = self._resolve_course_meta(course_code)
+                rec = {
+                    "schema": 2,
+                    "record_type": "round_handicap",
+                    "hcp_id": int(r["ID"]),
+                    "user_guid": ug,
+                    "player": player,
+                    "round_id": r["RoundID"],
+                    "created_at": normalize_timestamp(r["CreatedDate"]),
+                    "course_code": course_code,
+                    "course_name": cmeta["name"] or course_code,
+                    "course_par": cmeta["par"],
+                    "course_difficulty": cmeta["difficulty"],
+                    "round_handicap": round_opt(r["RoundHandicap"], 2),
+                    "calculated_handicap": round_opt(r["CalculatedHandicap"], 2),
+                    "number_of_players": r["NumberOfPlayers"],
+                    "active_hole": r["ActiveHole"],
+                    "round_status": r["RoundStatus"],
+                }
+                self._emit_aux_record("simpc_handicaps.jsonl", rec)
+                max_id = max(max_id, int(r["ID"]))
+                emitted += 1
+            if max_id > last_hcp_id:
+                self.state["last_hcp_id"] = max_id
+                self._save_state()
+        except sqlite3.Error:
+            pass
+
+        # B. SkillsTestApproachSessionDataDatabasePrepped
+        last_skills_id = int(self.state.get("last_skills_id") or 0)
+        try:
+            srows = conn.execute(
+                """
+                SELECT ID, PlayerName, date, hcp, Metric, score, TargetData
+                FROM SkillsTestApproachSessionDataDatabasePrepped
+                WHERE ID > ?
+                ORDER BY ID ASC
+                """,
+                (last_skills_id,),
+            ).fetchall()
+            max_sid = last_skills_id
+            for r in srows:
+                rec = {
+                    "schema": 2,
+                    "record_type": "skills_test",
+                    "skills_id": int(r["ID"]),
+                    "player": str(r["PlayerName"] or self.default_player).strip() or self.default_player,
+                    "session_at": normalize_timestamp(r["date"]),
+                    "hcp": round_opt(r["hcp"], 2),
+                    "metric": r["Metric"],
+                    "score": round_opt(r["score"], 2),
+                    "target_data": r["TargetData"],
+                }
+                self._emit_aux_record("simpc_skills.jsonl", rec)
+                max_sid = max(max_sid, int(r["ID"]))
+                emitted += 1
+            if max_sid > last_skills_id:
+                self.state["last_skills_id"] = max_sid
+                self._save_state()
+        except sqlite3.Error:
+            pass
+
+        return emitted
 
     def _read_current_round(self) -> list[dict]:
         if not self.round_path.exists():
@@ -652,19 +850,36 @@ class GSProCollector:
                                 )
                                 hole_raw = matched_cr.get("Hole")
                                 hole_num = (int(hole_raw) + 1) if isinstance(hole_raw, int) else None
+                                active_shot = matched_cr.get("activeShot") if isinstance(matched_cr.get("activeShot"), dict) else {}
+                                active_sd = active_shot.get("sd") if isinstance(active_shot.get("sd"), dict) else {}
+                                if metrics.get("distance_to_pin_m") is None and matched_cr.get("DistanceToPin") is not None:
+                                    metrics["distance_to_pin_m"] = round_opt(matched_cr.get("DistanceToPin"), 3)
                                 rec = {
-                                    "schema": 1,
+                                    "schema": 2,
+                                    "record_type": "shot",
                                     "shot_key": shot_key,
                                     "session_id": make_session_id("course", course_name, round_started_at, player),
                                     "mode": "course",
                                     "source": "gspro_live",
                                     "player": player,
                                     "player_source": "explicit",
+                                    "user_guid": str(matched_cr.get("UserGuid") or "").strip().lower() or None,
                                     "course_name": course_name,
                                     "round_id": round_id,
                                     "round_started_at": round_started_at,
                                     "shot_at": shot_at,
                                     "hole": hole_num,
+                                    "hole_par": matched_cr.get("HolePar"),
+                                    "hole_result": matched_cr.get("HoleResult"),
+                                    "shot_result": matched_cr.get("ShotResult"),
+                                    "starting_surface": matched_cr.get("StartingSurface"),
+                                    "ending_surface": matched_cr.get("EndingSurface"),
+                                    "is_putt": 1 if active_sd.get("isPutt") else 0,
+                                    "is_gimme": 1 if active_sd.get("isGimme") else 0,
+                                    "is_holed": 1 if active_sd.get("isHoled") else 0,
+                                    "water_hit": 1 if active_sd.get("waterhit") else 0,
+                                    "leaves_hit": 1 if active_sd.get("leavesHit") else 0,
+                                    "hit_flag": 1 if active_shot.get("HitTheFlag") else 0,
                                     "shot_number": matched_cr.get("HoleShot"),
                                     "global_shot_number": matched_cr.get("GlobalShotNumber"),
                                     **metrics,
@@ -693,6 +908,9 @@ class GSProCollector:
                                 emitted += 1
                     self.state["last_shot_sig"] = sig
                     self._save_state()
+
+            # 3. Capture new round handicaps (PlayerGSPHCv1) & Skills Test sessions
+            emitted += self._poll_handicaps_and_skills(conn)
         finally:
             conn.close()
 

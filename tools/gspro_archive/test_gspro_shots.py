@@ -208,18 +208,24 @@ class GsProShotsTest(unittest.TestCase):
             nas_dir = root / "nas_gspro_stats"
             nas_dir.mkdir()
 
-            # Build mock GSPro.db with DrivingRangeShot + LastShot + CourseRepoCourse + Round
+            # Build mock GSPro.db with DrivingRangeShot + LastShot + CourseRepoCourse + Round + PlayerGSPHCv1 + SkillsTest
             gdb = sqlite3.connect(str(gspro_dir / "GSPro.db"))
             gdb.executescript(
                 """
-                CREATE TABLE CourseRepoCourse (CourseKey TEXT, CourseFolder TEXT, Name TEXT);
-                CREATE TABLE Round (ID INTEGER PRIMARY KEY, PlayerName TEXT, DateCreated TEXT, CourseName TEXT);
+                CREATE TABLE CourseRepoCourse (CourseKey TEXT, CourseFolder TEXT, Name TEXT, Par INTEGER, Difficulty INTEGER);
+                CREATE TABLE Round (ID INTEGER PRIMARY KEY, PlayerName TEXT, DateCreated TEXT, CourseName TEXT, NumberOfPlayers INTEGER, ActiveHole INTEGER, RoundStatus INTEGER);
                 CREATE TABLE DrivingRangeShot (ID INTEGER PRIMARY KEY, DateCreated TEXT, ShotData TEXT, ShotCounter INTEGER);
                 CREATE TABLE LastShot (ID INTEGER PRIMARY KEY, DateCreated TEXT, ShotData TEXT, ShotCounter INTEGER);
+                CREATE TABLE PlayerGSPHCv1 (ID INTEGER PRIMARY KEY, UserGuid TEXT, RoundID INTEGER, CreatedDate TEXT, RoundHandicap REAL, CalculatedHandicap REAL);
+                CREATE TABLE SkillsTestApproachSessionDataDatabasePrepped (ID INTEGER PRIMARY KEY, PlayerName TEXT, date TEXT, hcp REAL, Metric INTEGER, score REAL, TargetData TEXT);
                 """
             )
-            gdb.execute("INSERT INTO CourseRepoCourse VALUES ('Conway', 'Conway_Farms_gsp', 'Conway Farms Golf Club')")
-            gdb.execute("INSERT INTO Round VALUES (189, 'Miles', '12/28/2026 6:25:11 PM', 'conway_farms_gsp')")
+            gdb.execute("INSERT INTO CourseRepoCourse VALUES ('Conway', 'Conway_Farms_gsp', 'Conway Farms Golf Club', 72, 3)")
+            gdb.execute("INSERT INTO Round VALUES (189, 'Miles', '12/28/2026 6:25:11 PM', 'conway_farms_gsp', 1, 18, 2)")
+            gdb.execute("INSERT INTO Round VALUES (190, 'Miles', '12/29/2026 1:00:00 PM', 'conway_farms_gsp', 1, 18, 2)")
+            gdb.execute("INSERT INTO PlayerGSPHCv1 VALUES (1, 'guid-miles', 189, '2026-12-28 19:30:00', 7.2, 7.2)")
+            gdb.execute("INSERT INTO PlayerGSPHCv1 VALUES (2, 'guid-miles', 190, '2026-12-29 14:00:00', -36.0, -14.4)")
+            gdb.execute("INSERT INTO SkillsTestApproachSessionDataDatabasePrepped VALUES (1, 'Miles', '2026-12-29 15:00:00', 12.1, 1, 84.5, '{}')")
             dr_payload = json.dumps({
                 "Carry": 175.4, "TotalDistance": 188.2, "BallSpeed": 124.5,
                 "BackSpin": 5100.0, "SideSpin": -450.0, "HLA": 1.2, "VLA": 16.5,
@@ -244,41 +250,78 @@ class GsProShotsTest(unittest.TestCase):
                     {
                         "ShotID": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
                         "PlayerName": "Nolan",
+                        "UserGuid": "guid-nolan",
                         "RoundID": 189,
                         "CourseKey": "Conway_Farms_gsp",
                         "Hole": 0,
+                        "HolePar": 4,
+                        "HoleResult": 3,
+                        "ShotResult": 1,
+                        "StartingSurface": 19,
+                        "EndingSurface": 1,
                         "HoleShot": 1,
                         "GlobalShotNumber": 1,
                         "BallSpeed": 138.2,
                         "DistanceToPin": 118.42,
+                        "activeShot": {
+                            "HitTheFlag": False,
+                            "sd": {
+                                "isPutt": False,
+                                "isGimme": False,
+                                "isHoled": False,
+                                "waterhit": False,
+                                "leavesHit": True,
+                            },
+                        },
                     }
                 ]),
                 encoding="utf-8",
             )
 
             collector = gc.GSProCollector(gspro_dir, local_dir, nas_dir, default_player="Miles")
-            self.assertEqual(collector.poll_once(), 2)
-            # Second poll must deduplicate both shots
+            self.assertEqual(collector.poll_once(), 5)  # 2 shots + 2 handicaps + 1 skills test
+            # Second poll must deduplicate everything
             self.assertEqual(collector.poll_once(), 0)
             sync_res = collector.sync_to_nas(force=True)
             self.assertTrue(sync_res["available"])
-            self.assertEqual(sync_res["synced"], 2)  # two distinct dates: 12-28 and 12-29
+            self.assertEqual(sync_res["synced"], 4)  # 2 shot dates + handicaps + skills
 
             # Now Linux archive ingests from NAS inbox
             linux_db = root / "linux_archive.db"
             conn = gs.open_db(linux_db)
             nas_res = gs.sync_nas_inbox(conn, nas_dir, local_csv=root / "local.csv")
-            self.assertEqual(nas_res["inserted"], 2)
+            self.assertEqual(nas_res["inserted"], 5)
             self.assertTrue((nas_dir / "exports" / "gspro_shots.csv").exists())
 
-            # Verify Course shot attribution (Nolan, Conway Farms, Hole 1, PeakHeight 105 ft -> 35 yd)
+            # Verify Course shot attribution & enriched context fields
             cs = conn.execute("SELECT * FROM shots WHERE shot_key = 'aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb'").fetchone()
             self.assertEqual(cs["player"], "Nolan")
+            self.assertEqual(cs["user_guid"], "guid-nolan")
+            self.assertEqual(cs["round_id"], 189)
             self.assertEqual(cs["mode"], "course")
             self.assertEqual(cs["course_name"], "Conway Farms Golf Club")
             self.assertEqual(cs["hole"], 1)
+            self.assertEqual(cs["hole_par"], 4)
+            self.assertEqual(cs["starting_surface"], 19)
+            self.assertEqual(cs["ending_surface"], 1)
+            self.assertAlmostEqual(cs["distance_to_pin_m"], 118.42)
+            self.assertEqual(cs["is_putt"], 0)
+            self.assertEqual(cs["leaves_hit"], 1)
             self.assertAlmostEqual(cs["peak_height_yd"], 35.0)
             self.assertEqual(cs["has_club_data"], 1)
+
+            # Verify Handicap summary filters out -36.0 glitch and computes clean WHS index = 7.2
+            hsum = gs.handicap_summary(conn, player="Miles")
+            self.assertEqual(len(hsum["players"]), 1)
+            self.assertAlmostEqual(hsum["players"][0]["clean_whs_index"], 7.2)
+            self.assertEqual(hsum["players"][0]["clean_rounds"], 1)
+            self.assertEqual(hsum["players"][0]["glitch_rounds"], 1)
+            self.assertEqual(hsum["players"][0]["best_course"], "Conway Farms Golf Club")
+
+            # Verify Skills Test ingested
+            stests = gs.list_skills_tests(conn, player="Miles")
+            self.assertEqual(len(stests), 1)
+            self.assertAlmostEqual(stests[0]["score"], 84.5)
 
             # Verify Driving Range shot (Miles default, PeakHeight 96 ft -> 32 yd)
             dr = conn.execute("SELECT * FROM shots WHERE mode = 'range'").fetchone()

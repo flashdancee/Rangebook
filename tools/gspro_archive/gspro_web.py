@@ -149,6 +149,11 @@ HTML_PAGE = r"""<!doctype html>
   .badge.default { background: #332714; color: var(--amber); }
   .badge.reassigned { background: #1c3142; color: #8ad0ff; }
   .badge.explicit { background: #1c2e26; color: var(--muted); }
+  .badge.glitch { background: #3b1c19; color: var(--warn); }
+  .section-head {
+    padding: 12px 14px; background: var(--surface2); border-bottom: 1px solid var(--border);
+    font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
   .inline-form { display: inline-flex; gap: 6px; align-items: center; }
   .hidden { display: none !important; }
   .muted { color: var(--muted); }
@@ -174,6 +179,7 @@ HTML_PAGE = r"""<!doctype html>
     <div class="card"><div class="kpi-label">Rounds &amp; Sessions</div><div class="kpi-val" id="kpiSessions">0</div><div class="kpi-sub" id="kpiModeSplit">-</div></div>
     <div class="card"><div class="kpi-label">Golfers</div><div class="kpi-val" id="kpiPlayers">0</div><div class="kpi-sub" id="kpiPlayerList">-</div></div>
     <div class="card"><div class="kpi-label">Club Sticker Shots</div><div class="kpi-val" id="kpiClubShots">0</div><div class="kpi-sub">AoA · Path · Face</div></div>
+    <div class="card"><div class="kpi-label">Sim Handicap (WHS)</div><div class="kpi-val" id="kpiHandicap">—</div><div class="kpi-sub" id="kpiHandicapSub">Best 8 of 20 clean</div></div>
   </section>
 
   <section class="card import-panel">
@@ -218,6 +224,7 @@ HTML_PAGE = r"""<!doctype html>
   <div class="toolbar">
     <div class="tabs" role="tablist">
       <button class="tab active" data-tab="stats" type="button" role="tab">Club Gapping &amp; Stats</button>
+      <button class="tab" data-tab="handicap" type="button" role="tab">Handicap &amp; Rounds</button>
       <button class="tab" data-tab="sessions" type="button" role="tab">Sessions &amp; Reassign</button>
       <button class="tab" data-tab="shots" type="button" role="tab">Recent Shots</button>
     </div>
@@ -245,6 +252,7 @@ HTML_PAGE = r"""<!doctype html>
   </div>
 
   <section id="panel-stats" class="table-wrap"></section>
+  <section id="panel-handicap" class="table-wrap hidden"></section>
   <section id="panel-sessions" class="table-wrap hidden"></section>
   <section id="panel-shots" class="table-wrap hidden"></section>
 </div>
@@ -390,8 +398,19 @@ async function loadAll() {
   $("kpiPlayers").textContent = String(state.players.length);
   $("kpiPlayerList").textContent = state.players.map((p) => `${p.name} (${p.shot_count})`).join(" · ") || "None yet";
   $("kpiClubShots").textContent = (data.totals.club_shots || 0).toLocaleString();
+  const hcpData = data.handicap || { players: [], rounds: [] };
+  const primaryHcp = hcpData.players && hcpData.players.length ? hcpData.players[0] : null;
+  if (primaryHcp && primaryHcp.clean_whs_index != null) {
+    $("kpiHandicap").textContent = fmt(primaryHcp.clean_whs_index, 1);
+    $("kpiHandicapSub").textContent =
+      `${primaryHcp.player} · Best ${fmt(primaryHcp.best_diff, 1)} (${primaryHcp.clean_rounds} rds)`;
+  } else {
+    $("kpiHandicap").textContent = "—";
+    $("kpiHandicapSub").textContent = "No handicap rounds yet";
+  }
 
   renderStats(data.club_stats || []);
+  renderHandicap(hcpData, data.skills_tests || []);
   renderSessions(data.sessions || []);
   renderShots(data.recent_shots || []);
 }
@@ -433,6 +452,102 @@ function renderStats(rows) {
     el("td", { className: "num", text: fmtDir(r.avg_aoa, "D", "U", "°") }),
   ])));
   wrap.replaceChildren(el("table", {}, [head, body]));
+}
+
+function renderHandicap(hcpData, skillsTests) {
+  const wrap = $("panel-handicap");
+  const players = hcpData.players || [];
+  const rounds = hcpData.rounds || [];
+  if (!players.length && !rounds.length && !skillsTests.length) {
+    wrap.replaceChildren(el("div", { className: "empty", text: "No GSPro round handicaps synced yet. Click Sync NAS Inbox once the Sim PC collector runs." }));
+    return;
+  }
+  const nodes = [];
+  if (players.length) {
+    nodes.push(el("div", { className: "section-head" }, [
+      el("span", { text: "Clean WHS Handicap Index (Glitched Rounds Filtered)" }),
+      el("span", { className: "muted", text: "Best 8 of last 20 clean differentials" }),
+    ]));
+    const pHead = el("thead", {}, [
+      el("tr", {}, [
+        el("th", { text: "Golfer" }),
+        el("th", { className: "num", text: "Clean WHS Index" }),
+        el("th", { className: "num", text: "Avg Diff (20)" }),
+        el("th", { className: "num", text: "Best Diff" }),
+        el("th", { text: "Best Course" }),
+        el("th", { className: "num", text: "GSPro Raw" }),
+        el("th", { className: "num", text: "Clean Rds" }),
+        el("th", { className: "num", text: "Glitches" }),
+      ]),
+    ]);
+    const pBody = el("tbody", {}, players.map((p) => el("tr", {}, [
+      el("td", {}, [el("strong", { text: p.player })]),
+      el("td", { className: "num", text: fmt(p.clean_whs_index, 1) }),
+      el("td", { className: "num", text: fmt(p.avg_diff_20, 1) }),
+      el("td", { className: "num", text: fmt(p.best_diff, 1) }),
+      el("td", { text: p.best_course ? `${p.best_course} (${p.best_date || ""})` : "—" }),
+      el("td", { className: "num muted", text: fmt(p.gspro_raw_index, 1) }),
+      el("td", { className: "num", text: String(p.clean_rounds) }),
+      el("td", { className: "num", text: String(p.glitch_rounds) }),
+    ])));
+    nodes.push(el("table", {}, [pHead, pBody]));
+  }
+
+  if (rounds.length) {
+    nodes.push(el("div", { className: "section-head" }, [
+      el("span", { text: `Completed Rounds (${rounds.length} shown)` }),
+      el("span", { className: "muted", text: "Source: GSPro PlayerGSPHCv1 + Round" }),
+    ]));
+    const rHead = el("thead", {}, [
+      el("tr", {}, [
+        el("th", { text: "Date" }),
+        el("th", { text: "Golfer" }),
+        el("th", { text: "Course" }),
+        el("th", { className: "num", text: "Par" }),
+        el("th", { className: "num", text: "Round Diff" }),
+        el("th", { className: "num", text: "GSPro Raw" }),
+        el("th", { text: "Status" }),
+      ]),
+    ]);
+    const rBody = el("tbody", {}, rounds.map((r) => el("tr", {}, [
+      el("td", { text: (r.created_at || "").slice(0, 10) || "—" }),
+      el("td", { text: r.player || "—" }),
+      el("td", { text: r.course_name || r.course_code || "—" }),
+      el("td", { className: "num", text: r.course_par ? String(r.course_par) : "—" }),
+      el("td", { className: "num", text: fmt(r.round_handicap, 1) }),
+      el("td", { className: "num muted", text: fmt(r.calculated_handicap, 1) }),
+      el("td", {}, [
+        el("span", {
+          className: "badge " + (r.is_glitch ? "glitch" : "course"),
+          text: r.is_glitch ? "GLITCH" : "CLEAN",
+        }),
+      ]),
+    ])));
+    nodes.push(el("table", {}, [rHead, rBody]));
+  }
+
+  if (skillsTests.length) {
+    nodes.push(el("div", { className: "section-head" }, [
+      el("span", { text: `Skills Test / Combine Sessions (${skillsTests.length})` }),
+    ]));
+    const sHead = el("thead", {}, [
+      el("tr", {}, [
+        el("th", { text: "Date" }),
+        el("th", { text: "Golfer" }),
+        el("th", { className: "num", text: "Score" }),
+        el("th", { className: "num", text: "HCP" }),
+      ]),
+    ]);
+    const sBody = el("tbody", {}, skillsTests.map((s) => el("tr", {}, [
+      el("td", { text: (s.session_at || "").slice(0, 10) || "—" }),
+      el("td", { text: s.player || "—" }),
+      el("td", { className: "num", text: fmt(s.score, 1) }),
+      el("td", { className: "num", text: fmt(s.hcp, 1) }),
+    ])));
+    nodes.push(el("table", {}, [sHead, sBody]));
+  }
+
+  wrap.replaceChildren(...nodes);
 }
 
 function renderSessions(rows) {
@@ -971,7 +1086,7 @@ $("addPlayerBtn").addEventListener("click", async () => {
 function switchTab(tab) {
   state.activeTab = tab;
   document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  ["stats", "sessions", "shots"].forEach((t) => {
+  ["stats", "handicap", "sessions", "shots"].forEach((t) => {
     $("panel-" + t).classList.toggle("hidden", t !== state.activeTab);
   });
 }
@@ -1097,6 +1212,8 @@ def make_handler(db_path: Path, nas_dir: Path | None = None):
                             "totals": dict(row) if row else {},
                             "players": gs.list_players(conn),
                             "club_stats": gs.club_stats(conn, player=player, mode=mode, date_from=date_from, date_to=date_to),
+                            "handicap": gs.handicap_summary(conn, player=player, date_from=date_from, date_to=date_to),
+                            "skills_tests": gs.list_skills_tests(conn, player=player),
                             "sessions": [dict(r) for r in gs.list_sessions(conn, player=player, mode=mode, date_from=date_from, date_to=date_to, limit=100)],
                             "recent_shots": gs.recent_shots(
                                 conn,
