@@ -832,9 +832,7 @@ public final class MainActivity extends Activity implements Capture.Events, Laun
                 return;
             }
             int degrees=physical>=0?physical:(360-getDisplay().getRotation()*90)%360;
-            // GSPro PC relay arrives ~1.5-2.5s after impact, so use the full 10s lead window for Open Connect
-            boolean isOc=monitor!=null&&LaunchMonitor.DRIVER_OPEN_CONNECT.equals(monitor.driverId());
-            boolean brief=reading!=null&&shortSquare()&&!isOc;
+            boolean brief=reading!=null&&shortSquare();
             meta.put("window",brief?3:10);
             camera.post(()->c.save(meta,degrees,brief));
         }catch(Exception e){message("Couldn’t prepare swing.");}
@@ -851,7 +849,7 @@ public final class MainActivity extends Activity implements Capture.Events, Laun
                 final boolean shotLeft="LH".equalsIgnoreCase(meta.optString("hand"));
                 boolean isGspro=savedReading!=null&&savedReading.optString("source","").toLowerCase(Locale.ROOT).contains("gspro");
                 double leadSec=meta.optDouble("lead",0);
-                final double approxImpact=isGspro?(leadSec>2.5?leadSec-2.2:-1)
+                final double approxImpact=isGspro?(leadSec>0.8?leadSec-0.55:-1)
                     :(leadSec>1.2?leadSec-1.15:(leadSec>0.75?leadSec-0.45:-1));
                 final double lmBallSpeed=savedReading!=null?savedReading.optDouble("speed",Double.NaN):Double.NaN;
                 files.execute(()->{
