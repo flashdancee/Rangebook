@@ -47,7 +47,7 @@
      PATH="/home/miles/Android/Sdk/platform-tools:$PATH" ANDROID_SERIAL=emulator-5554 bash tests/android/phone.sh
      ```
   4. Commit, `git push origin main`, and publish with `bash android/release.sh <BUILD_NUM> --publish`.
-- **Parked for Later (Do Not Implement Yet):** Play Store release items (`.aab` bundle, Play App Signing, removing in-app GitHub `AppUpdates`, Play Billing + backend Gemini proxy for \$4.99/mo Pro tier).
+- **Parked for Later (Do Not Implement Yet):** Play Store release items (`.aab` bundle, Play App Signing, removing in-app GitHub `AppUpdates`, Play Billing + backend Gemini proxy for \$4.99/mo Pro tier) and a packaged public Windows system-tray GSPro relay (`RangebookBridge.exe`, e.g. single-file Go or .NET tray app speaking Open Connect TCP `:9210` + UDP `:9211` discovery).
 
 ## 6. GSPro Shot Archive Sub-App (`tools/gspro_archive/`)
 - **Purpose:** Standalone zero-dependency Python 3 sub-app that permanently captures GSPro course + driving range shots before GSPro restarts/wipes `DrivingRangeShot`, normalizes portal CSVs, and prepares clean CSV/SQLite exports for future Rangebook import.
